@@ -5,6 +5,7 @@ import {
   vec2,
   vec3,
   vec4,
+  mat3,
   color,
   uniform,
   attribute,
@@ -586,129 +587,293 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
   };
 }
 
+// The shops: the name on their sign bands and awnings (a 64 px row each of the label atlas, white on clear) and the
+// word on their blade signs (js/storefront-details.js)
+const STOREFRONTS = [
+  ['CORNER MARKET', 'DELI'], ['COFFEE & BAKERY', 'CAFE'], ['BOOKS & RECORDS', 'BOOKS'], ['NEIGHBORHOOD DELI', 'DELI'],
+  ['CLEANERS', 'CLEANERS'], ['FLOWERS', 'FLOWERS'], ['HARDWARE', 'HARDWARE'], ['PIZZA', 'PIZZA'],
+  ['NAIL SALON', 'NAILS'], ['WINE & LIQUORS', 'WINE'], ['PHARMACY', 'PHARMACY'], ['BAGELS', 'BAGELS'],
+  ['LAUNDROMAT', 'LAUNDRY'], ['OPTICIAN', 'OPTICAL'], ['SHOE REPAIR', 'SHOES'], ['THAI KITCHEN', 'THAI']
+].map(([name, blade]) => ({ name, blade }));
 let _storefrontSignTexture;
 
 function getStorefrontSignTexture() {
   if (_storefrontSignTexture) return _storefrontSignTexture;
-  const labels = ['CORNER MARKET', 'COFFEE & BAKERY', 'BOOKS & RECORDS', 'NEIGHBORHOOD DELI',
-    'CLEANERS', 'FLOWERS', 'HARDWARE', 'PIZZA'];
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 512;
+  canvas.width = 512;
+  canvas.height = 64 * STOREFRONTS.length;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff';
-  ctx.font = '600 32px sans-serif';
+  ctx.font = '700 32px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  labels.forEach((label, i) => ctx.fillText(label, 256, i * 64 + 32, 464));
+  STOREFRONTS.forEach(({ name }, i) => ctx.fillText(name, 256, i * 64 + 32, 464));
   _storefrontSignTexture = new THREE.CanvasTexture(canvas);
   return _storefrontSignTexture;
 }
 
-// Shops span several upstairs bays; every material output shares their glazing and door layout.
-function createStorefront(facade, seed, local) {
-  const { wallS, wallW, boxSeed, uCoord, vCoord, isGroundFloor, isRoof, solid, coping } = facade;
-  const width = local ? wallW.div(max(floor(wallW.div(7.5).add(0.5)), 1)) : float(7.5);
-  const horizontal = local ? wallS : uCoord.mul(mix(sign(facadeWorldNormal.z), sign(facadeWorldNormal.x).negate(), facadeAlongZ));
-  const grid = horizontal.div(width);
-  const x = fract(grid).mul(width), y = vCoord;
-  const fw = vec2(fwidth(grid).mul(width), fwidth(y)).toVar();
-  const mask = isGroundFloor.mul(float(1).sub(max(max(solid, isRoof), coping))).mul(step(2.4, width));
-  const id = vec2(floor(grid), boxSeed.add(seed));
-  const choice = hash2D(id.add(vec2(3.1, 17.2)));
-  const lit = step(0.28, hash2D(id.add(vec2(37.1, 9.8))));
-  const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
-  const doorX = mix(float(0.24), width.sub(1.36), step(0.5, choice));
-  const door = band(x, doorX, doorX.add(1.12), fw.x);
-  const doorPane = band(x, doorX.add(0.06), doorX.add(1.06), fw.x).mul(band(y, 0.32, 2.42, fw.y));
-  const display = band(x, 0.18, width.sub(0.18), fw.x).mul(band(y, 0.58, 2.88, fw.y));
-  const transom = band(y, 2.46, 2.52, fw.y);
-  const glass = max(display.mul(float(1).sub(max(door, transom))), doorPane)
-    .add(display.mul(door).mul(band(y, 2.52, 2.88, fw.y))).clamp(0, 1);
-  const handle = band(x, doorX.add(0.85), doorX.add(0.89), fw.x).mul(band(y, 1.05, 1.46, fw.y));
-  const kickplate = door.mul(band(y, 0.23, 0.32, fw.y));
-  const metal = max(handle, kickplate);
-  const glazing = glass.mul(float(1).sub(handle));
-  const paint = mix(mix(color(0x263831), color(0x463b30), step(0.38, choice)), color(0x242a32), step(0.72, choice));
-  const signWidth = min(width.mul(0.82), 5.5);
-  const signUV = vec2(x.sub(width.mul(0.5)).div(signWidth).add(0.5), y.sub(2.96).div(0.6));
-  const signLod = log2(max(fw.x.mul(512).div(signWidth), fw.y.mul(64 / 0.6)));
-  const signMask = band(signUV.x, 0, 1, fw.x.div(signWidth))
-    .mul(band(signUV.y, 0, 1, fw.y.div(0.6))).mul(float(1).sub(smoothstep(4, 6, signLod)));
-  const signInk = Fn(() => {
-    const ink = float(0).toVar();
-    If(mask.mul(signMask).greaterThan(0.001), () => {
-      const atlasUV = vec2(signUV.x.clamp(0, 1), float(1).sub(floor(choice.mul(8)).add(float(1).sub(signUV.y.clamp(0, 1))).div(8)));
-      ink.assign(texture(getStorefrontSignTexture(), atlasUV).level(signLod.clamp(0, 5)).a.mul(signMask));
-    });
-    return ink;
-  })().toVar();
-  const frame = mix(mix(paint, color(0x92958d), metal), color(0xe0d7bb), signInk);
+// The shop name in `row` of the label atlas, at u (0..1 left to right) and v (0..1 down the letters)
+function storefrontLabel(row, u, v) {
+  const rows = STOREFRONTS.length;
+  return texture(getStorefrontSignTexture(), vec2(u.clamp(0, 1), float(1).sub(row.add(v.clamp(0, 1)).div(rows))));
+}
 
-  const interior = Fn(() => {
-    const result = vec4(0).toVar();
+// Shop signs, backlit awnings and the lights under them come on with the evening: 0 by day and at golden hour (an
+// uInteriorGlow of 0.24 and 0.48), 1 from twilight on (1.25 and 1.55)
+const SHOP_NIGHT = [0.5, 1.4];
+const shopNightFactor = () => smoothstep(SHOP_NIGHT[0], SHOP_NIGHT[1], cityUniforms.uInteriorGlow);
+
+// The value of `values` at t (0..1), stepping through them in equal shares: colours (hex) or nodes
+const pickNode = (t, values, make = color) => values.map((v) => typeof v === 'number' ? make(v) : v)
+  .reduce((acc, v, i) => mix(acc, v, step(i / values.length, t)));
+
+// The front of one shop (a quad of building-footprints.js). wall: metres from its left end seen from the street, its
+// width and the height of its top; shop: who keeps it (building-details.js shopAt): a seed for the hashes that pick its
+// door side, frame, base and sign, its name, whether it is lit and whether an awning carries its name instead of the
+// sign band; y: world height. The glass shows the shop behind it, and the dark ones pull their roll-down gates in the
+// evening. Returns a mat3: colour, emission, and roughness, metalness & relief.
+function storefront(wall, shop, y) {
+  const x = wall.x, width = wall.y, top = wall.z;
+  const fw = vec2(fwidth(x), fwidth(y)).toVar();
+  // Walls too narrow for a shop are left as dark panels
+  const mask = step(2.4, width);
+
+  // One branch works out all of the outputs at once
+  return Fn(() => {
+    const out = mat3(vec3(0.07, 0.068, 0.064), vec3(0), vec3(0.55, 0, 0)).toVar();
     If(mask.greaterThan(0.001), () => {
-      const light = mix(color(0xffd49a), color(0xe0edee), step(0.58, choice));
-      const room = color(0x343330).toVar();
-      const fixture = float(0).toVar();
-      // Fine displays disappear before becoming subpixel; distant shops keep their average light level.
-      const detail = float(1).sub(smoothstep(0.06, 0.20, max(fw.x, fw.y)));
-      If(detail.greaterThan(0.001).and(glazing.greaterThan(0.001)), () => {
-        const ray = positionWorld.sub(cameraPosition);
-        const normal = facadeWorldNormal;
-        const inward = max(abs(dot(ray, normal)), 0.1);
-        const dx = dot(ray, vec3(normal.z, 0, normal.x.negate())).div(inward);
-        const dy = ray.y.div(inward);
-        const ox = x.sub(width.mul(0.5)), oy = y.sub(1.55);
-        const tx = width.mul(0.5).sub(ox.mul(sign(dx))).div(max(abs(dx), 0.001));
-        const ty = float(1.55).sub(oy.mul(sign(dy))).div(max(abs(dy), 0.001));
-        const depth = min(min(tx, ty), 3.6);
-        const px = x.add(dx.mul(depth)), py = y.add(dy.mul(depth));
-        const onSide = step(tx, min(ty, 3.6));
-        const onHorizontal = step(ty, min(tx, 3.6));
-        const ceiling = onHorizontal.mul(step(0, dy));
-        const floorMask = onHorizontal.mul(float(1).sub(step(0, dy)));
-        const back = float(1).sub(max(onSide, onHorizontal));
-        const roomFw = fw.mul(float(1).add(float(3.6).div(inward)));
-        const shelfY = py.div(0.55);
-        const shelves = filteredPulse(fract(shelfY), 0.05, 0.13, roomFw.y.div(0.55))
-          .mul(band(py, 0.5, 2.3, roomFw.y)).mul(band(px, 0.3, width.sub(0.3), roomFw.x)).mul(back);
-        const goodsX = px.div(0.28);
-        const goodsSeed = hash2D(vec2(floor(goodsX), floor(shelfY)).add(choice.mul(31)));
-        const goods = filteredPulse(fract(goodsX), 0.12, 0.88, roomFw.x.div(0.28))
-          .mul(filteredPulse(fract(shelfY), 0.14, goodsSeed.mul(0.28).add(0.5), roomFw.y.div(0.55)))
-          .mul(band(py, 0.5, 2.3, roomFw.y)).mul(back).mul(step(0.3, choice));
-        const wall = mix(color(0x716557), color(0x596462), choice);
-        const shell = mix(mix(wall, color(0x33302b), floorMask), color(0x9b9689), ceiling);
-        const stock = mix(color(0x88654a), color(0x617b80), goodsSeed);
-        const stocked = mix(mix(shell, stock, goods), color(0x30251b), shelves);
-        // A counter sits nearer the glass than the rear shelves, so they shift at different rates as we pass.
-        const displayX = x.add(dx.mul(1.3)), displayY = y.add(dy.mul(1.3));
-        const counter = band(displayY, 0.65, 1.10, fw.y.mul(1.5))
-          .mul(band(displayX, 0.2, width.sub(0.2), fw.x.mul(1.5))).mul(step(1.3, depth)).mul(float(1).sub(door));
-        const furnished = mix(stocked, color(0x453a2d), counter.mul(0.82));
-        const edgeShade = smoothstep(0, 0.5, min(px, width.sub(px))).mul(0.35).add(0.65);
-        room.assign(mix(room, furnished.mul(edgeShade).mul(mix(0.58, 1, lit)), detail));
-        const lamp = band(px, width.mul(0.18), width.mul(0.82), roomFw.x)
-          .mul(band(depth, 0.65, 0.82, roomFw.y)).mul(ceiling);
-        const backLight = band(py, 2.45, 2.52, roomFw.y).mul(back)
-          .mul(band(px, 0.5, width.sub(0.5), roomFw.x));
-        fixture.assign(max(lamp, backLight).mul(detail));
-      });
-      const view = normalize(cameraPosition.sub(positionWorld));
-      const fresnel = pow(clamp(float(1).sub(abs(dot(view, facadeWorldNormal))), 0, 1), 2);
-      const glassColor = mix(room.mul(light).mul(mix(0.35, 0.95, lit)), cityUniforms.uSkyHorizonColor, fresnel.mul(0.65).add(0.10));
-      result.assign(vec4(mix(glassColor, light, fixture.mul(lit)), lit.mul(float(0.55).add(fixture.mul(2.2))).mul(float(1).sub(fresnel.mul(0.8)))));
-    });
-    return result;
-  })().toVar();
+      const id = vec2(shop.x, 0);
+      const lit = shop.z;
+      const choice = hash2D(id.add(vec2(3.1, 17.2)));
+      const style = hash2D(id.add(vec2(5.3, 71.9)));
+      const signPick = hash2D(id.add(vec2(61.7, 2.9)));
+      const gatePick = hash2D(id.add(vec2(91.7, 13.3)));
+      const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
+      const night = shopNightFactor();
 
-  return {
-    mask,
-    color: mix(frame, interior.rgb, glazing),
-    emissive: interior.rgb.mul(interior.a).mul(glazing).add(color(0xe0d7bb).mul(signInk).mul(lit).mul(0.12)).mul(cityUniforms.uInteriorGlow),
-    roughness: mix(float(0.58), float(0.14).add(float(1).sub(smoothstep(0.3, 0.9, y)).mul(0.16)), glazing),
-    relief: float(1).sub(glazing).mul(0.008).add(handle.mul(0.004))
-  };
+      // The door at one end; the display window fills the rest, split into panes of about 2 m under a row of transoms
+      const doorRight = step(0.5, choice);
+      const doorX = mix(float(0.24), width.sub(1.36), doorRight);
+      const door = band(x, doorX, doorX.add(1.12), fw.x);
+      const spanA = mix(doorX.add(1.18), float(0.18), doorRight);
+      const spanB = mix(width.sub(0.18), doorX.sub(0.06), doorRight);
+      const paneW = spanB.sub(spanA).div(max(floor(spanB.sub(spanA).div(2.1).add(0.5)), 1));
+      const paneBar = float(0.028).div(paneW);
+      const mullion = filteredPulse(fract(x.sub(spanA).div(paneW).add(0.5)), float(0.5).sub(paneBar), float(0.5).add(paneBar), fw.x.div(paneW))
+        .mul(band(x, spanA.add(0.1), spanB.sub(0.1), fw.x));
+      const inDisplay = band(x, spanA, spanB, fw.x);
+      const display = inDisplay.mul(band(y, 0.58, 2.46, fw.y)).mul(float(1).sub(mullion));
+      const lightW = width.sub(0.36).div(max(floor(width.sub(0.36).div(1.25).add(0.5)), 1));
+      const lightBar = float(0.022).div(lightW);
+      const transomBar = filteredPulse(fract(x.sub(0.18).div(lightW).add(0.5)), float(0.5).sub(lightBar), float(0.5).add(lightBar), fw.x.div(lightW));
+      const transom = band(x, 0.18, width.sub(0.18), fw.x).mul(band(y, 2.53, 2.86, fw.y)).mul(float(1).sub(transomBar));
+      const doorPane = band(x, doorX.add(0.09), doorX.add(1.03), fw.x).mul(band(y, 0.36, 2.38, fw.y));
+      const handle = band(x, doorX.add(0.85), doorX.add(0.89), fw.x).mul(band(y, 1.05, 1.46, fw.y));
+      const kickplate = door.mul(band(y, 0.23, 0.34, fw.y));
+      const glazing = max(max(display, transom), doorPane).mul(float(1).sub(handle)).clamp(0, 1);
+      const bulkhead = inDisplay.mul(band(y, 0, 0.58, fw.y));
+      const housing = band(y, 2.88, 2.99, fw.y);
+      // The sign band fills the rest of the shop front, up to a thin coping
+      const signTop = top.sub(0.08);
+      const signPanel = band(x, 0.1, width.sub(0.1), fw.x).mul(band(y, 2.99, signTop, fw.y));
+
+      // Roll-down gates: shops that stay dark close at their own moment of the evening (time-of-day changes animate
+      // uInteriorGlow, so the gates come down one after another), and vacant ones stay shut all day
+      const dark = float(1).sub(lit);
+      const vacant = dark.mul(step(gatePick, 0.25));
+      const closeAt = mix(0.55, 1.35, fract(gatePick.mul(7.31)));
+      const lowered = max(vacant, dark.mul(smoothstep(closeAt.sub(0.06), closeAt.add(0.06), cityUniforms.uInteriorGlow)));
+      const gateBottom = mix(float(2.88), float(0.22), lowered);
+      const gate = band(x, 0.1, width.sub(0.1), fw.x).mul(band(y, gateBottom, 2.88, fw.y)).toVar();
+      const slats = filteredPulse(fract(y.sub(gateBottom).div(0.095)), 0, 0.2, fw.y.div(0.095));
+      const seen = glazing.mul(float(1).sub(gate)).toVar();
+
+      // Anodised aluminium, dark bronze or black steel frames, or painted wood; polished granite, stone, a panel or
+      // tiles under the windows
+      const paint = pickNode(fract(style.mul(7.7)), [0x24432f, 0x5c1f1d, 0x1f2c46, 0xcfc6ae]);
+      const frameColor = pickNode(style, [0xa3a7a9, 0xa3a7a9, 0x3b3027, 0x1b1d1f, paint, paint]);
+      const frameRough = pickNode(style, [0.34, 0.34, 0.38, 0.42, 0.56, 0.56], float);
+      const frameMetal = pickNode(style, [0.85, 0.85, 0.75, 0.55, 0, 0], float);
+      const basePick = fract(style.mul(13.7));
+
+      // Sign bands: dark, red, green or blue with gold or white letters, or cream with black or red; most open shops
+      // light their letters at night
+      const signBg = pickNode(signPick, [0x121314, 0x173a2a, 0x7c1518, 0x15274b, 0xe4dac2, 0x2a2a2e]);
+      const lightSign = step(4 / 6, signPick).mul(float(1).sub(step(5 / 6, signPick)));
+      const inkPick = step(0.5, fract(signPick.mul(13.1)));
+      const ink = mix(mix(color(0xd8b25c), color(0xf2efe6), inkPick), mix(color(0x1b1b1b), color(0x9c1c1c), inkPick), lightSign);
+      const signGlow = lit.mul(step(0.35, fract(signPick.mul(5.3)))).mul(float(1).sub(lightSign));
+      // Under an awning the band is a plain fascia: the awning carries the name
+      const lettered = float(1).sub(shop.w);
+      const border = signPanel.mul(step(0.5, fract(signPick.mul(3.7)))).mul(lettered)
+        .mul(float(1).sub(band(x, 0.15, width.sub(0.15), fw.x).mul(band(y, 3.035, signTop.sub(0.045), fw.y))));
+      // The name, centred on the band in the atlas's 8:1 proportions: up to 0.62 m tall, narrower shops get smaller ones
+      const textW = min(min(signTop.sub(3.09), 0.62).mul(8), width.mul(0.82));
+      const textH = textW.div(8);
+      const signUV = vec2(x.sub(width.mul(0.5)).div(textW).add(0.5), y.sub(signTop.add(2.99).mul(0.5)).div(textH).add(0.5));
+      const signLod = log2(max(fw.x.mul(512).div(textW), fw.y.mul(64).div(textH)));
+      const signMask = band(signUV.x, 0, 1, fw.x.div(textW))
+        .mul(band(signUV.y, 0, 1, fw.y.div(textH))).mul(float(1).sub(smoothstep(4, 6, signLod))).mul(lettered);
+      const signInk = float(0).toVar();
+      If(signMask.greaterThan(0.001), () => {
+        const row = floor(shop.y.mul(STOREFRONTS.length));
+        signInk.assign(storefrontLabel(row, signUV.x, float(1).sub(signUV.y)).level(signLod.clamp(0, 5)).a.mul(signMask));
+      });
+
+      // Granite speckle and tile grout under the windows, averaged away before they get smaller than a pixel
+      const base = pickNode(basePick, [0x16171a, 0x6f6c67, frameColor.mul(0.85), 0xd6cfbd]).toVar();
+      If(bulkhead.greaterThan(0.001), () => {
+        const fine = float(1).sub(smoothstep(0.004, 0.015, max(fw.x, fw.y)));
+        const speckle = noise2D(vec2(x, y).mul(70)).sub(0.5).mul(fine).mul(step(basePick, 0.5));
+        const grout = max(filteredPulse(fract(x.div(0.15)), 0, 0.08, fw.x.div(0.15)), filteredPulse(fract(y.div(0.15)), 0, 0.08, fw.y.div(0.15)))
+          .mul(step(0.75, basePick));
+        base.assign(mix(base.mul(speckle.mul(0.7).add(1)), color(0x8f8a80), grout));
+      });
+      const frame = mix(frameColor, color(0x9a9c98), max(handle, kickplate));
+      const hood = mix(frameColor, color(0x7d8082), 0.6);
+      const signFace = mix(signBg, ink, max(signInk, border));
+      const surface = mix(mix(mix(frame, base, bulkhead), hood, housing), signFace, signPanel);
+
+      const gateFinish = fract(gatePick.mul(3.3));
+      const gateColor = vec3(0).toVar();
+      If(gate.greaterThan(0.001), () => {
+        const steel = pickNode(gateFinish, [0x8b8e8d, 0x8b8e8d, 0x74777a, 0x2f4a3a, 0x6e2a24, 0x2c3f5c]);
+        const rise = y.sub(gateBottom);
+        const grime = smoothstep(1.2, 0.0, rise).mul(0.3).add(noise2D(vec2(x.mul(0.8), y.mul(3.0)).add(id)).mul(0.15));
+        const ribbed = mix(steel, steel.mul(0.55), slats).mul(float(1).sub(grime));
+        // Graffiti, kept off the bottom bar: marker tags scribbled in patches (iso-lines of noise) on most gates, and
+        // a bubble-letter piece (filled noise blobs with a dark outline) on a third of them
+        const wall = band(y, 0.45, 2.3, fw.y).mul(band(x, 0.3, width.sub(0.3), fw.x));
+        const where = vec2(x, y).add(id.mul(17.0));
+        const patch = smoothstep(0.5, 0.58, noise2D(where.mul(vec2(0.9, 1.6)))).mul(band(y, 0.8, 2.0, fw.y));
+        const scribble = noise2D(where.mul(vec2(4.5, 7.5)));
+        const tag = float(1).sub(smoothstep(0.03, 0.055, abs(scribble.sub(0.5)))).mul(patch).mul(step(0.3, fract(gatePick.mul(11.7))));
+        const blob = noise2D(where.mul(vec2(0.9, 1.5)).add(5.3));
+        const piece = step(0.67, fract(gatePick.mul(5.9)));
+        const fill = smoothstep(0.62, 0.65, blob).mul(piece);
+        const outline = smoothstep(0.57, 0.6, blob).mul(piece).sub(fill).max(0);
+        const tagCol = pickNode(fract(gatePick.mul(31.7)), [0x111111, 0x111111, 0xeeeeee, 0x2a62c9, 0xc22a2a]);
+        const pieceCol = pickNode(fract(gatePick.mul(23.1)), [0xe0478f, 0x3fa7e0, 0xf2c230, 0x5bc85b, 0xeeeeee]);
+        const painted = mix(mix(mix(ribbed, pieceCol, fill.mul(wall)), color(0x121212), outline.mul(wall)), tagCol, tag.mul(wall));
+        gateColor.assign(mix(painted, color(0x3a3c3d), band(rise, 0, 0.07, fw.y)));
+      });
+      // Finish the opaque parts first, so that few of their values stay live through the glass
+      const opaque = mix(surface, gateColor, gate).toVar();
+      const signEmission = ink.mul(signInk).mul(signGlow).mul(night).mul(1.6).mul(float(1).sub(gate)).toVar();
+      const glassRough = float(0.06).add(float(1).sub(smoothstep(0.3, 0.9, y)).mul(0.14));
+      const baseRough = pickNode(basePick, [0.16, 0.3, frameRough, 0.32], float);
+      const baseMetal = pickNode(basePick, [0.02, 0.02, frameMetal, 0.02], float);
+      const flatRough = mix(mix(mix(frameRough, baseRough, bulkhead), float(0.5), signPanel), glassRough, seen);
+      const flatMetal = mix(mix(mix(frameMetal, baseMetal, bulkhead), float(0.05), signPanel), float(0.02), seen);
+      const gateMetal = mix(float(0.6), float(0.1), step(0.5, gateFinish));
+      const finish = vec3(mix(flatRough, float(0.48), gate), mix(flatMetal, gateMetal, gate),
+        mix(float(1).sub(glazing).mul(0.008).add(handle.mul(0.004)).add(housing.mul(0.012)), float(0.014).sub(slats.mul(0.008)), gate)).toVar();
+
+      // How much of its light the glass reflects rather than lets through: a tenth face on, most of it at grazing angles
+      const view = normalize(positionWorld.sub(cameraPosition));
+      const grazing = float(1).sub(abs(dot(view, facadeWorldNormal))).clamp(0, 1);
+      const sheen = grazing.mul(grazing).mul(grazing).mul(0.72).add(0.1);
+      const glassColor = vec3(0).toVar();
+      const glassEmission = vec3(0).toVar();
+      If(seen.greaterThan(0.001), () => {
+        const n = facadeWorldNormal;
+        const light = mix(color(0xffd49a), color(0xe0edee), step(0.58, choice));
+        const room = color(0x343330).toVar();
+        const fixture = float(0).toVar();
+        // Fine displays disappear before becoming subpixel; distant shops keep their average light level.
+        const detail = float(1).sub(smoothstep(0.06, 0.20, max(fw.x, fw.y)));
+        If(detail.greaterThan(0.001), () => {
+          const ray = positionWorld.sub(cameraPosition);
+          const inward = max(abs(dot(ray, n)), 0.1);
+          const dx = dot(ray, vec3(n.z, 0, n.x.negate())).div(inward);
+          const dy = ray.y.div(inward);
+          const ox = x.sub(width.mul(0.5)), oy = y.sub(1.55);
+          const tx = width.mul(0.5).sub(ox.mul(sign(dx))).div(max(abs(dx), 0.001));
+          const ty = float(1.55).sub(oy.mul(sign(dy))).div(max(abs(dy), 0.001));
+          const depth = min(min(tx, ty), 3.6);
+          const px = x.add(dx.mul(depth)), py = y.add(dy.mul(depth));
+          const onSide = step(tx, min(ty, 3.6));
+          const onHorizontal = step(ty, min(tx, 3.6));
+          const ceiling = onHorizontal.mul(step(0, dy));
+          const floorMask = onHorizontal.mul(float(1).sub(step(0, dy)));
+          const back = float(1).sub(max(onSide, onHorizontal));
+          const roomFw = fw.mul(float(1).add(float(3.6).div(inward)));
+          const shelfY = py.div(0.55);
+          const shelves = filteredPulse(fract(shelfY), 0.05, 0.13, roomFw.y.div(0.55))
+            .mul(band(py, 0.5, 2.3, roomFw.y)).mul(band(px, 0.3, width.sub(0.3), roomFw.x)).mul(back);
+          const goodsX = px.div(0.28);
+          const goodsSeed = hash2D(vec2(floor(goodsX), floor(shelfY)).add(choice.mul(31)));
+          const goods = filteredPulse(fract(goodsX), 0.12, 0.88, roomFw.x.div(0.28))
+            .mul(filteredPulse(fract(shelfY), 0.14, goodsSeed.mul(0.28).add(0.5), roomFw.y.div(0.55)))
+            .mul(band(py, 0.5, 2.3, roomFw.y)).mul(back).mul(step(0.3, choice));
+          const wallColor = mix(color(0x716557), color(0x596462), choice);
+          const shell = mix(mix(wallColor, color(0x33302b), floorMask), color(0x9b9689), ceiling);
+          const stock = mix(color(0x88654a), color(0x617b80), goodsSeed);
+          const stocked = mix(mix(shell, stock, goods), color(0x30251b), shelves);
+          // A counter sits nearer the glass than the rear shelves, so they shift at different rates as we pass.
+          const displayX = x.add(dx.mul(1.3)), displayY = y.add(dy.mul(1.3));
+          const counter = band(displayY, 0.65, 1.10, fw.y.mul(1.5))
+            .mul(band(displayX, 0.2, width.sub(0.2), fw.x.mul(1.5))).mul(step(1.3, depth)).mul(float(1).sub(door));
+          const furnished = mix(stocked, color(0x453a2d), counter.mul(0.82));
+          // Merchandise on a platform just behind the display window, nearer still, in two shops out of three
+          const showX = x.add(dx.mul(0.45)), showY = y.add(dy.mul(0.45));
+          const showFw = fw.mul(1.2);
+          const platform = band(showY, 0.5, 0.8, showFw.y);
+          const slot = showX.sub(spanA).div(0.26);
+          const itemSeed = hash2D(vec2(floor(slot), choice.mul(57)));
+          const itemW = itemSeed.mul(0.25).add(0.1);
+          const item = filteredPulse(fract(slot), float(0.5).sub(itemW), float(0.5).add(itemW), showFw.x.div(0.26))
+            .mul(band(showY, 0.8, fract(itemSeed.mul(7.3)).mul(0.32).add(0.88), showFw.y)).mul(step(0.25, itemSeed));
+          const dressed = step(0.35, fract(choice.mul(9.1)));
+          const showcase = max(platform, item).mul(band(showX, spanA.add(0.05), spanB.sub(0.05), showFw.x)).mul(inDisplay).mul(dressed);
+          const goodsCol = pickNode(fract(itemSeed.mul(13.7)), [0x8c3b2e, 0x2f5d74, 0xc49a45, 0x3e6b3a, 0x6b4a7a, 0xcfc4ae]);
+          const wares = mix(color(0x2b2522), goodsCol.mul(showY.sub(0.8).mul(1.5).add(0.6).clamp(0.6, 1)), item);
+          const edgeShade = smoothstep(0, 0.5, min(px, width.sub(px))).mul(0.35).add(0.65);
+          const shaded = mix(furnished.mul(edgeShade), wares, showcase);
+          room.assign(mix(room, shaded.mul(mix(0.58, 1, lit)), detail));
+          const lamp = band(px, width.mul(0.18), width.mul(0.82), roomFw.x)
+            .mul(band(depth, 0.65, 0.82, roomFw.y)).mul(ceiling);
+          const backLight = band(py, 2.45, 2.52, roomFw.y).mul(back)
+            .mul(band(px, 0.5, width.sub(0.5), roomFw.x));
+          fixture.assign(max(lamp, backLight).mul(detail).mul(float(1).sub(showcase)));
+        });
+        const interior = mix(room.mul(light).mul(mix(0.35, 0.95, lit)), light, fixture.mul(lit));
+        const interiorGlow = lit.mul(float(0.55).add(fixture.mul(2.2)));
+        // The glass lets less of the interior through at grazing angles. Its reflection of the street is a featureless
+        // blur (pavement below, the daylit facades across at eye level, the sky higher up), so the glass of dark shops
+        // is not black by day; any windows or rooflines in it would match none of the real buildings opposite. SSR adds
+        // the real street where it is on screen. Shop walls are vertical, so the reflected ray climbs as the view ray does.
+        const rise = view.y;
+        const daylight = float(1).sub(night);
+        const sky = mix(cityUniforms.uSkyHorizonColor, cityUniforms.uSkyTopColor, smoothstep(0.4, 0.9, rise));
+        const street = mix(color(0x45443f), color(0x5f5148), smoothstep(-0.25, 0.05, rise)).mul(daylight);
+        const reflected = mix(street, sky, smoothstep(0.45, 0.85, rise));
+        glassColor.assign(interior.mul(float(1).sub(sheen)));
+        // Shops are lit by day as well as by night, so their interiors still read through the glass by day
+        glassEmission.assign(interior.mul(interiorGlow).mul(float(1).sub(sheen)).mul(max(cityUniforms.uInteriorGlow, 0.62))
+          .add(reflected.mul(sheen).mul(0.9)));
+      });
+
+      // The gate covers the glass (seen is zero under it)
+      out.assign(mat3(mix(opaque, glassColor, seen), glassEmission.mul(seen).add(signEmission), finish));
+    });
+    return out;
+  })().toVar();
+}
+
+// Shop floors (the ground floor of every shop wall, split off by building-footprints.js) are drawn with this material
+// alone, so the facade shaders above them never carry the storefront's code.
+function createStorefrontMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial();
+  const shop = storefront(attribute('shopWall', 'vec3'), attribute('shop', 'vec4'), positionWorld.y);
+  mat.colorNode = shop.element(0);
+  mat.emissiveNode = shop.element(1);
+  mat.roughnessNode = shop.element(2).x;
+  mat.metalnessNode = shop.element(2).y;
+  const detailFade = float(1).sub(smoothstep(18, 140, length(positionWorld.sub(cameraPosition))));
+  mat.normalNode = bumpNormal(shop.element(2).z.mul(detailFade));
+  mat.aoNode = canyonSkyAONode();
+  return mat;
 }
 
 // Entrances share the facade surface, including its lighting, shadows and distance filtering.
@@ -767,7 +932,7 @@ function createBuildingEntrance(facade, trim, local, modern = false) {
  * Curtain-Wall Glass Skyscraper TSL Material
  * Features:
  * - Mikkelsen `bumpNormal` 3D Mullion Relief & Per-Pane Thermal Glass Warble
- * - Interior mapping for apartments and ground-floor shops
+ * - Interior mapping for apartments (shop floors have their own material, createStorefrontMaterial)
  * - Urban Canyon Global Illumination (`aoNode` + warm bounce)
  */
 function createCurtainWallMaterial(opts = {}) {
@@ -827,7 +992,6 @@ function createCurtainWallMaterial(opts = {}) {
     .mul(filteredPulse(cellUV.y, spandrelRatio + 0.015, 1.0 - mullionThickness * 0.5, fw.y))
     .mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
   const aptRoom = apartmentInteriorBehind(isGlassPane, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.65), fw);
-  const storefront = createStorefront(facade, uSeed, boxLocal || footprintLocal);
   const entrance = createBuildingEntrance(facade, cFrame, boxLocal || footprintLocal, true);
   const floorIdx = floor(gridV);
   const isMechFloor = float(1.0).sub(step(1.0, mod(floorIdx.add(uSeed), 16.0))).mul(step(4.0, floorIdx));
@@ -892,8 +1056,7 @@ function createCurtainWallMaterial(opts = {}) {
     // Brushed-aluminium coping capping every wall
     const withCap = mix(finalWall, mix(cFrame, color(0xc9ced3), 0.45), coping);
 
-    const surface = mix(mix(withCap, roofColor, isRoof), storefront.color, storefront.mask);
-    return mix(surface, entrance.color, entrance.mask);
+    return mix(mix(withCap, roofColor, isRoof), entrance.color, entrance.mask);
   })();
 
   mat.roughnessNode = Fn(() => {
@@ -902,8 +1065,7 @@ function createCurtainWallMaterial(opts = {}) {
     );
     const sillDirt = float(1.0).sub(smoothstep(spandrelRatio, spandrelRatio + 0.18, cellUV.y)).mul(0.18);
     const glassOrFrame = mix(float(0.05).add(sillDirt), float(0.54), max(max(isFrame, isRoof), solid));
-    const surface = mix(mix(glassOrFrame, float(0.36), coping), storefront.roughness, storefront.mask);
-    return mix(surface, entrance.roughness, entrance.mask);
+    return mix(mix(glassOrFrame, float(0.36), coping), entrance.roughness, entrance.mask);
   })();
 
   // Hardware derivative bumpNormal for raised curtain-wall mullions & spandrel channels (ramps >= 2px, see pre-war)
@@ -918,8 +1080,7 @@ function createCurtainWallMaterial(opts = {}) {
       .mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
     const mullionRelief = float(1.0).sub(inPane).mul(0.014).add(coping.mul(0.01));
 
-    const relief = mix(mullionRelief, storefront.relief, storefront.mask);
-    return bumpNormal(mix(relief, entrance.relief, entrance.mask).mul(detailFade));
+    return bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -937,7 +1098,7 @@ function createCurtainWallMaterial(opts = {}) {
       .mul(paneMask)
       .mul(cityUniforms.uInteriorGlow)
       .mul(0.72);
-    return mix(mix(emission, storefront.emissive, storefront.mask), entrance.emissive, entrance.mask);
+    return mix(emission, entrance.emissive, entrance.mask);
   })();
 
   _curtainWallCache.set(cacheKey, mat);
@@ -948,7 +1109,7 @@ function createCurtainWallMaterial(opts = {}) {
  * Pre-War Limestone, Terra Cotta, Running-Bond Brick & Brownstone TSL Material
  * Features (ported from SkyscraperGenerator.js):
  * - Anti-Aliased Running-Bond Brickwork with Domed Brick Face Relief (`bumpNormal`)
- * - Fast 3D Apartment Interior Mapping on Upper Floors (2D Glazing on Ground-Floor Shops)
+ * - Fast 3D Apartment Interior Mapping on Upper Floors
  * - Protruding Window Air-Conditioner Units (`acUnits`) with Louver Relief & Condensate Grime
  * - Grimy Soda-Lime Window Glazing (pooled sill dirt + vertical rain streaks)
  * - Urban Canyon Global Illumination (`aoNode` + warm terracotta bounce)
@@ -1023,7 +1184,6 @@ function createPreWarBuildingMaterial(opts = {}) {
   const windowOpening = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), fw.x).mul(open)
     .mul(filteredPulse(cellUV.y, effHalfY, float(1.0).sub(effHalfY), fw.y)).mul(float(1.0).sub(isRoof));
   const aptRoom = apartmentInteriorBehind(windowOpening, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.62), fw);
-  const storefront = createStorefront(facade, uSeed, boxLocal || footprintLocal);
   const entrance = createBuildingEntrance(facade, cTrim, boxLocal || footprintLocal);
   // Window AC units (~12% of upper-floor windows), none in the floor the band course covers
   const beltFloor = step(5.0, mod(floor(gridV), 6.0)).mul(front);
@@ -1196,8 +1356,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     const wallOrRoof = mix(masonryWeathered, roofCol, isRoof);
     const withFrames = mix(wallOrRoof, frameCol, isWindowOpening.mul(sashMask));
     const withGlass = mix(withFrames, glassCol, isWindowGlass);
-    const surface = mix(mix(withGlass, acColor, inACBox), storefront.color, storefront.mask);
-    return mix(surface, entrance.color, entrance.mask);
+    return mix(mix(withGlass, acColor, inACBox), entrance.color, entrance.mask);
   })();
 
   mat.roughnessNode = Fn(() => {
@@ -1211,8 +1370,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     const glassRough = float(0.14).add(pooledRough);
 
     const stoneGrain = noise2D(vec2(uCoord.mul(8.0), vCoord.mul(8.0))).mul(0.12);
-    const surface = mix(mix(float(0.78).add(stoneGrain), glassRough, isWindow), storefront.roughness, storefront.mask);
-    return mix(surface, entrance.roughness, entrance.mask);
+    return mix(mix(float(0.78).add(stoneGrain), glassRough, isWindow), entrance.roughness, entrance.mask);
   })();
 
   // Hardware derivative bumpNormal for domed brickwork, stone courses, recessed windows & AC louvers. Edges ramp over
@@ -1253,8 +1411,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     const wallHeight = brickDome.mul(float(1.0).sub(coping)).add(sillLedge).add(corniceLedge).add(coping.mul(0.024));
     const totalHeight = mix(wallHeight, acLouverHeight.mul(inACBox), isWindow);
 
-    const relief = mix(totalHeight, storefront.relief, storefront.mask);
-    return bumpNormal(mix(relief, entrance.relief, entrance.mask).mul(detailFade));
+    return bumpNormal(mix(totalHeight, entrance.relief, entrance.mask).mul(detailFade));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -1295,7 +1452,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     const crownMask = smoothstep(uCrownGlowHeight, uCrownGlowHeight.add(26.0), vCoord).mul(float(1.0).sub(isRoof.mul(0.5)));
     const crownFlood = cCrown.mul(crownMask).mul(cityUniforms.uInteriorGlow).mul(0.55);
 
-    const emission = mix(mix(winEmit, storefront.emissive, storefront.mask), entrance.emissive, entrance.mask);
+    const emission = mix(winEmit, entrance.emissive, entrance.mask);
     return emission.add(crownFlood);
   })();
 
@@ -3661,8 +3818,13 @@ export {
   cityUniforms,
   WALL_KINDS,
   filteredPulse,
+  STOREFRONTS,
+  storefrontLabel,
+  SHOP_NIGHT,
+  shopNightFactor,
   createCurtainWallMaterial,
   createPreWarBuildingMaterial,
+  createStorefrontMaterial,
   createFacadeBoxes,
   createChryslerCrownMaterial,
   createCarPaintMaterial,

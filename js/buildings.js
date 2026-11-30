@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFireEscapes } from './fire-escapes.js';
 import { addBuildingDetails } from './building-details.js';
+import { createStorefrontDetails } from './storefront-details.js';
 import {
   Fn,
   vec2,
@@ -29,6 +30,7 @@ import {
 import {
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
+  createStorefrontMaterial,
   createBillboardMaterial,
   filteredPulse
 } from './tsl-materials.js';
@@ -348,6 +350,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
       cornices: [], waterTowers: [], hvacUnits: [], fireEscapes: [], awnings: [], scaffoldSheds: [], footprints: []
     };
+    // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
+    record.awnings = detail.awnings;
     const top = b.height + 0.22;
     for (const polygon of b.polygons) {
       const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
@@ -357,19 +361,18 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     }
     const neighbours = nearbyReserves(b, 6);
     addSurveyedFireEscapes(b, detail, storeys[mat], neighbours);
-    detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand });
+    detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });
     allBlocks.push(detail);
   }
   // Reserve every fire escape before placing storefronts on neighbouring buildings.
-  for (const { b, detail, masonry, rand } of detailsToPlace) {
+  for (const { b, detail, masonry, rand, groundFloor } of detailsToPlace) {
     const neighbours = nearbyReserves(b, 6);
-    for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours })) addReserve(reserve);
+    for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor })) addReserve(reserve);
     quadtree.insert(detail);
   }
-  surveyedBuckets.forEach((items, i) => {
-    if (!items.length) return;
-    group.add(createBuildingFootprints(materials[i], items, i < 2 ? b => nearbyReserves(b, 2) : undefined));
-  });
+  // Shop walls draw their ground floor with the storefront material, at each facade's own storey height
+  group.add(createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i], records,
+    getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial()));
 
   // Narrow empty lots become sitting areas with trees.
   {
@@ -586,56 +589,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   // 4. Instanced fire escapes: real steps nearby, lightweight silhouettes in the distance.
   const fireEscapeSystem = createFireEscapes(group);
 
-  // 5. Ground-floor retail canvas awnings & illuminated storefront fascia signs
-  const awningMat = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.65 });
-  const awningPalette = [
-    new THREE.Color(0x9e222e),
-    new THREE.Color(0x1f593b),
-    new THREE.Color(0x213d68),
-    new THREE.Color(0xd9912b),
-    new THREE.Color(0x2d2d32)
-  ];
-  const awningInst = new THREE.InstancedMesh(unitBox, awningMat, MAX_AWNINGS);
-  awningInst.castShadow = awningInst.receiveShadow = true;
-  awningInst.frustumCulled = false;
-  // Pre-initialize instanceColor buffer so dynamic updates work cleanly
-  for (let i = 0; i < MAX_AWNINGS; i++) {
-    awningInst.setColorAt(i, awningPalette[i % awningPalette.length]);
-  }
-  group.add(awningInst);
-
-  const signThemes = [
-    { bg: '#161210', border: '#c89d54', text: 'FIFTH AVE BISTRO · EST. 1928', color: '#ffe4a8' },
-    { bg: '#0c2244', border: '#38b6ff', text: 'DUANE READE · PHARMACY', color: '#ffffff' },
-    { bg: '#142b20', border: '#d4af37', text: 'MANHATTAN BOOKS & ESPRESSO', color: '#fff2cc' },
-    { bg: '#280a10', border: '#ff5252', text: 'BROADWAY DELI & GRILL · 24HR', color: '#ffd180' },
-    { bg: '#101318', border: '#e0e6ed', text: 'EMPIRE WATCHES · NEW YORK', color: '#f5f9ff' }
-  ];
-  const MAX_SIGNS_PER_THEME = Math.ceil(MAX_AWNINGS / signThemes.length) + 32;
-  const signInsts = signThemes.map((st) => {
-    const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 96;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = st.bg;
-    ctx.fillRect(0, 0, 512, 96);
-    ctx.strokeStyle = st.border;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(6, 6, 500, 84);
-    ctx.fillStyle = st.color;
-    ctx.font = '800 26px Inter, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(st.text, 256, 50);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const sMat = new THREE.MeshBasicNodeMaterial({ map: tex });
-    const sInst = new THREE.InstancedMesh(unitBox, sMat, MAX_SIGNS_PER_THEME);
-    sInst.frustumCulled = false;
-    group.add(sInst);
-    return sInst;
-  });
+  // 5. Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
+  //    lights under the nearest awnings
+  const storefrontDetails = createStorefrontDetails(group, scene, MAX_AWNINGS);
 
   // 6. Sidewalk construction scaffolding sheds
   const shedMat = new THREE.MeshStandardNodeMaterial({ color: 0x214f37, roughness: 0.6, metalness: 0.25 });
@@ -643,35 +599,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   shedInst.castShadow = shedInst.receiveShadow = true;
   shedInst.frustumCulled = false;
   group.add(shedInst);
-
-  // 7. Ground-floor storefront clustered SpotLights (awnings/fascia signs)
-  const storeLightGroup = new THREE.Group();
-  storeLightGroup.name = 'StoreClusteredLights';
-  scene.add(storeLightGroup);
-
-  const storeThemeColors = [
-    new THREE.Color(0xffd896), // Bistro warm gold
-    new THREE.Color(0xd8eeff), // Pharmacy crisp cool white
-    new THREE.Color(0xffe4ad), // Bookstore warm amber
-    new THREE.Color(0xffbe88), // 24hr Deli warm orange-gold
-    new THREE.Color(0xfff2d6)  // Watch boutique warm ivory
-  ];
-
-  const STORE_SPOT_POOL = 28;
-  const STORE_SPOT_INTENSITY = 46 * ((0.85 - 0.15) / 0.90);
-  const storeSpotPool = [];
-  for (let i = 0; i < STORE_SPOT_POOL; i++) {
-    const spot = new THREE.SpotLight(0xffd896, 0, 12.0, 0.84, 0.80, 1.30);
-    spot.castShadow = false;
-    spot.position.set(0, -1000, 0);
-    spot.target.position.set(0, -1001, 0);
-    storeLightGroup.add(spot);
-    storeLightGroup.add(spot.target);
-    storeSpotPool.push(spot);
-  }
-
-  const activeAwnings = [];
-  const spotCandidates = [];
 
   // ============================================================================
   // STREAMING AROUND THE PLAYER / CAMERA
@@ -705,16 +632,14 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       const db = (b.cx - focusX) * (b.cx - focusX) + (b.cz - focusZ) * (b.cz - focusZ);
       return da - db;
     });
-    activeAwnings.length = 0;
 
     let corniceCount = 0;
     let wtCount = 0;
     let hvacCount = 0;
     fireEscapeSystem.begin(focusX, focusZ);
-    let awningCount = 0;
     let awningBlocks = 0;
     let shedCount = 0;
-    const signCounts = signInsts.map(() => 0);
+    storefrontDetails.begin();
 
     for (const blk of nearbyBlocks) {
       const collectNearLights = blk.awnings.length > 0 && awningBlocks++ < 20;
@@ -763,27 +688,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       // 4. Wrought-iron fire escapes
       for (const fe of blk.fireEscapes) fireEscapeSystem.add(fe);
 
-      // 5. Retail awnings & illuminated storefront fascia signs
-      for (let i = 0; i < blk.awnings.length && awningCount < MAX_AWNINGS; i++) {
-        const a = blk.awnings[i];
-        dummy.rotation.set(0, a.ry || 0, 0);
-        dummy.position.set(a.x, a.y, a.z);
-        dummy.scale.set(a.w, 0.75, a.d);
-        dummy.updateMatrix();
-        awningInst.setMatrixAt(awningCount, dummy.matrix);
-        awningInst.setColorAt(awningCount, awningPalette[a.colorIdx % awningPalette.length]);
-
-        const themeIdx = a.colorIdx % signInsts.length;
-        if (signCounts[themeIdx] < MAX_SIGNS_PER_THEME) {
-          dummy.position.set(a.x, a.y + 0.88, a.z);
-          dummy.scale.set(0.28, 0.86, a.d * 0.92);
-          dummy.updateMatrix();
-          signInsts[themeIdx].setMatrixAt(signCounts[themeIdx]++, dummy.matrix);
-        }
-        if (collectNearLights) {
-          activeAwnings.push({ a, themeIdx, ry: a.ry || 0 });
-        }
-        awningCount++;
+      // 5. Shop awnings & blade signs
+      for (let i = 0; i < blk.awnings.length; i++) {
+        if (!storefrontDetails.add(blk.awnings[i], collectNearLights)) break;
       }
 
       // 6. Sidewalk construction sheds
@@ -813,81 +720,10 @@ function buildCityBlocks(scene, landmarkColliders = []) {
 
     fireEscapeSystem.end();
 
-    awningInst.count = awningCount;
-    flagRange(awningInst.instanceMatrix, awningCount);
-    if (awningInst.instanceColor) flagRange(awningInst.instanceColor, awningCount);
-
-    signInsts.forEach((sInst, idx) => {
-      sInst.count = signCounts[idx];
-      flagRange(sInst.instanceMatrix, signCounts[idx]);
-    });
+    storefrontDetails.end();
 
     shedInst.count = shedCount;
     flagRange(shedInst.instanceMatrix, shedCount);
-  }
-
-  function smoothFade(d, start, end) {
-    const t = Math.min(1, Math.max(0, (end - d) / (end - start)));
-    return t * t * (3 - 2 * t);
-  }
-
-  function updateLights(camera) {
-    if (!camera) {
-      for (let i = 0; i < STORE_SPOT_POOL; i++) {
-        storeSpotPool[i].intensity = 0;
-        storeSpotPool[i].position.set(0, -1000, 0);
-      }
-      return;
-    }
-
-    const camX = camera.position.x;
-    const camY = camera.position.y;
-    const camZ = camera.position.z;
-    const e = camera.matrixWorld.elements;
-    const fwdLen = Math.hypot(e[8], e[10]) || 1;
-    const fwdX = -e[8] / fwdLen;
-    const fwdZ = -e[10] / fwdLen;
-    const STORE_MAX_DIST = 115;
-
-    spotCandidates.length = 0;
-    for (let i = 0; i < activeAwnings.length; i++) {
-      const item = activeAwnings[i];
-      const a = item.a;
-      const dx = a.x - camX;
-      const dy = a.y - camY;
-      const dz = a.z - camZ;
-      const d2 = dx * dx + dz * dz + dy * dy;
-      if (d2 > STORE_MAX_DIST * STORE_MAX_DIST) continue;
-      const d = Math.sqrt(d2);
-      const forwardDot = dx * fwdX + dz * fwdZ;
-      const effDist = d + Math.max(0, 6.0 - forwardDot) * 2.8;
-      if (effDist >= STORE_MAX_DIST) continue;
-      spotCandidates.push({ item, effDist });
-    }
-    spotCandidates.sort((a, b) => a.effDist - b.effDist);
-
-    const storeCutoff = spotCandidates.length > STORE_SPOT_POOL
-      ? Math.min(STORE_MAX_DIST, spotCandidates[STORE_SPOT_POOL].effDist)
-      : STORE_MAX_DIST;
-    const activeSpots = Math.min(STORE_SPOT_POOL, spotCandidates.length);
-    for (let i = 0; i < STORE_SPOT_POOL; i++) {
-      const spot = storeSpotPool[i];
-      if (i < activeSpots) {
-        const cand = spotCandidates[i];
-        const { a, themeIdx, ry } = cand.item;
-        const fade = smoothFade(cand.effDist, storeCutoff * 0.62, storeCutoff);
-        const outX = Math.cos(ry);
-        const outZ = -Math.sin(ry);
-        spot.position.set(a.x + outX * 0.45, a.y + 0.55, a.z + outZ * 0.45);
-        spot.target.position.set(a.x + outX * 1.85, a.y - 3.8, a.z + outZ * 1.85);
-        spot.target.updateMatrixWorld();
-        spot.color.copy(storeThemeColors[themeIdx % storeThemeColors.length]);
-        spot.intensity = STORE_SPOT_INTENSITY * fade;
-      } else {
-        spot.intensity = 0;
-        spot.position.set(0, -1000, 0);
-      }
-    }
   }
 
   // Initial Quadtree stream centered at Midtown 5th Ave & 42nd St
@@ -899,7 +735,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     colliders,
     allBlocks,
     update,
-    updateLights
+    updateLights: storefrontDetails.updateLights
   };
 }
 

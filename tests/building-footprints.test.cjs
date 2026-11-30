@@ -38,9 +38,12 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
+  imports: { './building-collision.js': collision }
+});
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
-    './building-collision.js': collision }
+    './building-collision.js': collision, './building-details.js': details }
 });
 const p = (x, z) => ({ x, z });
 const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
@@ -51,7 +54,10 @@ const record = (outer, extra = {}) => {
   b.cz = (Math.min(...points.map(p => p.z)) + Math.max(...points.map(p => p.z))) / 2;
   return b;
 };
-const build = (records, getNeighbours) => { triangulations = []; return createBuildingFootprints({}, records, getNeighbours); };
+const build = (records, getNeighbours) => {
+  triangulations = [];
+  return createBuildingFootprints([{ material: {}, records, getNeighbours }]);
+};
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} != ${expected}`);
 
 test('arbitrary wall angles preserve dimensions, outward normals and facade attributes', () => {
@@ -175,4 +181,80 @@ test('party-wall sign clearance uses the tallest neighbor and leaves courtyard w
   }
   assert.equal(blankVertices, 4);
   for (let i = 16; i < 32; i++) assert.equal(attrs.facadeWall.array[i * 3 + 2], 2);
+});
+
+test('shop walls draw their ground floor with the storefront material, read left to right from the street', () => {
+  const shopMaterial = {}, facadeMaterial = {}, brickMaterial = {};
+  const b = record(square(), { polygons: [{ outer: square(), holes: [[p(3, 3), p(7, 3), p(7, 7), p(3, 7)]] }] });
+  const neighbour = record([p(10, 0), p(20, 0), p(20, 10), p(10, 10)], { height: 12 });
+  const across = record(square(30));
+  triangulations = [];
+  const group = createBuildingFootprints([
+    { material: facadeMaterial, records: [b], getNeighbours: () => [reserve(neighbour)], groundFloor: 3.8 },
+    { material: brickMaterial, records: [across], groundFloor: 3.5 }
+  ], shopMaterial);
+  const shops = group.children.filter(mesh => mesh.material === shopMaterial);
+  const facade = group.children.find(mesh => mesh.material === facadeMaterial).geometry.attributes;
+  assert.equal(group.children.length, 3, 'one facade mesh per material and cell, one storefront mesh per cell');
+  assert.equal(shops.length, 1);
+  assert.equal(shops[0].renderOrder, -1, 'shop floors draw first and hide the walls behind them');
+  assert.equal(shops[0].castShadow, true);
+  const shop = shops[0].geometry.attributes;
+  // Three of b's walls are shops (its party wall and courtyard keep their whole facade), then the brick building's
+  // four, which end at its own storey height
+  assert.equal(shop.position.array.length / 3, 28);
+  close(shop.position.array[14 * 3 + 1], 3.5);
+  for (let w = 0; w < 4; w++) {
+    const kind = facade.facadeWall.array[w * 12 + 2], bottom = facade.position.array[w * 12 + 1];
+    close(bottom, kind === 0 ? 3.8 : 0.22);
+    close(facade.facadeWall.array[w * 12 + 1], 60.22 - bottom);
+  }
+  for (let q = 0; q < 3; q++) {
+    const v = (k) => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
+    close(v(0)[1], 0.22);
+    close(v(2)[1], 3.8);
+    const width = Math.hypot(v(1)[0] - v(0)[0], v(1)[2] - v(0)[2]);
+    close(shop.shopWall.array[q * 12 + 1], width / details.shopsAlong(width));
+    close(shop.shopWall.array[q * 12], 0);
+    close(shop.shopWall.array[q * 12 + 3], width);
+    close(shop.shopWall.array[q * 12 + 2], 3.8);
+    // Seen from outside (looking against the normal), the wall's metres run to the right
+    const n = shop.normal.array.slice(q * 12, q * 12 + 3), dx = v(1)[0] - v(0)[0], dz = v(1)[2] - v(0)[2];
+    assert.ok(dx * n[2] - dz * n[0] > 0);
+  }
+});
+
+test('each shop is one quad that knows who keeps it, as the awning hung on it does', () => {
+  const angle = 0.6, rotate = ({ x, z }) => p(x * Math.cos(angle) - z * Math.sin(angle), x * Math.sin(angle) + z * Math.cos(angle));
+  const b = record([p(0, 0), p(37, 0), p(37, 23), p(0, 23)].map(rotate));
+  const shopMaterial = {};
+  let checked = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    let state = seed * 7919;
+    const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+    b.awnings = [];
+    details.addBuildingDetails(b, { cornices: [], waterTowers: [], hvacUnits: [], awnings: b.awnings, scaffoldSheds: [] },
+      { masonry: true, rand, neighbours: [b], groundFloor: 3.7 });
+    triangulations = [];
+    const group = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], shopMaterial);
+    const shop = group.children.find(mesh => mesh.material === shopMaterial).geometry.attributes;
+    // 37 m walls hold five shops and 23 m walls three
+    assert.equal(shop.position.array.length / 12, 16);
+    const quads = Array.from({ length: 16 }, (_, q) => {
+      const v = k => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
+      const width = Math.hypot(v(1)[0] - v(0)[0], v(1)[2] - v(0)[2]);
+      close(shop.shopWall.array[q * 12 + 3], width);
+      close(shop.shopWall.array[q * 12 + 4], width);
+      return { x: (v(0)[0] + v(1)[0]) / 2, z: (v(0)[2] + v(1)[2]) / 2, shop: Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)) };
+    });
+    for (const a of b.awnings) {
+      const wx = a.x - Math.cos(a.ry) * a.w / 2, wz = a.z + Math.sin(a.ry) * a.w / 2;
+      const quad = quads.find(q => Math.hypot(q.x - wx, q.z - wz) < 1e-3);
+      assert.ok(quad, 'the awning hangs over the middle of a shop front');
+      assert.deepEqual(quad.shop, Array.from(new Float32Array([a.seed, a.namePick, a.lit ? 1 : 0, 1])));
+      checked++;
+    }
+    assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
+  }
+  assert.ok(checked > 20, 'exercise actual awnings');
 });
