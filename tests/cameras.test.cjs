@@ -166,7 +166,8 @@ test('mouse orbit and wheel zoom retain their behavior and bounds', () => {
   const h = cameraHarness();
   h.pointer(h.canvas, 'pointerdown', 1, 0, 0, 'mouse', 2);
   assert.equal(h.camera.isDragging, false);
-  h.pointer(h.canvas, 'pointerdown', 1, 0, 0, 'mouse');
+  const down = h.pointer(h.canvas, 'pointerdown', 1, 0, 0, 'mouse');
+  assert.equal(down.prevented, false);
   h.pointer(h.canvas, 'pointermove', 1, 10, 20, 'mouse');
   close(h.camera.orbitYawOffset, -0.065);
   close(h.camera.orbitPitchOffset, 0.19);

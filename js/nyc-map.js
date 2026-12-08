@@ -551,7 +551,6 @@ class NYCMapSystem {
       this.fullCanvas.style.touchAction = 'none';
       this.fullCanvas.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || !this.isFullMapOpen || this.panPointerId !== null) return;
-        e.preventDefault();
         this.panPointerId = e.pointerId;
         this.fullCanvas.setPointerCapture(e.pointerId);
         this.isPanning = true;
