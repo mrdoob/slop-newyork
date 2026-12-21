@@ -144,8 +144,11 @@ function buildStructures(scene) {
       if (d < bd) { bd = d; best = h; }
     });
     if (best === null) return null;
-    // the street wins where it is nearer, except over a cutting's opening
-    if (!inCutting(x, z) && Math.abs(y) < bd - 0.5) return null; // (a deck rising from street level keeps its car)
+    // the street wins where it is nearer, except over a cutting's opening, or where the roadway is within a step of
+    // the car or just above it (a car can't sit inside a deck: a ramp rising from the street, or a deck it was pushed
+    // onto from the side, lifts it up)
+    const inside = best > y && best - y < 1.2;
+    if (!inCutting(x, z) && bd > 0.5 && !inside && Math.abs(y) < bd) return null;
     return best;
   }
   // Is (x, z) on a structure's roadway at about height y? (decks at street level included)

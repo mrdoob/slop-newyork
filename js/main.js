@@ -11,6 +11,8 @@ import { buildCityGrid } from './city-grid.js';
 import { buildSurroundings } from './surroundings.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildStructures } from './structures.js';
+import { terrainHeight, applyTerrain, tessellateForTerrain, sampleTerrain } from './terrain.js';
+import { setGroundHeightNode } from './tsl-materials.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
@@ -27,6 +29,7 @@ import { CityAudioSystem } from './audio-system.js';
 // Application setup, shader warm-up and frame loop.
 
 async function initApp() {
+  setGroundHeightNode(sampleTerrain); // facades count floors from the hills' ground (terrain.js)
   const container = document.getElementById('canvas-container');
   const loadingOverlay = document.getElementById('loading-overlay');
   const loadingStatus = document.getElementById('loading-status');
@@ -221,7 +224,9 @@ async function initApp() {
   const cullingRoots = ['MumbaiCityGround', 'MumbaiStructures', 'MumbaiCityBlocks', 'MumbaiStreetDetails', 'MumbaiLandmarks', 'MumbaiSurroundings', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
+  tessellateForTerrain(cullingRoots); // long flat triangles over the hills bend with them (terrain.js)
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
+  applyTerrain(scene); // before anything is compiled: a material's vertex stage is built once
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
@@ -662,12 +667,46 @@ async function initApp() {
 
   // Compile shaders behind the loading screen. Overlapping compileAsync() jobs keep compilation moving
   // while individual jobs yield to the browser.
+  // Hills (terrain.js): the world is drawn lifted by the ground height; the camera and the lights are lifted by the
+  // same amount for the frame and put back afterwards, so the game's own positions stay on the flat datum
+  const terrainLights = [];
+  let terrainLightsAt = -1;
+  const liftedPos = new THREE.Vector3();
+  function collectTerrainLights() {
+    applyTerrain(scene);
+    terrainLights.length = 0;
+    scene.traverse((o) => { if ((o.isPointLight || o.isSpotLight) && !o.userData.noTerrain) terrainLights.push(o); });
+  }
+  const liftSaved = [];
+  const tmpW = new THREE.Vector3();
+  function liftForRender() {
+    const cam = cameraSystem.camera;
+    liftSaved.length = 0;
+    const lift = (o, h) => { liftSaved.push(o, o.position.y); o.position.y += h; o.updateMatrixWorld(); };
+    // the higher of the ground under the camera and under the player, so a chase camera never sinks into the slope
+    // between them
+    const player = controllerManager.getActiveEntity();
+    lift(cam, Math.max(terrainHeight(cam.position.x, cam.position.z), player ? terrainHeight(player.position.x, player.position.z) : 0));
+    for (const l of terrainLights) {
+      if (!l.visible || l.intensity <= 0) continue;
+      l.getWorldPosition(tmpW);
+      const h = terrainHeight(tmpW.x, tmpW.z);
+      if (!h) continue;
+      lift(l, h);
+      if (l.target && l.target.parent !== l) lift(l.target, h);
+    }
+  }
+  function dropAfterRender() {
+    for (let i = liftSaved.length - 2; i >= 0; i -= 2) { liftSaved[i].position.y = liftSaved[i + 1]; liftSaved[i].updateMatrixWorld(); }
+    liftSaved.length = 0;
+  }
   const COMPILE_POOL = 16;
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
   async function precompileShaders() {
     await showLoadingStage('Preparing reflections and bloom...', 'postFX');
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
+    collectTerrainLights();
     scene.visible = false;
     renderPipeline.render();
     scene.visible = true;
@@ -777,7 +816,7 @@ async function initApp() {
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
-    lightingSystem.update(cameraSystem.currentPos);
+    lightingSystem.update(liftedPos.copy(cameraSystem.currentPos).setY(cameraSystem.currentPos.y + terrainHeight(cameraSystem.currentPos.x, cameraSystem.currentPos.z)));
     colorGrade.update();
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
@@ -785,6 +824,8 @@ async function initApp() {
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
 
+    if (++terrainLightsAt % 120 === 0) collectTerrainLights(); // catch late-added meshes & lights
+    liftForRender();
     // Render frame via TSL RenderPipeline (SSR + Bloom)
     if (!warmedUp) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
@@ -806,6 +847,7 @@ async function initApp() {
       markInit('warmup');
     }
     renderPipeline.render();
+    dropAfterRender();
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');

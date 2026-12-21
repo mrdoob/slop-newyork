@@ -69,6 +69,12 @@ import {
 } from './city-config.js';
 import { mulberry32 } from './random.js';
 
+// Hills (terrain.js) lift buildings by the ground height when drawn; facades count their floors from the ground, so
+// they take that lift back off. main.js hands in the ground-height node before any building material is made.
+let groundHeightNode = null;
+function setGroundHeightNode(fn) { groundHeightNode = fn; }
+const heightAboveGround = () => (groundHeightNode ? positionWorld.y.sub(groundHeightNode(positionWorld.xz)) : positionWorld.y);
+
 // Procedural city materials: facades and interiors, vegetation, roads, water and lighting effects.
 
 // Shared live uniforms controlled by lighting / time-of-day presets
@@ -552,7 +558,7 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
     uCoord = gridU.mul(bayWidth);
   }
 
-  const vCoord = positionWorld.y;
+  const vCoord = heightAboveGround();
   const gridV = vCoord.div(floorHeight);
   const cellId = vec2(floor(gridU), floor(gridV));
   const cellUV = vec2(fract(gridU), fract(gridV));
@@ -864,7 +870,7 @@ function storefront(wall, shop, y) {
 // alone, so the facade shaders above them never carry the storefront's code.
 function createStorefrontMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial();
-  const shop = storefront(attribute('shopWall', 'vec3'), attribute('shop', 'vec4'), positionWorld.y);
+  const shop = storefront(attribute('shopWall', 'vec3'), attribute('shop', 'vec4'), heightAboveGround());
   mat.colorNode = shop.element(0);
   mat.emissiveNode = shop.element(1);
   mat.roughnessNode = shop.element(2).x;
@@ -3821,6 +3827,7 @@ export {
   storefrontLabel,
   SHOP_NIGHT,
   shopNightFactor,
+  setGroundHeightNode,
   createCurtainWallMaterial,
   createPreWarBuildingMaterial,
   createStorefrontMaterial,
