@@ -5,7 +5,7 @@ import {
   getIslandBoundsAtZ,
   BLOCKS
 } from './city-config.js';
-import { GEO } from './nyc-geodata.js';
+import { GEO } from './mumbai-geodata.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 
 // Drivable road graph derived from the ground layout that city-grid.js actually builds: avenue corridors
@@ -22,6 +22,15 @@ const Z_MAX = Math.ceil(ISLAND_BOUNDS.maxZ) + 20;
 const LANE_CLEAR = 1.2; // half width each lane keeps free of obstacles
 const CROSSWALK = 2.5; // depth between an intersection box and its stop lines
 const SHORE_MARGIN = 6;
+// India drives on the left. Every lane offset is measured along an edge's "kerb-side normal" (rx, rz): to the right
+// of travel for right-hand traffic, to the left for left-hand traffic. Turns are labelled in that same mirrored frame,
+// so 'L' always means the turn across oncoming traffic (a physical right turn in Mumbai) and 'R' the kerb-side turn.
+const LEFT_HAND_TRAFFIC = true;
+const SIDE = LEFT_HAND_TRAFFIC ? -1 : 1;
+// Surveyed building outlines (colliders with a footprint polygon) that reach past the curb (verandahs, arcades and
+// porches mapped with the building, or a street narrower than its class suggests) don't close the centreline streets'
+// lanes: the curbs, carved from the same street data, bound the carriageway. They still block walkers and the player.
+const BUILDINGS_YIELD_TO_CURBS = true;
 
 function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   // 1. Spatial hash of ground footprints: curbs bound the roads, everything else also blocks pedestrians
@@ -103,7 +112,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   const blockedOnStreet = (x, z, clear) => !onLand(x - clear, x + clear, z - clear, z + clear) ||
     query(x - 0.3, x + 0.3, z - 0.3, z + 0.3, (r) => r.curb) ||
     nearMedian(x, z, clear) ||
-    query(x - clear, x + clear, z - clear, z + clear, (r) => !r.curb && !r.pedestrianOnly && (r.maxX - r.minX < 50 || r.maxZ - r.minZ < 50) && !medianBox(r));
+    query(x - clear, x + clear, z - clear, z + clear, (r) => !r.curb && !r.pedestrianOnly && !(BUILDINGS_YIELD_TO_CURBS && r.polygon) && (r.maxX - r.minX < 50 || r.maxZ - r.minZ < 50) && !medianBox(r));
 
   // 2. Avenue corridors: the most common curb-to-curb gap around each avenue's nominal x along its own stretches
   //    (CSCL: an avenue only exists between its ends, e.g. Irving Pl 14th-20th St, so it never claims a neighbour's
@@ -445,7 +454,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
         Math.min(az, az + dz * span) - cz, Math.max(az, az + dz * span) + cz);
     });
     if (!open.length) return;
-    edges.push({ from, to, axis, x0, z0, dx, dz, rx: -dz, rz: dx, span, half, lanes: open.sort((p, q) => p - q), moves: [] });
+    edges.push({ from, to, axis, x0, z0, dx, dz, rx: -dz * SIDE, rz: dx * SIDE, span, half, lanes: open.sort((p, q) => p - q), moves: [] });
   }
   for (const a of avenues) {
     a.nodes.sort((m, n) => m.z - n.z);
@@ -476,7 +485,8 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   const laneOpen = (x0, z0, dx, dz, span, o) => {
     const clear = Math.min(12, span / 2);
     for (let t = clear; t <= span - clear + 1e-6; t += 2.5) {
-      if (blockedOnStreet(x0 + dx * t - dz * o, z0 + dz * t + dx * o, LANE_CLEAR)) return false;
+      const x = x0 + dx * t - dz * o * SIDE, z = z0 + dz * t + dx * o * SIDE;
+      if (blockedOnStreet(x, z, LANE_CLEAR)) return false;
     }
     return true;
   };
@@ -489,7 +499,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     const dz = (to.z - z0) / span;
     const open = lanes.filter((o) => laneOpen(x0, z0, dx, dz, span, o));
     if (!open.length) return;
-    edges.push({ from, to, axis, x0, z0, dx, dz, rx: -dz, rz: dx, span, half, lanes: open.sort((p, q) => p - q), moves: [], general: true, cand: lanes, divided: !!divided });
+    edges.push({ from, to, axis, x0, z0, dx, dz, rx: -dz * SIDE, rz: dx * SIDE, span, half, lanes: open.sort((p, q) => p - q), moves: [], general: true, cand: lanes, divided: !!divided });
   }
   // A divided road drawn as two one-way roadways between the same two junctions (most of the Bowery) runs both ways
   // along one centreline here: each way keeps to the right of it, as on a two-way street, and the road is as wide as
@@ -828,7 +838,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     const n = e.lanes.length;
     for (const f of e.to.out) {
       if (f.to === e.from || e.dx * f.dx + e.dz * f.dz < -0.5) continue;
-      const cross = e.dx * f.dz - e.dz * f.dx;
+      const cross = (e.dx * f.dz - e.dz * f.dx) * SIDE; // in the kerb-side frame (see LEFT_HAND_TRAFFIC)
       e.moves.push({ to: f, turn: cross > 0.5 ? 'R' : cross < -0.5 ? 'L' : 'S', cross, out: new Array(n).fill(-1) });
     }
     // the straightest first: where a road forks, the branch going most nearly straight on keeps most of its lanes
@@ -1180,4 +1190,4 @@ function curvePoint(c, s, out) {
   return out;
 }
 
-export { buildRoadNetwork, CROSSWALK };
+export { buildRoadNetwork, CROSSWALK, LEFT_HAND_TRAFFIC };

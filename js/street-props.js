@@ -40,8 +40,10 @@ function atlasPlane(width, height, rect, x, y, z, rotationX = 0, rotationY = 0) 
   return geometry.rotateX(rotationX).rotateY(rotationY).translate(x, y, z);
 }
 
+// Station entrances styled after Mumbai Metro Line 3 (the Aqua Line): brushed-steel railings with aqua posts, the
+// aqua "Metro" board and lamp globes (the same kiosk marks the Western & Central Railway stations' street entrances)
 export function createSubwayEntranceParts() {
-  const green = 0x254938;
+  const green = 0x0f7f8c; // Aqua Line teal
   const structure = [box(2.1, 1.22, 6.2, 0, -0.39, 0, 0x777c78)];
   for (const x of [-0.98, 0.98]) {
     structure.push(box(0.14, 0.13, 6.2, x, 0.285, 0, 0x777c78));
@@ -56,7 +58,7 @@ export function createSubwayEntranceParts() {
   structure.push(box(1.9, 0.42, 0.09, 0, 1.66, -2.98, 0x151a18));
 
   const atlas = canvasTexture(1024, 1024, (ctx) => {
-    ctx.fillStyle = '#254938';
+    ctx.fillStyle = '#0f7f8c';
     for (let x = 12; x < 1024; x += 32) ctx.fillRect(x, 0, 5, 256);
     ctx.fillRect(0, 57, 1024, 5);
     ctx.fillRect(0, 211, 1024, 5);
@@ -88,13 +90,23 @@ export function createSubwayEntranceParts() {
       ctx.fill();
     }
 
-    ctx.fillStyle = '#111615';
+    // the station board: the Line 3 aqua band, the "M" roundel and the bilingual name
+    ctx.fillStyle = '#00a3b4';
     ctx.fillRect(520, 264, 504, 108);
-    ctx.fillStyle = '#f2f1e8';
-    ctx.fillRect(534, 274, 476, 3);
-    ctx.font = 'bold 70px Arial, sans-serif';
+    ctx.fillStyle = '#f7f7f2';
+    ctx.beginPath();
+    ctx.arc(578, 318, 40, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#00a3b4';
+    ctx.font = 'bold 56px Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Subway', 772, 349);
+    ctx.fillText('M', 578, 338);
+    ctx.fillStyle = '#f7f7f2';
+    ctx.font = 'bold 60px Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Metro', 636, 330);
+    ctx.font = '26px Arial, sans-serif';
+    ctx.fillText('मेट्रो · Line 3', 640, 362);
   });
   const details = [];
   for (const x of [-0.98, 0.98]) {
@@ -107,13 +119,13 @@ export function createSubwayEntranceParts() {
 
   const globes = [];
   for (const x of [-0.98, 0.98]) {
-    globes.push(colored(new THREE.SphereGeometry(0.23, 8, 2, 0, Math.PI * 2, 0, Math.PI / 2).translate(x, 2.57, 2.98), 0x3b9761));
+    globes.push(colored(new THREE.SphereGeometry(0.23, 8, 2, 0, Math.PI * 2, 0, Math.PI / 2).translate(x, 2.57, 2.98), 0x16b4c4));
     globes.push(colored(new THREE.SphereGeometry(0.23, 8, 2, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).translate(x, 2.57, 2.98), 0xe2e6ce));
   }
   return [
     { name: 'subway-frame', geometry: merged(structure), material: new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.35 }) },
     { name: 'subway-details', geometry: merged(details), material: new THREE.MeshStandardNodeMaterial({ map: atlas, roughness: 0.8, alphaTest: 0.1, alphaToCoverage: true, side: THREE.DoubleSide }) },
-    { name: 'subway-globes', geometry: merged(globes), material: new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.4, emissive: 0xb7d9ba, emissiveIntensity: 0.18 }), castShadow: false }
+    { name: 'subway-globes', geometry: merged(globes), material: new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.4, emissive: 0xa8e6ec, emissiveIntensity: 0.18 }), castShadow: false }
   ];
 }
 

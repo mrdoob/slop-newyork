@@ -31,7 +31,7 @@ function area(ring) {
 
 test('the compressed survey retains every footprint, courtyard and quantized dimension', async () => {
   const REAL_BUILDINGS = await buildings;
-  assert.equal(REAL_BUILDINGS.length, 37353);
+  assert.equal(REAL_BUILDINGS.length, 13233);
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
     assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 472);
@@ -59,20 +59,19 @@ test('the compressed survey retains every footprint, courtyard and quantized dim
     assert.equal(building.cx, (building.minX + building.maxX) / 2);
     assert.equal(building.cz, (building.minZ + building.maxZ) / 2);
   }
-  assert.equal(holes, 661);
+  assert.equal(holes, 0); // Overture footprints carry no courtyards in this extract
 });
 
-test('survey buildings align with the existing city coordinate frame', async () => {
+test('survey buildings align with the Mumbai coordinate frame', async () => {
   const REAL_BUILDINGS = await buildings;
-  for (const [name, x, z, height, year] of [
-    ['Empire State Building', -90.5, 685.5, 378, 1930],
-    ['Chrysler Building', 510, -45.75, 289, 1930],
-    ['One World Trade Center', -203.25, 5253.25, 429, 2010]
+  // Landmark sites (from the same survey) must sit on a surveyed footprint.
+  for (const [name, x, z] of [
+    ['Chhatrapati Shivaji Maharaj Terminus', 1106.8, -881.9],
+    ['Rajabai Clock Tower', 425.1, 258.8],
+    ['Taj Mahal Palace Hotel', 742.7, 1117.8]
   ]) {
-    const building = REAL_BUILDINGS.find(b => b.cx === x && b.cz === z);
-    assert.ok(building, `${name} remains in the measured position.`);
-    assert.equal(building.height, height);
-    assert.equal(building.year, year);
+    const near = REAL_BUILDINGS.some(b => x >= b.minX - 15 && x <= b.maxX + 15 && z >= b.minZ - 15 && z <= b.maxZ + 15);
+    assert.ok(near, `${name} has a surveyed footprint at its site.`);
   }
 });
 

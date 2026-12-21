@@ -65,8 +65,7 @@ import {
   ISLAND_BOUNDS,
   getIslandBoundsAtZ,
   NJ_SHORELINE_POLYGON,
-  LONG_ISLAND_POLYGONS,
-  streetZ
+  LONG_ISLAND_POLYGONS
 } from './city-config.js';
 import { mulberry32 } from './random.js';
 
@@ -3366,7 +3365,6 @@ function createWaterMaterial() {
     return terms[0];
   };
   const CPB = CENTRAL_PARK_BOUNDS;
-  const zSt = (n) => streetZ(n);
   mat.emissiveNode = Fn(() => {
     const emit = vec3(0.0).toVar();
     const night = smoothstep(0.55, 1.35, cityUniforms.uInteriorGlow);
@@ -3418,12 +3416,13 @@ function createWaterMaterial() {
         const hRefl = tHit.mul(tanEl); // height up the facades that this reflection sees
         const u = hit.x.add(hit.y); // runs along whichever face was hit
 
-        // Skyline heights: Midtown (60th to 28th St) & the Financial District (south of Chambers St) stand tallest
-        const midtown = smoothstep(zSt(80), zSt(60), hit.y).mul(float(1.0).sub(smoothstep(zSt(28), zSt(14), hit.y)));
-        const manhattanS = mix(float(70.0), float(215.0), max(midtown, smoothstep(4400.0, 4950.0, hit.y)));
-        // Across the rivers: the Jersey City towers (Newport to Exchange Place) & Long Island City (opposite 60th-26th St)
-        const jerseyCity = smoothstep(3300.0, 3900.0, hit.y).mul(float(1.0).sub(smoothstep(6100.0, 6500.0, hit.y))).mul(step(hit.x, 0.0));
-        const lic = smoothstep(zSt(62), zSt(57), hit.y).mul(float(1.0).sub(smoothstep(zSt(30), zSt(25), hit.y))).mul(step(0.0, hit.x));
+        // Skyline heights: the Nariman Point & Cuffe Parade towers (south-west of Churchgate) stand tallest; Fort and
+        // Colaba are low heritage stone. Across the water: Malabar Hill's towers to the north-west, the low mainland
+        // (Navi Mumbai, Uran) across the harbour to the east
+        const nariman = smoothstep(200.0, 800.0, hit.y).mul(float(1.0).sub(smoothstep(2600.0, 3400.0, hit.y))).mul(step(hit.x, 0.0));
+        const manhattanS = mix(float(35.0), float(150.0), nariman);
+        const jerseyCity = float(1.0).sub(smoothstep(-3500.0, -2500.0, hit.y)).mul(step(hit.x, 0.0)); // Malabar Hill
+        const lic = float(0.0).mul(hit.x);
         const S = mix(mix(mix(float(30.0), float(120.0), max(jerseyCity, lic)), manhattanS, onIsland), float(120.0), lake);
         const brightness = mix(mix(float(0.6), float(1.0), onIsland), float(0.8), lake);
 

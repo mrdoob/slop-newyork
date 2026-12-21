@@ -25,9 +25,9 @@ const trees = loadTrees();
 test('survey tree locations are unique, quantized and inside the detailed map', async () => {
   const REAL_TREES = await trees;
   assert.ok(REAL_TREES instanceof Float32Array);
-  assert.equal(REAL_TREES.length, 70680 * 2);
-  const geo = readFileSync(join(__dirname, '../js/nyc-geodata.js'), 'utf8');
-  const ring = new Script(`${geo.replace('export const GEO', 'const GEO')}\nGEO.manhattan`).runInNewContext();
+  assert.equal(REAL_TREES.length, 228 * 2);
+  const geo = readFileSync(join(__dirname, '../js/mumbai-geodata.js'), 'utf8');
+  const ring = new Script(`${geo.replace('export const GEO', 'const GEO')}\nGEO.peninsula`).runInNewContext();
   function inside(x, z) {
     let hit = false;
     for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
@@ -46,9 +46,7 @@ test('survey tree locations are unique, quantized and inside the detailed map', 
     // Boundary locations may move up to 0.25 m on each axis when rounded.
     assert.ok(inside(x, z) || [-0.25, 0.25].some(dx => [-0.25, 0.25].some(dz => inside(x + dx, z + dz))));
   }
-  for (const key of ['-35.5,57.5', '549.5,5512', '459,-4232.5']) {
-    assert.ok(seen.has(key), 'Sampled Midtown, Lower Manhattan and Upper East Side trees retain their positions.');
-  }
+  assert.equal(seen.size, 228);
 });
 
 test('tree generator filters and deduplicates locations, and signed deltas round trip', async () => {

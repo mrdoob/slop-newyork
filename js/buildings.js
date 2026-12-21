@@ -24,8 +24,8 @@ import {
   CENTRAL_PARK_BOUNDS,
   ISLAND_BOUNDS,
   LANDMARK_SITES,
-  streetZ,
-  avenueX
+  TELEPORT_LOCATIONS,
+  streetZ
 } from './city-config.js';
 import {
   createPreWarBuildingMaterial,
@@ -34,7 +34,9 @@ import {
   createBillboardMaterial,
   filteredPulse
 } from './tsl-materials.js';
-import { GEO } from './nyc-geodata.js';
+import { GEO } from './mumbai-geodata.js';
+
+const FIRE_ESCAPES = false;
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { createBuildingFootprints } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
@@ -140,7 +142,7 @@ class Quadtree {
 
 function buildCityBlocks(scene, landmarkColliders = []) {
   const group = new THREE.Group();
-  group.name = 'ManhattanCityBlocks';
+  group.name = 'MumbaiCityBlocks';
   const colliders = [];
 
   // Stream nearby architectural details.
@@ -232,11 +234,10 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   })();
   const inBowtie = (x, z) => !!TS && z > TS.zN && z < TS.zS && (Math.abs(x - TS.xAt(z)) < TS.halfB || Math.abs(x - TS.x7) < TS.half7);
 
-  // Keep authored landmarks clear of surveyed buildings and architectural details.
+  // Keep authored landmarks clear of surveyed buildings and architectural details (landmarks.js builds these four;
+  // the survey supplies everything around them).
   const LANDMARK_RESERVE = [
-    ['Empire State Building'], ['Chrysler Building'], ['One Vanderbilt'], ['Grand Central Terminal'], ['MetLife Building'],
-    ['Stephen A. Schwarzman Building'], ['One Times Square'], ['30 Rockefeller Plaza'], ['Citigroup Center'],
-    ['Seagram Building', { x0: avenueX('park') + 20 }], ['Flatiron Building'], ['One World Trade Center'], ['New York Stock Exchange']
+    ['Gateway of India'], ['Chhatrapati Shivaji Maharaj Terminus'], ['Taj Mahal Palace Hotel'], ['Rajabai Clock Tower']
   ].map(([name, o]) => {
     const t = LANDMARK_SITES[name];
     if (!t) return null;
@@ -303,6 +304,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   }
 
   function addSurveyedFireEscapes(b, detail, storey, neighbours) {
+    // Iron fire escapes are a New York tenement feature: Mumbai's chawls and Art Deco blocks have none
+    if (!FIRE_ESCAPES) return;
     if (!b.year || b.year >= 1945 || b.height > 30) return;
     const floors = Math.floor((b.height + 0.22) / storey);
     if (floors < 3) return;
@@ -726,8 +729,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     flagRange(shedInst.instanceMatrix, shedCount);
   }
 
-  // Initial Quadtree stream centered at Midtown 5th Ave & 42nd St
-  update(0, 62, true);
+  // Initial Quadtree stream centred on the player's first spawn beside Oval Maidan, near Churchgate
+  update(TELEPORT_LOCATIONS.spawn.x, TELEPORT_LOCATIONS.spawn.z, true);
 
   scene.add(group);
   return {

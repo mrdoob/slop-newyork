@@ -5,7 +5,8 @@ import {
   getIslandBoundsAtZ,
   isTypingInField,
   blockAt,
-  streetZ
+  onPeninsula,
+  TELEPORT_LOCATIONS
 } from './city-config.js';
 import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
 import {
@@ -33,8 +34,15 @@ import { polygonContact } from './building-collision.js';
 
 // Player models, animation and movement for walking, driving, cycling and flying.
 
-// Spawn on 5th Ave at 37th St, facing south down the avenue toward the Empire State Building (34th St)
-const SPAWN_Z = streetZ(37);
+// Spawn on the street beside Oval Maidan, a short walk from Churchgate (city-config.js TELEPORT_LOCATIONS.spawn): the car
+// in the kerb-side lane, the walker on the footpath beyond it, the cyclist just behind, the helicopter over the maidan
+const SPAWN = TELEPORT_LOCATIONS?.spawn ?? { x: 0, z: 0, heading: 0 };
+const SPAWN_FWD = { x: Math.sin(SPAWN.heading), z: Math.cos(SPAWN.heading) };
+const SPAWN_LEFT = { x: Math.cos(SPAWN.heading), z: -Math.sin(SPAWN.heading) }; // the kerb side (left-hand traffic)
+const spawnAt = (along, left) => ({ x: SPAWN.x + SPAWN_FWD.x * along + SPAWN_LEFT.x * left, z: SPAWN.z + SPAWN_FWD.z * along + SPAWN_LEFT.z * left });
+const SPAWN_PERSON = spawnAt(4, 5.5);
+const SPAWN_CYCLIST = spawnAt(-14, 0.4);
+const SPAWN_HELI = spawnAt(-60, -40);
 const groundCollider = { type: 'ground' };
 
 const CAR_DRIVE = {
@@ -492,10 +500,10 @@ class ThirdPersonControllerManager {
       shadow: pedShadow,
       crowd,
       rig,
-      position: new THREE.Vector3(-11.6, ISLAND_BOUNDS.sidewalkHeight, SPAWN_Z + 12),
-      prevX: -11.6,
-      prevZ: SPAWN_Z + 12,
-      heading: 0,
+      position: new THREE.Vector3(SPAWN_PERSON.x, ISLAND_BOUNDS.sidewalkHeight, SPAWN_PERSON.z),
+      prevX: SPAWN_PERSON.x,
+      prevZ: SPAWN_PERSON.z,
+      heading: SPAWN.heading,
       speed: 0,
       verticalVel: 0,
       jumping: false,
@@ -599,16 +607,16 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'car',
-      label: 'NYC Yellow Taxi',
+      label: 'Kaali-Peeli Taxi',
       mesh: root,
       chassisPivot,
       carState,
       headLights,
       wheels,
-      position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
-      prevX: 3.6,
-      prevZ: SPAWN_Z + 12,
-      heading: 0,
+      position: new THREE.Vector3(SPAWN.x, 0.0, SPAWN.z),
+      prevX: SPAWN.x,
+      prevZ: SPAWN.z,
+      heading: SPAWN.heading,
       speed: 0,
       vx: 0,
       vz: 0,
@@ -762,7 +770,7 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'cyclist',
-      label: 'NYC Bike Lane Cyclist',
+      label: 'Cyclist',
       mesh: root,
       leanPivot,
       frontWheel,
@@ -774,8 +782,8 @@ class ThirdPersonControllerManager {
       riderRig,
       helmet,
       headLight,
-      position: new THREE.Vector3(5.2, 0.0, SPAWN_Z - 8),
-      heading: 0,
+      position: new THREE.Vector3(SPAWN_CYCLIST.x, 0.0, SPAWN_CYCLIST.z),
+      heading: SPAWN.heading,
       speed: 0,
       leanAngle: 0,
       pedalPhase: 0,
@@ -856,8 +864,8 @@ class ThirdPersonControllerManager {
       tailRotorPivot,
       mainRotorDisc,
       tailRotorDisc,
-      position: new THREE.Vector3(-110, 96, SPAWN_Z - 60),
-      heading: 0.62,
+      position: new THREE.Vector3(SPAWN_HELI.x, 96, SPAWN_HELI.z),
+      heading: SPAWN.heading,
       speed: 0,
       verticalSpeed: 0,
       pitchAngle: 0,
@@ -875,12 +883,12 @@ class ThirdPersonControllerManager {
   }
 
   getGroundHeight(x, z, mode = 'person') {
-    // Inside Central Park (5th Ave to Central Park West, 59th St to 110th St)
+    // Inside the engine's raised park rectangle (none in Mumbai: city-config.js puts it off the map)
     const cp = CENTRAL_PARK_BOUNDS;
     if (x > cp.minX && x < cp.maxX && z > cp.minZ && z < cp.maxZ) {
       return 1.24;
     }
-    // Inside Bryant Park's Great Lawn (west of the New York Public Library, 40th-42nd St)
+    // On a raised landmark lawn (none in Mumbai)
     const lawn = bryantParkLawn;
     if (lawn && x > lawn.minX && x < lawn.maxX && z > lawn.minZ && z < lawn.maxZ) {
       return lawn.top;
@@ -954,6 +962,17 @@ class ThirdPersonControllerManager {
         if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
       } else if (pos.x > maxShoreX) {
         pos.x = maxShoreX;
+        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
+      }
+    }
+    // Inside the outer shores but in the water (Back Bay, the harbour's basins): back to the last point on land
+    if (!heli && entity) {
+      if (!onPeninsula || onPeninsula(pos.x, pos.z)) {
+        entity._landX = pos.x;
+        entity._landZ = pos.z;
+      } else if (entity._landX !== undefined) {
+        pos.x = entity._landX;
+        pos.z = entity._landZ;
         if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
       }
     }
