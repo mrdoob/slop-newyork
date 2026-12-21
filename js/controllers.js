@@ -1333,11 +1333,13 @@ class ThirdPersonControllerManager {
       // dead, and a move that takes it out of a wall is never blocked, so it can't get wedged
       if (this.structures) {
         const y = c.position.y;
-        const hits = (x, z) => this.structures.blocks(x + nextSin * 2.1, z + nextCos * 2.1, y) || this.structures.blocks(x, z, y);
+        const nose = (x, z) => this.structures.blocks(x + nextSin * 2.1, z + nextCos * 2.1, y);
+        const wedged = nose(sx, sz); // already nose-in: moves that keep the centre on the roadway are fine
+        const ok = (x, z) => !this.structures.blocks(x, z, y) && (wedged || !nose(x, z));
         const nx = c.position.x, nz = c.position.z;
-        if (hits(nx, nz) && !hits(sx, sz)) {
-          if (!hits(nx, sz)) c.position.z = sz; // slide along x
-          else if (!hits(sx, nz)) c.position.x = sx; // slide along z
+        if (!ok(nx, nz)) {
+          if (ok(nx, sz)) c.position.z = sz; // slide along x
+          else if (ok(sx, nz)) c.position.x = sx; // slide along z
           else { c.position.x = sx; c.position.z = sz; c.speed *= 0.3; }
           c.speed *= 0.85;
           c.vx *= 0.5;
