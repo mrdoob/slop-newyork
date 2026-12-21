@@ -141,7 +141,9 @@ function buildBoroughs(scene) {
   // The rest of Salsette island beyond the detailed map: the western suburbs north of Juhu (Vile Parle, Andheri) and
   // Kurla, Sion, Wadala & Chembur to the east, low land rising to the Powai & Trombay hills further out
   const WB = GEO.frame.world;
-  const inBox = (x, z) => x > WB.x0 + 2 && x < WB.x1 - 2 && z > WB.z0 + 2 && z < WB.z1 - 2;
+  // inside the map box the city draws its own land, but only within the peninsula's coastline: the rest (Bandra East,
+  // Santacruz & the Western Express Highway) is drawn here
+  const inBox = (x, z) => x > WB.x0 + 2 && x < WB.x1 - 2 && z > WB.z0 + 2 && z < WB.z1 - 2 && pointInPolygon(MANHATTAN_COASTLINE, x, z);
   const north = landGeometry(NORTH_CITY_POLYGON, { cell: 60, hill: 8, rise: 600, seed: 3, skip: inBox });
   const hills = (x, z) => {
     // Powai / Vikhroli ridge north-east and Trombay's hill east, beyond the edge of the map
@@ -175,7 +177,7 @@ function buildBoroughs(scene) {
   // Skylines
   const list = [];
   scatterBuildings(list, NORTH_CITY_POLYGON, {
-    density: 220, seed: 11, footprint: [14, 34], heightAt: northHeight, skip: (x, z) => inBox(x, z) || Math.hypot(x - WB.x1, z - WB.z0) > 16000,
+    density: 220, seed: 11, footprint: [14, 34], heightAt: northHeight, skip: (x, z) => (x > WB.x0 && x < WB.x1 && z > WB.z0 && z < WB.z1) || Math.hypot(x - WB.x1, z - WB.z0) > 16000,
     heightOf: (x, z, r) => (hills(x, z) > 25 ? 0 : r() < 0.13 ? 55 + r() * 150 : 9 + r() * 24) // suburban towers & housing
   });
   scatterBuildings(list, MAINLAND_POLYGON, {
