@@ -226,6 +226,19 @@ function mapLayers() {
     } else if (r.w >= 15) L.mainRoads.line(r.pts);
   }
 
+  // Structures (structures.js): the Coastal Road, Sea Link, expressways & flyovers as highways; the tunnels apart
+  L.tunnels = new Path2D();
+  for (const [, w, , , express, flat3, kinds] of GEO.structures || []) {
+    for (let k = 0; k + 1 < kinds.length + 1 && k * 3 + 5 < flat3.length; k++) {
+      const raised = kinds[k] === 1 || kinds[k] === 2 || express;
+      if (!raised && kinds[k] !== 3) continue;
+      const path = kinds[k] === 3 ? L.tunnels : L.highways;
+      if (!raised && w < 6) continue;
+      path.moveTo(flat3[k * 3], flat3[k * 3 + 1]);
+      path.lineTo(flat3[k * 3 + 3], flat3[k * 3 + 4]);
+    }
+  }
+
   // Landmark lots
   L.landmarks = new Path2D();
   for (const name of MODELLED_LANDMARKS) {
@@ -826,6 +839,13 @@ class NYCMapSystem {
     ctx.strokeStyle = MAP.highway;
     ctx.lineWidth = Math.max(px(isMinimap ? 2.4 : 1.6), 14);
     ctx.stroke(L.highways);
+    // the Coastal Road's tunnels: dashed, under the streets
+    ctx.save();
+    ctx.setLineDash([px(4), px(3)]);
+    ctx.lineWidth = Math.max(px(isMinimap ? 2 : 1.4), 10);
+    ctx.globalAlpha = 0.75;
+    ctx.stroke(L.tunnels);
+    ctx.restore();
 
     // 9. Bridges
     ctx.strokeStyle = MAP.bridge;

@@ -10,6 +10,7 @@ import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCAT
 import { buildCityGrid } from './city-grid.js';
 import { buildSurroundings } from './surroundings.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildStructures } from './structures.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
@@ -125,6 +126,8 @@ async function initApp() {
   // 3. Build South Mumbai's Geography, Landmarks, Blocks, Street Details & Traffic
   await showLoadingStage('Building streets, parks and waterfronts...', 'cityGrid');
   const cityGrid = buildCityGrid(scene);
+  // The Coastal Road's tunnels & cuttings, the Sea Link, flyovers & creek bridges
+  const structures = buildStructures(scene);
   markInit('cityGrid');
   await showLoadingStage('Building the harbour islands and the island city beyond...', 'boroughs');
   const boroughs = buildSurroundings(scene, { sidewalks: cityGrid.sidewalks });
@@ -150,7 +153,7 @@ async function initApp() {
     ...allColliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)
   ], streetDetails.signalIntersections);
   markInit('traffic');
-  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
+  const highwayTraffic = createHighwayTraffic(scene, [...cityGrid.highwayLanes, ...structures.lanes]);
   await showLoadingStage('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   markInit('roadPaint');
@@ -158,6 +161,7 @@ async function initApp() {
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
   await showLoadingStage('Preparing player, vehicles and controls...', 'controllers');
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  controllerManager.structures = structures;
   // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
   trafficSystem.setWorld({
     ground: (x, z) => controllerManager.getGroundHeight(x, z, 'person'),
@@ -214,7 +218,7 @@ async function initApp() {
   // Island-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
   // (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['MumbaiCityGround', 'MumbaiCityBlocks', 'MumbaiStreetDetails', 'MumbaiLandmarks', 'MumbaiSurroundings', 'RoadMarkings']
+  const cullingRoots = ['MumbaiCityGround', 'MumbaiStructures', 'MumbaiCityBlocks', 'MumbaiStreetDetails', 'MumbaiLandmarks', 'MumbaiSurroundings', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
@@ -573,6 +577,9 @@ async function initApp() {
   });
 
   const openMapBtn = document.getElementById('btn-open-map');
+  // ?debug in the URL: handles for scripted checks (placing the player in the tunnels, on the Sea Link...)
+  if (new URLSearchParams(location.search).has('debug')) window.__slop = { controllerManager, cameraSystem, teleportTo, structures };
+
   if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
 
   if (hudToggleBtn) {

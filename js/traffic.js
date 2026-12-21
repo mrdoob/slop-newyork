@@ -2594,6 +2594,9 @@ function createHighwayTraffic(scene, lanes) {
       c.z = z;
       c.yaw = yaw;
       c.placed = true;
+      // Expressway lanes (structures.js) begin & end where the road runs on past the map or merges into the
+      // streets: cars there are hidden rather than dipping below the road
+      if (lane.hideEnds && dip < lane.hideEnds) continue;
       const dx = x - cam.x;
       const dz = z - cam.z;
       const dy = y - cam.y;

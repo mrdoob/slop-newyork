@@ -8,6 +8,10 @@ import { batchStaticGroupMeshes } from './batching.js';
 // - Taj Mahal Palace Hotel (1903): stone wings with red-domed corner towers round its great central dome
 // - Chhatrapati Shivaji Maharaj Terminus (1888): the Gothic railway terminus, its ribbed central dome and spired wings
 // - Rajabai Clock Tower (1878): the 85 m Gothic clock tower over the University's Fort campus
+// - Flora Fountain (1864) at Hutatma Chowk, the Asiatic Society's Town Hall (1833) on Horniman Circle, the Bombay
+//   High Court (1878), the BSE's Phiroze Jeejeebhoy Towers (1980) and Wankhede Stadium
+// - Further north: Haji Ali Dargah on its islet with the causeway, Mahalaxmi Temple, Siddhivinayak Temple in
+//   Prabhadevi, Mount Mary Basilica and Bandra Fort (Castella de Aguada) on Land's End
 // Each is GLTF-ready: give LANDMARK_MODELS[id] a URL and the model is loaded, fitted into the same footprint and
 // height, and swapped in for the stand-in (which stays up until it arrives, or if it fails).
 
@@ -15,7 +19,17 @@ const LANDMARK_MODELS = {
   gateway: null, // e.g. './assets/landmarks/gateway-of-india.glb'
   taj: null,
   csmt: null,
-  rajabai: null
+  rajabai: null,
+  flora: null,
+  asiatic: null,
+  highcourt: null,
+  bse: null,
+  wankhede: null,
+  hajiali: null,
+  mahalaxmi: null,
+  siddhivinayak: null,
+  mountmary: null,
+  bandrafort: null
 };
 
 // Principal frame of a footprint ring (flat [x, z, ...]): centre, angle of the long axis, extents along it and across
@@ -233,6 +247,227 @@ function buildLandmarks(scene) {
     cyl(g, ochreMat, 0, 60, 0, s * 0.3, s * 0.34, 9, 8);
     cone(g, greyStoneMat, 0, 69, 0, s * 0.32, 16, 8);
   }, { height: 85, minW: 8, minD: 8 });
+
+  const whiteMat = new THREE.MeshStandardNodeMaterial({ color: 0xf1eee6, roughness: 0.6 }); // whitewash & marble
+  const goldMat = new THREE.MeshStandardNodeMaterial({ color: 0xd4a537, roughness: 0.35, metalness: 0.75 });
+  const concreteMat = new THREE.MeshStandardNodeMaterial({ color: 0xa8a39a, roughness: 0.85 });
+  const glassMat = new THREE.MeshStandardNodeMaterial({ color: 0x2c3a45, roughness: 0.15, metalness: 0.6 });
+  const turfMat = new THREE.MeshStandardNodeMaterial({ color: 0x4f8a3a, roughness: 0.9 });
+  const waterMat = new THREE.MeshStandardNodeMaterial({ color: 0x5c8fa0, roughness: 0.1, metalness: 0.2 });
+  const roofMat = new THREE.MeshStandardNodeMaterial({ color: 0xe9ecef, roughness: 0.5, metalness: 0.3 });
+  const ruinMat = new THREE.MeshStandardNodeMaterial({ color: 0x77705f, roughness: 0.95 });
+
+  // ---- Flora Fountain: a stepped octagonal basin, a carved pedestal and the goddess Flora on top ---------------------
+  place('flora', 'Flora Fountain', (g) => {
+    cyl(g, greyStoneMat, 0, 0, 0, 7.2, 7.6, 0.5, 8);
+    cyl(g, stoneMat, 0, 0.5, 0, 6.4, 6.6, 0.8, 8);
+    cyl(g, waterMat, 0, 1.25, 0, 5.8, 5.8, 0.1, 8);
+    cyl(g, stoneMat, 0, 0.5, 0, 2.4, 2.8, 3.2, 8);
+    cyl(g, whiteMat, 0, 3.7, 0, 1.8, 2.2, 1.0, 8); // carved tier with the four seasons
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 + Math.PI / 4;
+      cyl(g, whiteMat, Math.sin(a) * 2.3, 3.7, Math.cos(a) * 2.3, 0.35, 0.45, 1.6, 6);
+    }
+    cyl(g, stoneMat, 0, 4.7, 0, 1.0, 1.4, 1.6, 8);
+    cyl(g, whiteMat, 0, 6.3, 0, 0.42, 0.55, 1.9, 8); // Flora
+    dome(g, whiteMat, 0, 8.2, 0, 0.42, 1.2, 8);
+  }, { height: 9, minW: 14, minD: 14 });
+
+  // ---- Asiatic Society (Town Hall): a long Neoclassical front, a portico of eight Doric columns over 30 steps ----
+  place('asiatic', 'Asiatic Society', (g, W, D) => {
+    const w = Math.max(60, W * 0.95), d = Math.max(24, D * 0.75), H = 18;
+    box(g, stoneMat, 0, 0, 0, w, H, d);
+    box(g, whiteMat, 0, H, 0, w + 0.6, 1.2, d + 0.6); // cornice
+    // the grand stair & portico on the long front (local +z)
+    for (let k = 0; k < 10; k++) box(g, greyStoneMat, 0, k * 0.5, d / 2 + 10 - k, 34, 0.5, 2.2);
+    box(g, stoneMat, 0, 5, d / 2 + 2.5, 34, 0.6, 7);
+    for (let k = 0; k < 8; k++) cyl(g, whiteMat, -15 + (k * 30) / 7, 5.6, d / 2 + 4.6, 0.9, 1.0, H - 4.4, 12);
+    box(g, whiteMat, 0, H, d / 2 + 3.4, 35, 1.8, 7.2); // entablature
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 18, 5, 3, 1), whiteMat);
+    ped.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+    ped.scale.set(1, 1, 0.42);
+    ped.position.set(0, H + 3.4, d / 2 + 3.4);
+    g.add(ped);
+    for (let f = 0; f < 2; f++) for (let x = -w / 2 + 4; x <= w / 2 - 4; x += 5) if (Math.abs(x) > 18) box(g, darkMat, x, 3 + f * 7, d / 2 + 0.02, 1.6, 3.4, 0.1);
+  }, { height: 26, minW: 60, minD: 30 });
+
+  // ---- Bombay High Court: a long Gothic range, arcaded, with a tall central tower between octagonal turrets -------
+  place('highcourt', 'Bombay High Court', (g, W, D) => {
+    const w = Math.max(120, W * 0.95), d = Math.max(22, Math.min(30, D * 0.6)), H = 24;
+    box(g, greyStoneMat, 0, 0, 0, w, H, d);
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.01, d * 0.62, w, 3, 1), slateMat);
+    roof.rotation.z = Math.PI / 2;
+    roof.scale.set(0.5, 1, 1);
+    roof.position.set(0, H + d * 0.14, 0);
+    roof.castShadow = true;
+    g.add(roof);
+    for (let f = 0; f < 4; f++) for (let x = -w / 2 + 3; x <= w / 2 - 3; x += 3.6) box(g, darkMat, x, 1.5 + f * 5.6, d / 2 + 0.02, 1.4, 3.4, 0.1);
+    // central tower with Justice & Mercy, its four turrets and a steep pyramid roof
+    box(g, greyStoneMat, 0, 0, 0, 14, H + 22, 14);
+    cone(g, slateMat, 0, H + 22, 0, 10, 14, 4);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      cyl(g, ochreMat, sx * 7.5, 0, sz * 7.5, 1.6, 1.8, H + 26, 8);
+      cone(g, slateMat, sx * 7.5, H + 26, sz * 7.5, 1.9, 6, 8);
+    }
+    for (const sx of [-1, 1]) {
+      cyl(g, ochreMat, sx * (w / 2 - 2), 0, d / 2 - 2, 2.2, 2.4, H + 6, 8);
+      cone(g, slateMat, sx * (w / 2 - 2), H + 6, d / 2 - 2, 2.6, 7, 8);
+    }
+  }, { height: 52, minW: 120, minD: 22 });
+
+  // ---- BSE (Phiroze Jeejeebhoy Towers): a 29-storey concrete tower with ribbed faces, on a podium -----------------
+  place('bse', 'Bombay Stock Exchange', (g, W, D) => {
+    const s = Math.max(26, Math.min(36, Math.min(W, D)));
+    box(g, concreteMat, 0, 0, 0, s + 10, 9, s + 10);
+    box(g, concreteMat, 0, 9, 0, s, 104, s);
+    // the deep vertical fins & recessed glass between them
+    for (let k = -3; k <= 3; k++) {
+      for (const [x, z, w, d] of [[k * s / 7, s / 2, 0.9, 1.6], [k * s / 7, -s / 2, 0.9, 1.6], [s / 2, k * s / 7, 1.6, 0.9], [-s / 2, k * s / 7, 1.6, 0.9]]) box(g, concreteMat, x, 9, z, w, 104, d);
+    }
+    box(g, glassMat, 0, 9.5, 0, s - 0.6, 103, s + 0.4);
+    box(g, glassMat, 0, 9.5, 0, s + 0.4, 103, s - 0.6);
+    box(g, concreteMat, 0, 113, 0, s * 0.55, 9, s * 0.55); // plant room & antenna base
+    cyl(g, concreteMat, 0, 122, 0, 0.4, 0.6, 12, 6);
+  }, { height: 134, minW: 30, minD: 30 });
+
+  // ---- Wankhede Stadium: the bowl of stands round the cricket ground, sail canopies & six floodlight towers -------
+  place('wankhede', 'Wankhede Stadium', (g, W, D) => {
+    const rx = Math.max(80, W / 2 - 4), rz = Math.max(70, D / 2 - 4);
+    const field = new THREE.Mesh(new THREE.CircleGeometry(1, 48), turfMat);
+    field.rotation.x = -Math.PI / 2;
+    field.scale.set(rx * 0.68, rz * 0.68, 1);
+    field.position.y = 0.05;
+    g.add(field);
+    box(g, new THREE.MeshStandardNodeMaterial({ color: 0xc2a27a, roughness: 0.9 }), 0, 0.06, 0, 3, 0.05, 20); // the pitch
+    const seg = 36;
+    for (let k = 0; k < seg; k++) {
+      const a = (k / seg) * Math.PI * 2, a2 = ((k + 1) / seg) * Math.PI * 2;
+      const mid = (a + a2) / 2;
+      for (let tier = 0; tier < 4; tier++) {
+        const f = 0.72 + tier * 0.075;
+        const x = Math.cos(mid) * rx * f, z = Math.sin(mid) * rz * f;
+        const len = Math.hypot(Math.cos(a2) - Math.cos(a), Math.sin(a2) - Math.sin(a)) * Math.max(rx, rz) * f;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(len + 1, 3 + tier * 5, 7), tier % 2 ? whiteMat : concreteMat);
+        m.position.set(x, (3 + tier * 5) / 2, z);
+        m.rotation.y = -mid + Math.PI / 2;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        g.add(m);
+      }
+      // the white sail roofs over the upper tiers
+      const r = new THREE.Mesh(new THREE.BoxGeometry(Math.max(rx, rz) * 0.2, 0.5, 16), roofMat);
+      r.position.set(Math.cos(mid) * rx * 0.94, 28, Math.sin(mid) * rz * 0.94);
+      r.rotation.set(0.12, -mid + Math.PI / 2, 0);
+      g.add(r);
+    }
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + 0.3;
+      const x = Math.cos(a) * rx * 1.02, z = Math.sin(a) * rz * 1.02;
+      cyl(g, concreteMat, x, 0, z, 0.9, 1.3, 58, 8);
+      box(g, clockMat, x, 58, z, 9, 5, 1.2);
+    }
+  }, { height: 64, minW: 160, minD: 140 });
+
+  // ---- Haji Ali Dargah: the white mosque & tomb on its islet off Worli, the causeway back to the shore ------------
+  const haji = place('hajiali', 'Haji Ali Dargah', (g, W, D) => {
+    const w = Math.max(40, W), d = Math.max(34, D);
+    box(g, greyStoneMat, 0, -3.2, 0, w + 24, 3.4, d + 24); // the islet's sea wall & plinth
+    box(g, whiteMat, 0, 0, 0, w, 9, d);
+    for (let x = -w / 2 + 3; x <= w / 2 - 3; x += 4) box(g, darkMat, x, 1, d / 2 + 0.02, 2, 5, 0.1);
+    cyl(g, whiteMat, 0, 9, 0, 7, 7, 5, 16);
+    dome(g, whiteMat, 0, 14, 0, 7, 1.35, 20);
+    cone(g, goldMat, 0, 23.4, 0, 0.6, 3, 8);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      cyl(g, whiteMat, sx * (w / 2 - 2), 0, sz * (d / 2 - 2), 1.3, 1.6, 26, 12); // minarets
+      dome(g, whiteMat, sx * (w / 2 - 2), 26, sz * (d / 2 - 2), 1.4, 1.5, 10);
+    }
+    for (const sx of [-1, 1]) { dome(g, whiteMat, sx * w * 0.28, 9, 0, 3.4, 1.2, 14); }
+  }, { height: 30, minW: 40, minD: 34 });
+  if (haji) {
+    // causeway to the nearest shore, a walkway just above high tide
+    const f = haji.frame;
+    let best = null;
+    for (let k = 0; k < 32; k++) {
+      const a = (k / 32) * Math.PI * 2;
+      for (let dist = 30; dist < 1200; dist += 10) {
+        if (onPeninsula(f.cx + Math.sin(a) * dist, f.cz + Math.cos(a) * dist)) {
+          if (!best || dist < best.dist) best = { a, dist };
+          break;
+        }
+      }
+    }
+    if (best && best.dist > 40) {
+      const len = best.dist + 6;
+      const cw = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.2, len), greyStoneMat);
+      cw.position.set(f.cx + Math.sin(best.a) * len / 2, -0.75, f.cz + Math.cos(best.a) * len / 2);
+      cw.rotation.y = best.a;
+      cw.receiveShadow = true;
+      group.add(cw);
+    }
+  }
+
+  // ---- Mahalaxmi Temple: whitewashed halls under three tapering shikharas, saffron flags ---------------------------
+  const saffronMat = new THREE.MeshStandardNodeMaterial({ color: 0xe07a1f, roughness: 0.7 });
+  const shikhara = (g, x, z, r, h) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.18, r, h, 8, 6), whiteMat);
+    m.position.set(x, 8 + h / 2, z);
+    m.castShadow = true;
+    g.add(m);
+    dome(g, goldMat, x, 8 + h, z, r * 0.25, 1, 8);
+    cone(g, goldMat, x, 8 + h + r * 0.2, z, r * 0.08, r * 0.6, 6);
+    box(g, saffronMat, x + 0.6, 8 + h + r * 0.6, z, 1.4, 0.9, 0.05);
+  };
+  place('mahalaxmi', 'Mahalaxmi Temple', (g, W, D) => {
+    const w = Math.max(24, W * 0.8), d = Math.max(18, D * 0.8);
+    box(g, whiteMat, 0, 0, 0, w, 8, d);
+    shikhara(g, 0, 0, 5, 16);
+    shikhara(g, -w * 0.3, 0, 3, 10);
+    shikhara(g, w * 0.3, 0, 3, 10);
+  }, { height: 28, minW: 24, minD: 18 });
+
+  // ---- Siddhivinayak Temple: the octagonal shrine with its gold-plated central dome and ring of small domes ---------
+  place('siddhivinayak', 'Siddhivinayak Temple', (g, W, D) => {
+    const s = Math.max(22, Math.min(W, D) * 0.85);
+    box(g, whiteMat, 0, 0, 0, s, 12, s);
+    box(g, stoneMat, 0, 12, 0, s * 0.8, 6, s * 0.8);
+    cyl(g, whiteMat, 0, 18, 0, s * 0.22, s * 0.25, 4, 8);
+    dome(g, goldMat, 0, 22, 0, s * 0.22, 1.5, 16);
+    cone(g, goldMat, 0, 22 + s * 0.3, 0, 0.5, 3.5, 8);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      dome(g, goldMat, Math.sin(a) * s * 0.36, 18, Math.cos(a) * s * 0.36, 1.7, 1.4, 10);
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) dome(g, goldMat, sx * s * 0.44, 12, sz * s * 0.44, 1.5, 1.3, 10);
+  }, { height: 32, minW: 22, minD: 22 });
+
+  // ---- Mount Mary Basilica: a Gothic-revival church with twin spired towers on the west front -----------------------
+  place('mountmary', 'Mount Mary Basilica', (g, W, D) => {
+    const w = Math.max(18, Math.min(W, D)), d = Math.max(40, Math.max(W, D));
+    // nave along local +x (the frame's long axis), the towers at its +x end
+    box(g, whiteMat, 0, 0, 0, d * 0.8, 14, w * 0.7);
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.01, w * 0.5, d * 0.8, 3, 1), slateMat);
+    roof.rotation.z = Math.PI / 2;
+    roof.scale.set(0.6, 1, 1);
+    roof.position.set(0, 14 + w * 0.12, 0);
+    g.add(roof);
+    for (const sz of [-1, 1]) {
+      box(g, whiteMat, d * 0.4 + 2.5, 0, sz * w * 0.28, 6, 26, 6);
+      cone(g, slateMat, d * 0.4 + 2.5, 26, sz * w * 0.28, 4.2, 12, 4);
+    }
+    box(g, darkMat, d * 0.4 + 5.52, 2, 0, 0.1, 7, 3.4); // west door
+  }, { height: 40, minW: 18, minD: 40 });
+
+  // ---- Bandra Fort (Castella de Aguada): ruined basalt walls & bastions on the point at Land's End ----------------
+  place('bandrafort', 'Bandra Fort', (g, W, D) => {
+    const w = Math.max(40, W * 0.85), d = Math.max(30, D * 0.85);
+    const wall = (x, z, lx, lz, h) => box(g, ruinMat, x, 0, z, lx, h, lz);
+    wall(0, d / 2, w, 2.2, 6);
+    wall(0, -d / 2, w * 0.7, 2.2, 4.5);
+    wall(w / 2, 0, 2.2, d, 5.5);
+    wall(-w / 2, d * 0.15, 2.2, d * 0.7, 3.5);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) cyl(g, ruinMat, sx * w / 2, 0, sz * d / 2, 3.2, 3.6, 7, 6);
+    for (let k = 0; k < 6; k++) box(g, ruinMat, -w / 2 + 4 + k * (w - 8) / 5, 6, d / 2, 1.6, 1.2, 2.3); // crenellations
+  }, { height: 8, water: true, minW: 40, minD: 30 });
 
   scene.add(group);
   return { group, colliders };

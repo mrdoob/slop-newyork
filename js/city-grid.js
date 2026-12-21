@@ -198,8 +198,14 @@ function createExtrudedPolygonMesh(pts, bottomY, height, material, receiveShadow
   return mesh;
 }
 
-function createFlatPolygonMesh(pts, y, material, receiveShadow = true) {
+function createFlatPolygonMesh(pts, y, material, receiveShadow = true, holes = []) {
   const shape = createWorldXZShape(pts);
+  for (const h of holes) {
+    const path = new THREE.Path();
+    h.forEach((p, i) => (i ? path.lineTo(p.x, -p.z) : path.moveTo(p.x, -p.z)));
+    path.closePath();
+    shape.holes.push(path);
+  }
   const geo = new THREE.ShapeGeometry(shape, 1);
   geo.rotateX(-Math.PI / 2);
   geo.translate(0, y, 0);
@@ -459,7 +465,22 @@ function buildCityGrid(scene) {
   const seawallMat = new THREE.MeshStandardNodeMaterial({ color: 0x4a4844, roughness: 0.86, metalness: 0.05 });
   group.add(createExtrudedPolygonMesh(MANHATTAN_COASTLINE, -2.35, 2.31, seawallMat, true, false));
   const roadMat = createRoadSurfaceMaterial();
-  group.add(createFlatPolygonMesh(MANHATTAN_COASTLINE, 0.0, roadMat, true));
+  // (with openings over the Coastal Road tunnels' approach cuttings, structures.js)
+  const cuttingHoles = (GEO.cuttings || []).map((r) => {
+    const pts = [];
+    for (let i = 0; i < r.length; i += 2) pts.push({ x: r[i], z: r[i + 1] });
+    return pts;
+  });
+  group.add(createFlatPolygonMesh(MANHATTAN_COASTLINE, 0.0, roadMat, true, cuttingHoles));
+  // Sand on the beaches: Juhu, Girgaon Chowpatty, Dadar & Mahim
+  if (GEO.beaches && GEO.beaches.length) {
+    const sandMat = new THREE.MeshStandardNodeMaterial({ color: 0xcdb48a, roughness: 0.95 });
+    for (const b of GEO.beaches) {
+      const pts = [];
+      for (let i = 0; i < b.ring.length; i += 2) pts.push({ x: b.ring[i], z: b.ring[i + 1] });
+      group.add(createFlatPolygonMesh(pts, 0.05, sandMat, true));
+    }
+  }
 
   // Lawn materials: tended garden grass & the maidans' sun-bleached cricket turf
   const cpLawnMat = createParkLawnMaterial(false);

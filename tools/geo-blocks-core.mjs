@@ -227,6 +227,9 @@ export function buildBlocks({ landRing, roads, plazaRoads = [], cutZ = -Infinity
   const DEG = Math.PI / 180;
   const wrap90 = (a) => ((((a + Math.PI / 4) % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2)) - Math.PI / 4;
   function blockFrames(c, poly) {
+    // huge islands (airfields, racecourses, national parks) front no streets worth turning lots to, and the
+    // nearest-edge pass below would cost cells x edges
+    if (c.n > 200000) return null;
     const edges = [];
     let per = 0;
     for (let i = 0; i < poly.length; i++) {

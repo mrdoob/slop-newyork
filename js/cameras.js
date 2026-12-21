@@ -217,7 +217,9 @@ class CameraSystem {
 
         desiredPos.set(
           entity.position.x - Math.sin(totalYaw) * horizDist,
-          Math.max(0.65, entity.position.y + height),
+          // (below street level, in a cutting or tunnel, the road is the floor and the tunnel's ceiling the limit)
+          Math.min(entity.position.y < -3 ? entity.position.y + 5.4 : Infinity,
+            Math.max(entity.position.y < -1 ? entity.position.y + 0.65 : 0.65, entity.position.y + height)),
           entity.position.z - Math.cos(totalYaw) * horizDist
         );
 
@@ -381,7 +383,8 @@ class CameraSystem {
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
       this.currentLookAt.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followLookOffset);
-      this.currentPos.y = Math.max(0.55, this.currentPos.y);
+      this.currentPos.y = Math.max(entity.position.y < -1 ? entity.position.y + 0.55 : 0.55, this.currentPos.y);
+      if (entity.position.y < -3) this.currentPos.y = Math.min(entity.position.y + 5.6, this.currentPos.y);
     } else {
       this.followEntity = null;
       const k = 1 - Math.exp(-dt * 8.5);

@@ -29,7 +29,7 @@ const opt = (name, dflt) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : dflt;
 };
-const BBOX = opt('--bbox', '18.905,72.805,18.955,72.845').split(',').map(Number); // south, west, north, east
+const BBOX = opt('--bbox', '18.900,72.795,19.115,72.865').split(',').map(Number); // south, west, north, east
 const ORIGIN = opt('--origin', '18.932,72.826').split(',').map(Number);
 const INPUT = opt('--input', null);
 const SAVE = opt('--save', null);
@@ -214,9 +214,43 @@ const islands = {};
 // The mainland across Mumbai Harbour (Navi Mumbai, Uran, the Trombay hills): a broad band out to the horizon
 const MAINLAND = [[19.08, 72.955], [19.02, 72.950], [18.985, 72.952], [18.955, 72.965], [18.925, 72.975], [18.885, 72.960],
   [18.850, 72.955], [18.80, 72.97], [18.70, 73.10], [19.10, 73.10]].map(W);
-// Northern island city beyond the bbox (Girgaon, Malabar Hill, Byculla...) as low-detail land
-const NORTH_CITY = [[N - 0.0005, Wb + 0.006], [18.958, 72.808], [18.966, 72.802], [19.0, 72.81], [19.06, 72.83], [19.06, 72.88],
-  [18.99, 72.86], [18.965, 72.852], [N - 0.0005, E - 0.003]].map(W);
+// The rest of Salsette island beyond the bbox (Andheri & the western suburbs to the north, Kurla, Sion, Wadala &
+// Chembur to the east) as low-detail land: the wider coastline's land polygons on a 20 m raster, minus the bbox
+function outsideLand() {
+  const chains = chainCoast(coastWays).filter((c) => c.closed && Math.abs(ringArea(c.pts)) > 4e6);
+  const pad = 9000;
+  const r = new Raster(WORLD.x0 - pad, WORLD.z0 - pad, WORLD.x1 + pad, WORLD.z1 + 3000, 20);
+  const tmp = new Raster(r.x0, r.z0, r.x0 + (r.w - 1) * r.res, r.z0 + (r.h - 1) * r.res, 20);
+  for (const c of chains) {
+    tmp.d.fill(0);
+    tmp.fillRing(c.pts, 1);
+    for (let k = 0; k < r.d.length && k < tmp.d.length; k++) if (tmp.d[k]) r.d[k] = 1;
+  }
+  // the detailed map's land is drawn by the city itself; leave a 10 m overlap so no seam of sea shows
+  for (let j = 0; j < r.h; j++) for (let i = 0; i < r.w; i++) {
+    const x = r.x0 + (i + 0.5) * r.res, z = r.z0 + (j + 0.5) * r.res;
+    if (x > WORLD.x0 + 10 && x < WORLD.x1 - 10 && z > WORLD.z0 + 10 && z < WORLD.z1 - 10) r.d[j * r.w + i] = 0;
+  }
+  r.keepLargest();
+  let ring = rdpRing(r.traceOuter(), 25);
+  if (ringArea(ring) > 0) ring.reverse();
+  log(`land beyond the map: ${ring.length} pts, ${(Math.abs(ringArea(ring)) / 1e6).toFixed(0)} km²`);
+  return ring;
+}
+const NORTH_CITY = (() => {
+  try { return outsideLand(); } catch (err) { log(`land beyond the map: sketched (${err.message})`); return [[N + 0.06, Wb], [N, Wb], [N, E], [S + 0.06, E], [S + 0.06, E + 0.05], [N + 0.06, E + 0.05]].map(W); }
+})();
+
+// Beaches (Juhu, Girgaon Chowpatty, Dadar, Mahim): sand at street level between the promenade and the sea
+const beaches = [];
+for (const e of els) {
+  if (e.type !== 'way' || !e.tags || e.tags.natural !== 'beach' || !e.geometry || e.geometry.length < 4) continue;
+  let ring = rdpRing(e.geometry.map(toW).slice(0, -1), 1.5);
+  if (ring.length < 3 || Math.abs(ringArea(ring)) < 2000) continue;
+  if (ringArea(ring) > 0) ring.reverse();
+  beaches.push({ name: e.tags.name || '', ring: flat(ring) });
+}
+log(`beaches: ${beaches.length} (${beaches.map((b) => b.name).filter(Boolean).join(', ')})`);
 
 // --- Streets -----------------------------------------------------------------------------------------------------------
 const DRIVABLE = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)(_link)?$/;
@@ -249,25 +283,157 @@ function roadWidth(t, oneway) {
   const base = CLASS_W[cls] || 7.5;
   return t.highway.endsWith('_link') ? 7 : oneway ? Math.max(6.5, base * 0.65) : base;
 }
-const ways = [];
+// Every drivable way, with its level from OSM's layer / bridge / tunnel tags (Overture's level rules & road flags):
+// tunnels -1, bridges & flyovers 1..4, at grade 0
+const allWays = [];
+// land lookups on a 2 m raster of the peninsula ring (point-in-polygon against its many thousand vertices is slow)
+const landRaster = new Raster(WORLD.x0, WORLD.z0, WORLD.x1, WORLD.z1, 2);
+landRaster.fillRing(peninsula, 1);
+const landAt = (x, z) => {
+  const i = Math.floor((x - landRaster.x0) / landRaster.res), j = Math.floor((z - landRaster.z0) / landRaster.res);
+  return i >= 0 && j >= 0 && i < landRaster.w && j < landRaster.h && landRaster.d[j * landRaster.w + i] === 1;
+};
+const inWorld = ([x, z]) => x > WORLD.x0 + 15 && x < WORLD.x1 - 15 && z > WORLD.z0 + 15 && z < WORLD.z1 - 15;
 for (const e of els) {
   if (e.type !== 'way' || !e.tags || !e.tags.highway || !e.geometry || e.geometry.length < 2) continue;
   const t = e.tags;
   if (!DRIVABLE.test(t.highway)) continue;
   if (t.area === 'yes' || t.access === 'private' || t.access === 'no') continue;
-  if (t.bridge && t.bridge !== 'no') continue; // flyovers & the Eastern Freeway's viaducts
-  if (t.tunnel && t.tunnel !== 'no') continue; // the Coastal Road's tunnels
-  if (t.layer && parseInt(t.layer, 10) !== 0) continue;
-  const ow = t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.junction === 'circular' ? 1 : t.oneway === '-1' ? -1 : 0;
   const pts = e.geometry.map(toW);
-  // inside the bbox & on the peninsula
-  const inside = pts.filter(([x, z]) => x > WORLD.x0 + 15 && x < WORLD.x1 - 15 && z > WORLD.z0 + 15 && z < WORLD.z1 - 15 && inRing(peninsula, x, z));
-  if (inside.length < pts.length) continue; // wholly on land: no breakwaters, jetties or roads off the map's edge
+  if (!pts.every(inWorld)) continue;
+  const tunnel = !!(t.tunnel && t.tunnel !== 'no');
+  const bridge = !!(t.bridge && t.bridge !== 'no');
+  let level = parseInt(t.layer || '0', 10) || 0;
+  if (tunnel && level >= 0) level = -1;
+  if (bridge && level <= 0) level = 1;
+  // share of the way over land (5 m samples)
+  let on = 0, all = 0;
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [ax, az] = pts[k], [bx, bz] = pts[k + 1];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 5));
+    for (let i = 0; i < n; i++, all++) if (landAt(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n)) on++;
+  }
+  const landShare = on / Math.max(1, all);
+  // at-grade streets stay on land (no breakwaters or jetties); bridges, tunnels & the expressways may leave it
+  const express = /^motorway/.test(t.highway) || /coastal road|sea link/i.test(t.name || '');
+  if (level === 0 && !express && landShare < 0.85) continue;
+  const ow = t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.junction === 'circular' || /^motorway/.test(t.highway) && t.oneway !== 'no' ? 1 : t.oneway === '-1' ? -1 : 0;
   const w = roadWidth(t, ow !== 0);
   const lanes = parseInt(t.lanes || '0', 10) || (ow ? (w >= 9 ? 2 : 1) : w >= 15 ? 4 : 2);
-  ways.push({ id: e.id, nodes: e.nodes || null, pts, name: roadName(t), w: q(w), dir: ow, lanes, cls: t.highway });
+  allWays.push({ id: e.id, nodes: e.nodes || null, pts, name: roadName(t), w: q(w), dir: ow, lanes, cls: t.highway, level, tunnel, bridge, express, landShare });
 }
-log(`${ways.length} drivable at-grade ways`);
+log(`${allWays.length} drivable ways (${allWays.filter((w) => w.level < 0).length} tunnel, ${allWays.filter((w) => w.level > 0).length} bridge pieces)`);
+
+// --- Road heights ------------------------------------------------------------------------------------------------------
+// OSM gives levels, not heights: a level becomes a target height (tunnel roadway 10 m down, 7 m per flyover level, the
+// Sea Link's deck 15 m up, short creek bridges 2.5 m), and the profile between is limited to a GRADE slope from the
+// "pinned" points that must stay at street level (at-grade junctions & dead ends), so ramps form on the approaches.
+const GRADE = 0.05;
+const vKey = (w, k) => (w.nodes ? w.nodes[k] : `${q(w.pts[k][0])},${q(w.pts[k][1])}`);
+const vIndex = new Map();
+const V = []; // { x, z, adj: [[v, len, level]], target, pinned }
+const vOf = (key, p) => {
+  let i = vIndex.get(key);
+  if (i === undefined) { i = V.length; vIndex.set(key, i); V.push({ x: p[0], z: p[1], adj: [], target: 0, n0: 0, nS: 0 }); }
+  return i;
+};
+for (const w of allWays) {
+  const len = w.pts.reduce((a, p, k) => (k ? a + Math.hypot(p[0] - w.pts[k - 1][0], p[1] - w.pts[k - 1][1]) : 0), 0);
+  let target = 0;
+  // only long tunnels go underground (the Coastal Road's twin bores); layer -1 without a tunnel is a ramp into a
+  // basement, and short tunnels are underpasses below railway lines the map doesn't model: those stay at street level
+  if (w.level < 0) target = w.tunnel && len > 250 ? -10 : 0;
+  else if (w.level > 0) target = /sea link/i.test(w.name) && !/flyover/i.test(w.name) ? 15 : w.level === 1 && len < 150 ? 2.5 : 7 * Math.min(4, w.level);
+  w.target = target;
+  w.vs = w.pts.map((p, k) => vOf(vKey(w, k), p));
+  for (let k = 0; k + 1 < w.vs.length; k++) {
+    const a = w.vs[k], b = w.vs[k + 1];
+    const L = Math.hypot(V[a].x - V[b].x, V[a].z - V[b].z);
+    V[a].adj.push([b, L, target]);
+    V[b].adj.push([a, L, target]);
+  }
+  for (const v of w.vs) {
+    if (target) {
+      if (Math.abs(target) > Math.abs(V[v].target)) V[v].target = target;
+      V[v].nS++;
+    } else V[v].n0++;
+  }
+}
+// pinned: an at-grade junction (3+ ways meeting, one of them at grade) or the dead end of an at-grade street
+const deg = (v) => V[v].adj.length;
+for (let v = 0; v < V.length; v++) V[v].pinned = V[v].n0 > 0 && (deg(v) >= 3 || deg(v) === 1) && !(V[v].nS > 0 && deg(v) === 1);
+function dijkstra(sources, blocked) {
+  // sources: [[v, d0]]; returns distances (Infinity if unreached)
+  const dist = new Float64Array(V.length).fill(Infinity);
+  const heap = [];
+  const push = (d, v) => {
+    heap.push([d, v]);
+    let i = heap.length - 1;
+    while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+      }
+    }
+    return top;
+  };
+  for (const [v, d0] of sources) if (d0 < dist[v]) { dist[v] = d0; push(d0, v); }
+  while (heap.length) {
+    const [d, v] = pop();
+    if (d > dist[v]) continue;
+    if (blocked && blocked(v) && d > 0) continue;
+    for (const [u, L] of V[v].adj) if (d + L < dist[u]) { dist[u] = d + L; push(d + L, u); }
+  }
+  return dist;
+}
+const pins = [];
+for (let v = 0; v < V.length; v++) if (V[v].pinned) pins.push([v, 0]);
+const dPin = dijkstra(pins, null);
+const elev = new Float64Array(V.length);
+for (const sign of [1, -1]) {
+  // reach of each structure's height down its approaches: "distance" = (max height - |target|) / GRADE so one
+  // Dijkstra gives max over structures of |target| - GRADE * d
+  const src = [];
+  let H = 0;
+  for (let v = 0; v < V.length; v++) if (V[v].target * sign > 0) H = Math.max(H, V[v].target * sign);
+  for (let v = 0; v < V.length; v++) if (V[v].target * sign > 0) src.push([v, (H - V[v].target * sign) / GRADE]);
+  if (!src.length) continue;
+  const dS = dijkstra(src, (v) => V[v].pinned);
+  for (let v = 0; v < V.length; v++) {
+    if (V[v].pinned) continue;
+    const reach = H - GRADE * dS[v]; // what the nearest structure can hold here
+    const fromPin = GRADE * dPin[v]; // how far the profile can have climbed / dropped from street level
+    const e = Math.max(0, Math.min(reach, fromPin));
+    if (e > Math.abs(elev[v])) elev[v] = sign * e;
+  }
+}
+const ELEV = (v) => Math.round(elev[v] * 10) / 10;
+{
+  const ex = [...elev].filter((e) => Math.abs(e) > 0.25);
+  log(`road heights: ${ex.length} points off street level, ${Math.min(0, ...ex).toFixed(1)} .. ${Math.max(0, ...ex).toFixed(1)} m`);
+}
+
+// Surface streets go to the road graph; the rest -- anything off street level or off the land, and the expressways
+// (Coastal Road & Sea Link, which have their own lanes & traffic) -- become structures with decks, cuttings & tunnels
+const ways = [];
+const structureWays = [];
+for (const w of allWays) {
+  w.y = w.vs.map(ELEV);
+  const raised = w.y.some((y) => Math.abs(y) > 0.25);
+  if (raised || w.express) structureWays.push(w);
+  else ways.push(w);
+}
+log(`${ways.length} street-level ways, ${structureWays.length} structure ways`);
 
 // Fit every street between the surveyed buildings: its curb-to-curb width is capped so that a footpath of at least
 // MIN_FOOTPATH m still lies between the curb and the building line on the tighter side (the 15th percentile of the
@@ -347,6 +513,148 @@ log(`road graph: ${gNodes.length} nodes, ${links.length} links, ${names.length} 
 // Named road polylines (maps, labels, nearest-road lookups)
 const roadLines = ways.filter((w) => w.name).map((w) => [w.name, w.w, w.dir, w.lanes, /^(motorway|trunk)/.test(w.cls) ? 1 : 0, flat(rdp(w.pts, 0.8))]);
 
+// --- Structures: decks, flyovers, the Sea Link, cuttings & tunnels --------------------------------------------------------
+// Each structure way: [name, width, lanes, direction, express (1) | 0, [x, z, y, ...], segment kinds] where a segment
+// is 0 a deck at street level (or just above the water), 1 raised (bridge / flyover / viaduct on piers), 2 an open
+// cutting below street level (a tunnel's approach ramp), 3 a covered tunnel
+const segKind = (w, k) => {
+  const ya = w.y[k], yb = w.y[k + 1], m = (ya + yb) / 2;
+  if (w.tunnel && Math.min(ya, yb) < -5.5) return 3;
+  if (m < -0.4) return 2;
+  if (m > 0.6 || (w.bridge && w.landShare < 0.98)) return 1;
+  return 0;
+};
+const structures = structureWays.map((w) => {
+  w.kinds = w.pts.slice(1).map((_, k) => segKind(w, k));
+  return [w.name, w.w, w.lanes, w.dir, w.express && /^motorway$/.test(w.cls) ? 1 : 0, w.pts.flatMap(([x, z], k) => [q(x), q(z), w.y[k]]), w.kinds];
+});
+log(`structures: ${structures.length} ways; segments ${[0, 1, 2, 3].map((k) => structureWays.reduce((a, w) => a + w.kinds.filter((x) => x === k).length, 0)).join(' / ')} (deck / raised / cutting / tunnel)`);
+
+// Expressway lanes for the ambient traffic (traffic.js createHighwayTraffic): the Coastal Road's & Sea Link's main
+// carriageways chained end to end in their direction of travel, one polyline per lane [x, y, z, ...]
+const expressLanes = [];
+{
+  const main = structureWays.filter((w) => w.express && w.cls === 'motorway' && w.dir !== 0);
+  const dirPts = (w) => {
+    const p = w.pts.map(([x, z], k) => [x, z, w.y[k]]);
+    return w.dir === 1 ? { p, a: w.vs[0], b: w.vs[w.vs.length - 1] } : { p: p.reverse(), a: w.vs[w.vs.length - 1], b: w.vs[0] };
+  };
+  const D = main.map((w) => ({ w, ...dirPts(w) }));
+  const out = new Map(), inn = new Map();
+  for (const d of D) {
+    if (!out.has(d.a)) out.set(d.a, []);
+    out.get(d.a).push(d);
+    inn.set(d.b, (inn.get(d.b) || 0) + 1);
+  }
+  const used = new Set();
+  const heading = (p, end) => {
+    const [a, b] = end ? [p[p.length - 2], p[p.length - 1]] : [p[0], p[1]];
+    return Math.atan2(b[0] - a[0], b[1] - a[1]);
+  };
+  const order = [...D].sort((x, y) => (inn.get(x.a) ? 1 : 0) - (inn.get(y.a) ? 1 : 0));
+  for (const start of order) {
+    if (used.has(start)) continue;
+    const chain = [];
+    let cur = start;
+    while (cur && !used.has(cur)) {
+      used.add(cur);
+      chain.push(cur);
+      const h = heading(cur.p, true);
+      let best = null, bt = 1.2;
+      for (const nx of out.get(cur.b) || []) {
+        if (used.has(nx)) continue;
+        let dt = Math.abs(heading(nx.p, false) - h);
+        if (dt > Math.PI) dt = 2 * Math.PI - dt;
+        if (dt < bt) { bt = dt; best = nx; }
+      }
+      cur = best;
+    }
+    const P = [];
+    for (const c of chain) P.push(...(P.length ? c.p.slice(1) : c.p));
+    let len = 0;
+    for (let k = 1; k < P.length; k++) len += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]);
+    if (len < 400) continue;
+    const width = Math.min(...chain.map((c) => c.w.w));
+    const n = Math.max(2, Math.min(4, Math.min(...chain.map((c) => c.w.lanes)), Math.floor(width / 3.3)));
+    for (let i = 0; i < n; i++) {
+      const off = -width / 2 + ((i + 0.5) * width) / n;
+      const lane = [];
+      for (let k = 0; k < P.length; k++) {
+        const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)];
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        // right-hand normal of the direction of travel (x = east, z = south): (-dz, dx)
+        const nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+        lane.push(q(P[k][0] + nx * off), q(P[k][2]), q(P[k][1] + nz * off));
+      }
+      expressLanes.push({ name: chain[0].w.name, speed: 19 + i * 1.5, pts: rdpLane(lane) });
+    }
+  }
+  log(`express lanes: ${expressLanes.length} (${expressLanes.map((l) => l.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')})`);
+}
+function rdpLane(flat3) {
+  // simplify in plan (0.3 m) keeping height breaks
+  const pts = [];
+  for (let k = 0; k < flat3.length; k += 3) pts.push([flat3[k], flat3[k + 2], flat3[k + 1]]);
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const rec = (i, j) => {
+    let best = -1, bd = 0.3;
+    for (let k = i + 1; k < j; k++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[j], [px, pz] = pts[k];
+      const L = Math.hypot(bx - ax, bz - az) || 1e-9;
+      const t = ((px - ax) * (bx - ax) + (pz - az) * (bz - az)) / (L * L);
+      const yi = pts[i][2] + (pts[j][2] - pts[i][2]) * Math.max(0, Math.min(1, t));
+      const d = Math.max(Math.abs((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / L, Math.abs(pts[k][2] - yi) * 2);
+      if (d > bd) { bd = d; best = k; }
+    }
+    if (best >= 0) { keep[best] = 1; rec(i, best); rec(best, j); }
+  };
+  rec(0, pts.length - 1);
+  const out = [];
+  pts.forEach(([x, z, y], k) => { if (keep[k]) out.push(x, y, z); });
+  return out;
+}
+
+// Open cuttings: holes in the street-level ground over the tunnels' approach ramps (union of their roadway capsules
+// 1 m wider than the roadway, traced on a 1 m raster)
+const cuttings = [];
+{
+  const segs = [];
+  for (const w of structureWays) for (let k = 0; k + 1 < w.pts.length; k++) if (w.kinds[k] === 2 || (w.kinds[k] === 3 && (w.kinds[k - 1] === 2 || w.kinds[k + 1] === 2) && false)) segs.push([w.pts[k], w.pts[k + 1], w.w / 2 + 1.0]);
+  if (segs.length) {
+    const xs = segs.flatMap(([a, b, r]) => [a[0] - r, b[0] - r, a[0] + r, b[0] + r]), zs = segs.flatMap(([a, b, r]) => [a[1] - r, b[1] - r, a[1] + r, b[1] + r]);
+    const r = new Raster(Math.min(...xs) - 4, Math.min(...zs) - 4, Math.max(...xs) + 4, Math.max(...zs) + 4, 1);
+    for (const [[ax, az], [bx, bz], rad] of segs) {
+      const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.5) + 1;
+      for (let t = 0; t <= n; t++) {
+        const cx = ax + ((bx - ax) * t) / n, cz = az + ((bz - az) * t) / n;
+        for (let j = Math.floor((cz - rad - r.z0) / r.res); j <= Math.ceil((cz + rad - r.z0) / r.res); j++) {
+          for (let i = Math.floor((cx - rad - r.x0) / r.res); i <= Math.ceil((cx + rad - r.x0) / r.res); i++) {
+            if (i < 0 || j < 0 || i >= r.w || j >= r.h) continue;
+            const px = r.x0 + (i + 0.5) * r.res, pz = r.z0 + (j + 0.5) * r.res;
+            if ((px - cx) ** 2 + (pz - cz) ** 2 <= rad * rad && landAt(px, pz)) r.d[j * r.w + i] = 1;
+          }
+        }
+      }
+    }
+    // trace every component (largest first, removing each)
+    for (let guard = 0; guard < 400; guard++) {
+      const copy = r.d.slice();
+      r.keepLargest();
+      let cells = 0;
+      for (const v of r.d) cells += v;
+      if (cells < 20) break;
+      const ring = rdpRing(r.traceOuter(), 0.5);
+      if (ringArea(ring) > 0) ring.reverse();
+      if (Math.abs(ringArea(ring)) > cells * 1.5 + 200) break; // traced the background: no components left
+      cuttings.push(flat(ring));
+      for (let k = 0; k < copy.length; k++) if (r.d[k]) copy[k] = 0;
+      r.d = copy;
+    }
+  }
+  log(`cuttings: ${cuttings.length} openings in the ground`);
+}
+
 // --- Parks ---------------------------------------------------------------------------------------------------------------
 function rings(e) {
   if (e.type === 'way') return e.geometry ? [e.geometry.map(toW)] : [];
@@ -374,7 +682,7 @@ for (const e of els) {
     const s = rdpRing(r.slice(0, -1), 0.8);
     if (ringArea(s) > 0) s.reverse();
     return s;
-  }).filter((r) => r.length >= 3 && r.some(([x, z]) => inRing(peninsula, x, z)));
+  }).filter((r) => r.length >= 3 && r.some(([x, z]) => landAt(x, z)));
   if (!rs.length) continue;
   const area = rs.reduce((a, r) => a + Math.abs(ringArea(r)), 0);
   const name = t.name || (t.leisure === 'pitch' ? 'Playing field' : t.landuse === 'grass' ? '' : 'Garden');
@@ -390,6 +698,13 @@ log(`${parks.length} parks & maidans (${parks.slice(0, 6).map((p) => p.name).joi
 const capsules = [];
 for (const w of ways) {
   for (let k = 0; k + 1 < w.pts.length; k++) capsules.push({ x0: w.pts[k][0], z0: w.pts[k][1], x1: w.pts[k + 1][0], z1: w.pts[k + 1][1], r: w.w / 2, name: w.name });
+}
+// structures at street level & in cuttings keep their corridor clear of curb islands (cuttings with a 1 m parapet)
+for (const w of structureWays) {
+  for (let k = 0; k + 1 < w.pts.length; k++) {
+    if (w.kinds[k] !== 0 && w.kinds[k] !== 2) continue;
+    capsules.push({ x0: w.pts[k][0], z0: w.pts[k][1], x1: w.pts[k + 1][0], z1: w.pts[k + 1][1], r: w.w / 2 + (w.kinds[k] === 2 ? 1.2 : 0), name: w.name });
+  }
 }
 const { blocks, innerRing, R, lab } = buildBlocks({ landRing: peninsula, roads: capsules, cutZ: WORLD.z0 + 10, strip: STRIP, sidewalk: SIDEWALK, log });
 // park share of every block: park outlines rasterised onto the block labels
@@ -434,7 +749,13 @@ const LANDMARK_NAMES = [
   ['Horniman Circle Garden', /Horniman Circle/i, 0],
   ['Asiatic Society', /Asiatic Society/i, 20],
   ['Bombay High Court', /Bombay High Court/i, 35],
-  ['Bombay Stock Exchange', /Bombay Stock Exchange|Phiroze Jeejeebhoy/i, 120]
+  ['Bombay Stock Exchange', /Bombay Stock Exchange|Phiroze Jeejeebhoy/i, 120],
+  ['Wankhede Stadium', /^Wankhede Stadium/i, 30],
+  ['Haji Ali Dargah', /Haji Ali (Dargah|Darga)/i, 25],
+  ['Mahalaxmi Temple', /^(Shree |Shri )?Mahalaxmi Temple/i, 22],
+  ['Siddhivinayak Temple', /Siddhivinayak/i, 30],
+  ['Mount Mary Basilica', /Mount Mary|Basilica of Our Lady of the Mount/i, 32],
+  ['Bandra Fort', /Bandra Fort|Castella de Aguada/i, 12]
 ];
 // Fallback sites (real coordinates) for landmarks the input misses
 const LANDMARK_FALLBACK = {
@@ -446,7 +767,13 @@ const LANDMARK_FALLBACK = {
   'Horniman Circle Garden': [18.93235, 72.83545, 90, 90, 0],
   'Asiatic Society': [18.93160, 72.83640, 90, 45, 20],
   'Bombay High Court': [18.93085, 72.82995, 170, 50, 35],
-  'Bombay Stock Exchange': [18.92965, 72.83350, 40, 40, 120]
+  'Bombay Stock Exchange': [18.92965, 72.83350, 40, 40, 120],
+  'Wankhede Stadium': [18.93890, 72.82580, 200, 180, 30],
+  'Haji Ali Dargah': [18.98270, 72.80890, 70, 60, 25],
+  'Mahalaxmi Temple': [18.97720, 72.80570, 40, 30, 22],
+  'Siddhivinayak Temple': [19.01690, 72.83040, 40, 40, 30],
+  'Mount Mary Basilica': [19.04660, 72.82230, 30, 50, 32],
+  'Bandra Fort': [19.04180, 72.81860, 60, 50, 12]
 };
 const landmarks = {};
 for (const e of els) {
@@ -491,9 +818,14 @@ const stationIndex = (name, line) => {
   if (i < 0) { i = stations.length; stations.push([name, line]); }
   return i;
 };
+const CENTRAL = /^(CSMT|Masjid|Sandhurst Road|Byculla|Chinchpokli|Currey Road|Parel|Matunga|Sion|Dockyard Road|Reay Road|Cotton Green|Sewri|Vadala Road|Wadala Road|King'?s Circle|Guru Tegh Bahadur Nagar)$/i;
+const MONORAIL = /^(Wadala Bridge|Mint Colony|Acharya Atre Nagar|Ambedkar Nagar|Naigaon|Dadar East|Sant Gadge Maharaj Chowk|Lower Parel|Mysore Colony|Bhakti Park|Fertiliser Township|VNP|Chembur|GTB Nagar|Antop Hill)$/i;
 const lineOf = (t) => {
   const s = `${t.network || ''} ${t.operator || ''} ${t.line || ''} ${t.name || ''} ${t.subway || ''} ${t.station || ''}`;
+  const nm = (t.name || '').replace(/\s+(Metro|Railway|Monorail)?\s*Station$/i, '');
+  if (/monorail/i.test(s) || (MONORAIL.test(nm) && !/railway/i.test(t.railway || '') && /monorail/i.test(s))) return 'Mumbai Monorail';
   if (/metro|aqua|line 3|MMRC|subway/i.test(s)) return 'Metro Line 3 (Aqua)';
+  if (CENTRAL.test(nm)) return 'Central Railway';
   if (/central/i.test(s) || /Shivaji|CSMT|Masjid|Sandhurst/i.test(t.name || '')) return 'Central Railway';
   return 'Western Railway';
 };
@@ -504,7 +836,7 @@ for (const s of osmStations) {
     .replace(/^(Mumbai )?CSMT$|^Chhatrapati Shivaji Maharaj Terminus$/, 'CSMT');
   if (!name) continue;
   const [x, z] = toW(s);
-  if (!inRing(peninsula, x, z)) continue;
+  if (!landAt(x, z)) continue;
   const line = lineOf(s.tags);
   const si = stationIndex(name, line);
   // entrances near this station (within 250 m) belong to it; a station with none gets one at its node
@@ -554,7 +886,7 @@ log(`stations: ${stations.map(([n, l]) => `${n} (${l})`).join('; ')}; ${entrance
 const GEO = {
   version: 1,
   city: 'mumbai',
-  frame: { bearingDeg: 0, origin: 'Churchgate / Oval Maidan', originLatLon: ORIGIN, bbox: BBOX, units: 'm', cutZ: q(WORLD.z0), strip: STRIP, sidewalk: SIDEWALK, leftHandTraffic: true },
+  frame: { bearingDeg: 0, origin: 'Churchgate / Oval Maidan', originLatLon: ORIGIN, bbox: BBOX, world: { x0: q(WORLD.x0), z0: q(WORLD.z0), x1: q(WORLD.x1), z1: q(WORLD.z1) }, units: 'm', cutZ: q(WORLD.z0), strip: STRIP, sidewalk: SIDEWALK, leftHandTraffic: true },
   // the South Mumbai peninsula inside the bbox (its north edge is the bbox's: the island city goes on beyond)
   peninsula: flat(peninsula),
   innerShore: flat(innerRing),
@@ -569,6 +901,10 @@ const GEO = {
   blocks: blocks.map((b) => [flat(b.poly), b.rects.map((r) => r.map(q)), b.park || 0, b.parkName || '', b.rect ? 1 : 0,
     b.frames ? b.frames.map(([th, px, pz, rs]) => [Math.round(th * 1e4) / 1e4, q(px), q(pz), rs.map((r) => r.map(q))]) : 0]),
   parks: parks.map((p) => ({ name: p.name, cat: p.cat, acres: p.acres, rings: p.rings.map(flat) })),
+  structures,
+  expressLanes,
+  cuttings,
+  beaches,
   landmarks,
   stations,
   entrances

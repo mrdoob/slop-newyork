@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pyarrow as pa
 import pyarrow.parquet as pq
 from shapely import wkb
+from shapely.ops import substring
 
 BUCKET = 'https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com'
 CTX = ssl.create_default_context(cafile=os.environ.get('SSL_CERT_FILE') or None)
@@ -214,38 +215,74 @@ def main():
         hw = {'unknown': 'unclassified', 'pedestrian': 'pedestrian'}.get(cls, cls)
         if r.get('subclass') == 'link':
             hw += '_link'
-        tags = {'highway': hw}
+        base = {'highway': hw}
         n = name_of(r)
         if n:
-            tags['name'] = n
-        if flags_cover_whole(r.get('road_flags'), 'is_bridge'):
-            tags['bridge'] = 'yes'
-        if flags_cover_whole(r.get('road_flags'), 'is_tunnel'):
-            tags['tunnel'] = 'yes'
+            base['name'] = n
         ow = oneway_of(r)
         if ow:
-            tags['oneway'] = ow
+            base['oneway'] = ow
         wv = width_of(r)
         if wv:
-            tags['width'] = str(wv)
-        lv = level_of(r)
-        if lv:
-            tags['layer'] = str(lv)
-        for coords in geom_lines(r['geometry']):
+            base['width'] = str(wv)
+        g = r['geometry']
+        if g.geom_type != 'LineString':
+            continue
+        # Linear rules (bridge / tunnel flags & levels over parts of the segment) split it into pieces that each carry
+        # their own tags, like OSM's ways split at a bridge's abutments or a tunnel's portals. The pieces share node
+        # ids at the cut points; Overture connectors keep their ids so intersections join up.
+        flag_rules = r.get('road_flags') or []
+        level_rules = r.get('level_rules') or []
+        cuts = {0.0, 1.0}
+        for rule in list(flag_rules) + list(level_rules):
+            if rule.get('between'):
+                cuts.update(min(1.0, max(0.0, float(v))) for v in rule['between'])
+        conns = {}
+        for c in r.get('connectors') or []:
+            at = min(1.0, max(0.0, float(c.get('at') or 0)))
+            conns[round(at, 9)] = c['connector_id']
+            cuts.add(at)
+        cuts = sorted(cuts)
+        merged = []
+        for c in cuts:
+            if not merged or c - merged[-1] > 1e-7:
+                merged.append(c)
+        merged[-1] = 1.0
+
+        def node_at(f):
+            for at, cid in conns.items():
+                if abs(at - f) < 2e-7:
+                    return cid
+            return f"{r['id']}@{f:.7f}"
+
+        def active(rules, m, flag=None):
+            for rule in rules:
+                bt = rule.get('between')
+                if bt and not (bt[0] - 1e-9 <= m <= bt[1] + 1e-9):
+                    continue
+                if flag is None:
+                    return rule.get('value') or 0
+                if flag in (rule.get('values') or []):
+                    return True
+            return 0 if flag is None else False
+
+        for k in range(len(merged) - 1):
+            f0, f1 = merged[k], merged[k + 1]
+            piece = substring(g, f0, f1, normalized=True)
+            coords = list(piece.coords) if piece.geom_type == 'LineString' else []
+            if len(coords) < 2:
+                continue
+            m = (f0 + f1) / 2
+            tags = dict(base)
+            if active(flag_rules, m, 'is_bridge'):
+                tags['bridge'] = 'yes'
+            if active(flag_rules, m, 'is_tunnel'):
+                tags['tunnel'] = 'yes'
+            lv = active(level_rules, m)
+            if lv:
+                tags['layer'] = str(lv)
             geom = [{'lat': y, 'lon': x} for x, y, *_ in coords]
-            # node ids: connectors at their positions along the line, other vertices unique
-            nodes = [None] * len(geom)
-            conns = r.get('connectors') or []
-            if conns:
-                L = r['geometry'].length or 1e-12
-                cum = [0.0]
-                for k in range(1, len(coords)):
-                    cum.append(cum[-1] + ((coords[k][0] - coords[k - 1][0]) ** 2 + (coords[k][1] - coords[k - 1][1]) ** 2) ** 0.5)
-                for c in conns:
-                    at = (c.get('at') or 0) * cum[-1]
-                    k = min(range(len(cum)), key=lambda i: abs(cum[i] - at))
-                    nodes[k] = c['connector_id']
-            nodes = [nd if nd is not None else f'v{new_id()}' for nd in nodes]
+            nodes = [node_at(f0)] + [f'v{new_id()}' for _ in coords[1:-1]] + [node_at(f1)]
             els.append({'type': 'way', 'id': new_id(), 'tags': tags, 'nodes': nodes, 'geometry': geom})
 
     # Coastline: the outlines of land polygons (islands & the mainland) near the area
@@ -254,6 +291,12 @@ def main():
         if r.get('subtype') == 'tree' or r.get('class') == 'tree':
             if g.geom_type == 'Point' and bbox[0] <= g.y <= bbox[2] and bbox[1] <= g.x <= bbox[3]:
                 els.append({'type': 'node', 'id': new_id(), 'lat': g.y, 'lon': g.x, 'tags': {'natural': 'tree'}})
+            continue
+        if r.get('class') in ('beach', 'sand') or r.get('subtype') == 'sand':
+            # Beaches (Juhu, Girgaon Chowpatty, Dadar...) inside the area
+            for ring in geom_rings(g):
+                if any(bbox[0] <= y <= bbox[2] and bbox[1] <= x <= bbox[3] for x, y, *_ in ring):
+                    way(ring, {'natural': 'beach', **({'name': name_of(r)} if name_of(r) else {})})
             continue
         if r.get('class') not in ('land', 'island', 'islet') and r.get('subtype') not in ('land',):
             continue

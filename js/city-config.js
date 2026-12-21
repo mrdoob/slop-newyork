@@ -203,12 +203,37 @@ for (const b of BLOCKS) {
   }
 }
 /** The block (curb island) under (x, z), or null on the roadway / in the water */
+// Point-in-polygon for big outlines: edges bucketed into 4 m bands of z, so a test only crosses the few edges near z
+const PIP_BAND = 4;
+function bandedPolygon(poly, minZ, maxZ) {
+  const n = Math.max(1, Math.ceil((maxZ - minZ) / PIP_BAND) + 1);
+  const bands = Array.from({ length: n }, () => []);
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], c = poly[i];
+    const z0 = Math.min(a.z, c.z), z1 = Math.max(a.z, c.z);
+    for (let k = Math.max(0, Math.floor((z0 - minZ) / PIP_BAND)); k <= Math.min(n - 1, Math.floor((z1 - minZ) / PIP_BAND)); k++) bands[k].push(a.x, a.z, c.x, c.z);
+  }
+  return bands;
+}
+function blockContains(b, x, z) {
+  if (b.rect) return true;
+  if (b.poly.length < 24) return pointInPolygon(b.poly, x, z);
+  if (!b._bands) b._bands = bandedPolygon(b.poly, b.minZ, b.maxZ);
+  const e = b._bands[Math.floor((z - b.minZ) / PIP_BAND)];
+  if (!e) return false;
+  let inside = false;
+  for (let k = 0; k < e.length; k += 4) {
+    const ax = e[k], az = e[k + 1], cx = e[k + 2], cz = e[k + 3];
+    if ((az > z) !== (cz > z) && x < ax + ((z - az) * (cx - ax)) / (cz - az)) inside = !inside;
+  }
+  return inside;
+}
 function blockAt(x, z) {
   const list = BLOCK_GRID.get(Math.floor(x / BLOCK_CELL) * 100000 + Math.floor(z / BLOCK_CELL));
   if (!list) return null;
   for (const b of list) {
     if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
-    if (b.rect || pointInPolygon(b.poly, x, z)) return b;
+    if (blockContains(b, x, z)) return b;
   }
   return null;
 }
@@ -240,7 +265,29 @@ const NEIGHBOURHOODS = [
   ['dhobitalao', 'Dhobi Talao', 'village', LL(18.9450, 72.8300)],
   ['apollo', 'Apollo Bunder', 'village', LL(18.9220, 72.8320)],
   ['colaba', 'Colaba', 'village', LL(18.9120, 72.8250)],
-  ['navynagar', 'Navy Nagar', 'chelsea', LL(18.9000, 72.8130)]
+  ['navynagar', 'Navy Nagar', 'chelsea', LL(18.9000, 72.8130)],
+  ['girgaon', 'Girgaon', 'village', LL(18.9540, 72.8170)],
+  ['malabar', 'Malabar Hill', 'midtown', LL(18.9560, 72.8040)],
+  ['grantroad', 'Grant Road', 'village', LL(18.9640, 72.8150)],
+  ['byculla', 'Byculla', 'village', LL(18.9770, 72.8330)],
+  ['tardeo', 'Tardeo', 'chelsea', LL(18.9700, 72.8130)],
+  ['breachcandy', 'Breach Candy', 'midtown', LL(18.9690, 72.8050)],
+  ['mahalaxmi', 'Mahalaxmi', 'chelsea', LL(18.9830, 72.8200)],
+  ['lowerparel', 'Lower Parel', 'midtown', LL(18.9960, 72.8300)],
+  ['worli', 'Worli', 'midtown', LL(19.0100, 72.8170)],
+  ['parel', 'Parel', 'village', LL(19.0040, 72.8410)],
+  ['prabhadevi', 'Prabhadevi', 'chelsea', LL(19.0170, 72.8290)],
+  ['dadar', 'Dadar', 'village', LL(19.0210, 72.8420)],
+  ['shivajipark', 'Shivaji Park', 'chelsea', LL(19.0280, 72.8380)],
+  ['mahim', 'Mahim', 'village', LL(19.0400, 72.8410)],
+  ['dharavi', 'Dharavi', 'village', LL(19.0420, 72.8560)],
+  ['bandra', 'Bandra West', 'chelsea', LL(19.0560, 72.8300)],
+  ['bandstand', 'Bandstand', 'midtown', LL(19.0450, 72.8200)],
+  ['bkc', 'Bandra Kurla Complex', 'midtown', LL(19.0650, 72.8620)],
+  ['khar', 'Khar', 'chelsea', LL(19.0710, 72.8340)],
+  ['santacruz', 'Santacruz', 'village', LL(19.0820, 72.8410)],
+  ['juhu', 'Juhu', 'chelsea', LL(19.1000, 72.8270)],
+  ['vileparle', 'Vile Parle', 'village', LL(19.1000, 72.8450)]
 ].map(([id, name, profile, c]) => ({ id, name, profile, x: c.x, z: c.z }));
 function neighbourhoodAt(x, z) {
   let best = NEIGHBOURHOODS[0], bd = Infinity;
@@ -269,7 +316,13 @@ const CITY_LANDMARKS = [
   ['horniman', 'Horniman Circle Garden', 'Horniman Circle', 'Horniman Circle Garden', 'Fort'],
   ['asiatic', 'Asiatic Society (Town Hall)', 'Asiatic Society', 'Asiatic Society', 'Fort'],
   ['highcourt', 'Bombay High Court', 'High Court', 'Bombay High Court', 'Fort'],
-  ['bse', 'Bombay Stock Exchange', 'BSE', 'Bombay Stock Exchange', 'Fort']
+  ['bse', 'Bombay Stock Exchange', 'BSE', 'Bombay Stock Exchange', 'Fort'],
+  ['wankhede', 'Wankhede Stadium', 'Wankhede', 'Wankhede Stadium', 'Churchgate'],
+  ['hajiali', 'Haji Ali Dargah', 'Haji Ali', 'Haji Ali Dargah', 'Mahalaxmi'],
+  ['mahalaxmitemple', 'Mahalaxmi Temple', 'Mahalaxmi Temple', 'Mahalaxmi Temple', 'Breach Candy'],
+  ['siddhivinayak', 'Shree Siddhivinayak Temple', 'Siddhivinayak', 'Siddhivinayak Temple', 'Prabhadevi'],
+  ['mountmary', 'Mount Mary Basilica', 'Mount Mary', 'Mount Mary Basilica', 'Bandra West'],
+  ['bandrafort', 'Bandra Fort (Castella de Aguada)', 'Bandra Fort', 'Bandra Fort', 'Bandstand']
 ].map(([id, name, short, key, district]) => {
   const s = site(key, null);
   return s ? { id, name, short, x: s.x, z: s.z, district } : null;
@@ -281,7 +334,10 @@ const CITY_LANDMARKS = [
     { id: 'oval', name: 'Oval Maidan', short: 'Oval Maidan', x: ovalC.x, z: ovalC.z, district: 'Churchgate' },
     { id: 'marinedrive', name: "Marine Drive (Queen's Necklace)", short: 'Marine Drive', ...LL(18.9405, 72.8235), district: 'Back Bay' },
     { id: 'narimanpoint', name: 'Nariman Point', short: 'Nariman Point', ...LL(18.9256, 72.8230), district: 'Nariman Point' },
-    { id: 'churchgate', name: 'Churchgate Station', short: 'Churchgate', ...LL(18.9353, 72.8271), district: 'Churchgate' }
+    { id: 'churchgate', name: 'Churchgate Station', short: 'Churchgate', ...LL(18.9353, 72.8271), district: 'Churchgate' },
+    { id: 'sealink', name: 'Bandra-Worli Sea Link', short: 'Sea Link', ...LL(19.0300, 72.8170), district: 'Mahim Bay' },
+    { id: 'juhubeach', name: 'Juhu Beach', short: 'Juhu Beach', ...LL(19.0990, 72.8260), district: 'Juhu' },
+    { id: 'worliseaface', name: 'Worli Sea Face', short: 'Worli Sea Face', ...LL(19.0090, 72.8150), district: 'Worli' }
   );
 }
 const NYC_LANDMARKS = CITY_LANDMARKS; // engine-facing alias (the maps & labels)
@@ -299,7 +355,7 @@ function streetPointNear(x, z, radius = 250) {
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
       const px = a.x + t * dx, pz = a.z + t * dz;
       const d = Math.hypot(px - x, pz - z);
-      if (d < bd && road.w >= 6 && onPeninsula(px, pz)) { bd = d; best = { x: px, z: pz, heading: Math.atan2(dx, dz) }; }
+      if (d < bd && road.w >= 5 && onPeninsula(px, pz)) { bd = d; best = { x: px, z: pz, heading: Math.atan2(dx, dz) }; }
     }
   }
   return best || { x, z, heading: 0 };
@@ -314,7 +370,10 @@ const facing = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
 const TELEPORT_LOCATIONS = (() => {
   const lm = (k) => site(k, { x: 0, z: 0 });
   const near = (p, k) => {
-    const s = laneAt(streetPointNear(p.x, p.z));
+    const c = streetPointNear(p.x, p.z);
+    let s = laneAt(c);
+    if (blockAt(s.x, s.z)) s = c; // a narrow street: its centreline
+    if (blockAt(s.x, s.z)) s = laneAt(c, -2.0);
     return k ? { ...s, heading: facing(s, lm(k)) } : s;
   };
   const gw = lm('Gateway of India');
@@ -335,7 +394,14 @@ const TELEPORT_LOCATIONS = (() => {
     marinedrive: near(LL(18.9405, 72.8233)),
     nariman: near(LL(18.9262, 72.8238)),
     churchgate: near(LL(18.9345, 72.8262)),
-    colaba: near(LL(18.9150, 72.8262))
+    colaba: near(LL(18.9150, 72.8262)),
+    // the Coastal Road's southern tunnel portal, from Marine Drive's north end at Girgaon Chowpatty
+    tunnel: near(LL(18.9480, 72.8195)),
+    hajiali: near(LL(18.9800, 72.8125), 'Haji Ali Dargah'),
+    worli: near(LL(19.0090, 72.8160)),
+    siddhivinayak: near(LL(19.0160, 72.8315), 'Siddhivinayak Temple'),
+    bandra: near(LL(19.0440, 72.8215), 'Bandra Fort'),
+    juhu: near(LL(19.0990, 72.8285))
   };
 })();
 

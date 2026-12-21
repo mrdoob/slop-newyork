@@ -172,7 +172,7 @@ class Raster {
       }
       if (n > bestN) { bestN = n; best = cur; }
     }
-    for (let i = 0; i < w * h; i++) d[i] = lab[i] === best ? 1 : 0;
+    for (let i = 0; i < w * h; i++) d[i] = best && lab[i] === best ? 1 : 0; // (an empty raster stays empty)
   }
   // Outer boundary of the (single) region as a ring of cell-corner points (Moore-neighbour style edge walk)
   traceOuter() {

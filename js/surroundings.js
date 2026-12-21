@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { GEO } from './mumbai-geodata.js';
 import { vec2, color, positionWorld, floor, fract, sin, dot, step, mix, smoothstep } from 'three/tsl';
 import {
   HARBOUR_ISLANDS,
@@ -137,18 +138,23 @@ function buildBoroughs(scene) {
   // Keep the scenery land clear of the detailed peninsula (north of its cut line it continues as the island city)
   const inDetail = (x, z) => z > CUT_Z + 5 && pointInPolygon(MANHATTAN_COASTLINE, x, z);
 
-  // The rest of the island city to the north: Malabar Hill (a 50 m ridge with towers) over Girgaon & Byculla
-  const malabar = { x: -1900, z: -4300 };
-  const north = landGeometry(NORTH_CITY_POLYGON, {
-    cell: 30, hill: 6, rise: 400, seed: 3, skip: (x, z) => z > CUT_Z + 2
-  });
-  const ridge = (x, z) => 50 * Math.exp(-(((x - malabar.x) / 700) ** 2) - (((z - malabar.z) / 1100) ** 2));
+  // The rest of Salsette island beyond the detailed map: the western suburbs north of Juhu (Vile Parle, Andheri) and
+  // Kurla, Sion, Wadala & Chembur to the east, low land rising to the Powai & Trombay hills further out
+  const WB = GEO.frame.world;
+  const inBox = (x, z) => x > WB.x0 + 2 && x < WB.x1 - 2 && z > WB.z0 + 2 && z < WB.z1 - 2;
+  const north = landGeometry(NORTH_CITY_POLYGON, { cell: 60, hill: 8, rise: 600, seed: 3, skip: inBox });
+  const hills = (x, z) => {
+    // Powai / Vikhroli ridge north-east and Trombay's hill east, beyond the edge of the map
+    const powai = 70 * Math.exp(-(((x - (WB.x1 + 6500)) / 2200) ** 2) - (((z - (WB.z0 - 2500)) / 3000) ** 2));
+    const trombay = 110 * Math.exp(-(((x - (WB.x1 + 7500)) / 1800) ** 2) - (((z - (WB.z0 + 14000)) / 1800) ** 2));
+    return powai + trombay;
+  };
   {
     const p = north.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setY(i, p.getY(i) + ridge(p.getX(i), p.getZ(i)));
+    for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setY(i, p.getY(i) + hills(p.getX(i), p.getZ(i)));
     north.geometry.computeVertexNormals();
   }
-  const northHeight = (x, z) => north.heightAt(x, z) + ridge(x, z);
+  const northHeight = (x, z) => north.heightAt(x, z) + hills(x, z);
   group.add(new THREE.Mesh(north.geometry, groundMat));
   heights.push({ poly: NORTH_CITY_POLYGON, at: northHeight });
 
@@ -169,11 +175,8 @@ function buildBoroughs(scene) {
   // Skylines
   const list = [];
   scatterBuildings(list, NORTH_CITY_POLYGON, {
-    density: 260, seed: 11, footprint: [14, 34], heightAt: northHeight, skip: (x, z) => z > CUT_Z - 30,
-    heightOf: (x, z, r) => {
-      const nearRidge = Math.exp(-(((x - malabar.x) / 900) ** 2) - (((z - malabar.z) / 1300) ** 2));
-      return r() < 0.12 + nearRidge * 0.4 ? 60 + r() * 140 : 10 + r() * 22; // Malabar Hill & Tardeo towers, Girgaon chawls
-    }
+    density: 220, seed: 11, footprint: [14, 34], heightAt: northHeight, skip: (x, z) => inBox(x, z) || Math.hypot(x - WB.x1, z - WB.z0) > 16000,
+    heightOf: (x, z, r) => (hills(x, z) > 25 ? 0 : r() < 0.13 ? 55 + r() * 150 : 9 + r() * 24) // suburban towers & housing
   });
   scatterBuildings(list, MAINLAND_POLYGON, {
     density: 25, seed: 13, footprint: [20, 50], heightAt: main.heightAt,
