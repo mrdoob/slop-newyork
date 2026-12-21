@@ -453,7 +453,18 @@ function buildCityGrid(scene) {
   // 1. ARABIAN SEA, BACK BAY & MUMBAI HARBOUR WATER PLANE
   // =========================================================================
   const waterMat = createWaterMaterial();
-  const harborWaterGeo = new THREE.PlaneGeometry(60000, 60000, 1, 1);
+  // The sea stops at the shore: no water under the city, where the Coastal Road's cuttings & tunnels dip below
+  // sea level (a 60 km square with the peninsula cut out of it; the sea wall covers the seam)
+  const seaShape = new THREE.Shape();
+  seaShape.moveTo(-30000, 30000); seaShape.lineTo(30000, 30000); seaShape.lineTo(30000, -30000); seaShape.lineTo(-30000, -30000);
+  seaShape.closePath();
+  {
+    const hole = new THREE.Path();
+    MANHATTAN_COASTLINE.forEach((p, i) => (i ? hole.lineTo(p.x, -p.z - 50) : hole.moveTo(p.x, -p.z - 50)));
+    hole.closePath();
+    seaShape.holes.push(hole);
+  }
+  const harborWaterGeo = new THREE.ShapeGeometry(seaShape, 1);
   harborWaterGeo.rotateX(-Math.PI / 2);
   const harborWaterMesh = new THREE.Mesh(harborWaterGeo, waterMat);
   harborWaterMesh.position.set(0, ISLAND_BOUNDS.waterLevel, -50);

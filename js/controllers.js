@@ -958,7 +958,9 @@ class ThirdPersonControllerManager {
     const m = heli ? 6000 : 0;
     pos.x = Math.max(ISLAND_BOUNDS.minX - m, Math.min(ISLAND_BOUNDS.maxX + m, pos.x));
     pos.z = Math.max(ISLAND_BOUNDS.minZ + (heli ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + m, pos.z));
-    if (!heli && getIslandBoundsAtZ) {
+    // (on a bridge, viaduct or tunnel the water below doesn't matter)
+    const onStructure = !heli && this.structures && this.structures.onDeck(pos.x, pos.z, pos.y);
+    if (!heli && !onStructure && getIslandBoundsAtZ) {
       const shore = getIslandBoundsAtZ(pos.z);
       const minShoreX = shore.westX + 8.0;
       const maxShoreX = shore.eastX - 8.0;
@@ -972,8 +974,6 @@ class ThirdPersonControllerManager {
     }
     // Inside the outer shores but in the water (Back Bay, the harbour's basins): back to the last point on land
     if (!heli && entity) {
-      // (on a bridge, viaduct or tunnel the water below doesn't matter)
-      const onStructure = this.structures && this.structures.heightAt(pos.x, pos.z, pos.y) !== null;
       if (!onPeninsula || onStructure || onPeninsula(pos.x, pos.z)) {
         entity._landX = pos.x;
         entity._landZ = pos.z;
@@ -988,6 +988,8 @@ class ThirdPersonControllerManager {
     const { sin: sinH, cos: cosH, extX, extZ } = body;
     const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
 
+    // On a raised deck the parapets are the walls: buildings beside & below a flyover don't reach onto it
+    if (onStructure && pos.y > 1.2) return;
     const reach = Math.max(extX, extZ) + 6;
     let gx = pos.x;
     let gz = pos.z;

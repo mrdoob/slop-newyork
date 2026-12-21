@@ -145,8 +145,14 @@ function buildStructures(scene) {
     });
     if (best === null) return null;
     // the street wins where it is nearer, except over a cutting's opening
-    if (!inCutting(x, z) && Math.abs(y) < bd) return null;
+    if (!inCutting(x, z) && Math.abs(y) < bd - 0.5) return null; // (a deck rising from street level keeps its car)
     return best;
+  }
+  // Is (x, z) on a structure's roadway at about height y? (decks at street level included)
+  function onDeck(x, z, y = 0) {
+    let on = false;
+    each(x, z, 0.4, (h) => { if (Math.abs(h - y) < 1.6) on = true; });
+    return on;
   }
   // Would moving a vehicle at height y to (x, z) take it through a structure's side? (into a cutting from the
   // street, off a deck over its parapet, out through a tunnel wall)
@@ -416,7 +422,7 @@ function buildStructures(scene) {
     return { pts, speed: l.speed, name: l.name, hideEnds: 40 };
   }).filter((l) => l.pts.length >= 2);
 
-  return { group, heightAt, blocks, inCutting, lanes, structures: S };
+  return { group, heightAt, onDeck, blocks, inCutting, lanes, structures: S };
 }
 
 export { buildStructures };

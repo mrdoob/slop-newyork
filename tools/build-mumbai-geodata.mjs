@@ -286,6 +286,16 @@ function roadWidth(t, oneway) {
 // Every drivable way, with its level from OSM's layer / bridge / tunnel tags (Overture's level rules & road flags):
 // tunnels -1, bridges & flyovers 1..4, at grade 0
 const allWays = [];
+// nodes where a bridge or tunnel piece ends: the street-level approaches meeting them stay, even partly over water
+const structureEnds = new Set();
+for (const e of els) {
+  const t = e.tags;
+  if (e.type !== 'way' || !t || !t.highway || !e.nodes) continue;
+  if ((t.bridge && t.bridge !== 'no') || (t.tunnel && t.tunnel !== 'no') || (t.layer && t.layer !== '0')) {
+    structureEnds.add(e.nodes[0]);
+    structureEnds.add(e.nodes[e.nodes.length - 1]);
+  }
+}
 // land lookups on a 2 m raster of the peninsula ring (point-in-polygon against its many thousand vertices is slow)
 const landRaster = new Raster(WORLD.x0, WORLD.z0, WORLD.x1, WORLD.z1, 2);
 landRaster.fillRing(peninsula, 1);
@@ -316,7 +326,8 @@ for (const e of els) {
   const landShare = on / Math.max(1, all);
   // at-grade streets stay on land (no breakwaters or jetties); bridges, tunnels & the expressways may leave it
   const express = /^motorway/.test(t.highway) || /coastal road|sea link/i.test(t.name || '');
-  if (level === 0 && !express && landShare < 0.85) continue;
+  const meetsStructure = e.nodes && (structureEnds.has(e.nodes[0]) || structureEnds.has(e.nodes[e.nodes.length - 1]));
+  if (level === 0 && !express && landShare < (meetsStructure ? 0.3 : 0.85)) continue;
   const ow = t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.junction === 'circular' || /^motorway/.test(t.highway) && t.oneway !== 'no' ? 1 : t.oneway === '-1' ? -1 : 0;
   const w = roadWidth(t, ow !== 0);
   const lanes = parseInt(t.lanes || '0', 10) || (ow ? (w >= 9 ? 2 : 1) : w >= 15 ? 4 : 2);
@@ -361,7 +372,10 @@ for (const w of allWays) {
 }
 // pinned: an at-grade junction (3+ ways meeting, one of them at grade) or the dead end of an at-grade street
 const deg = (v) => V[v].adj.length;
-for (let v = 0; v < V.length; v++) V[v].pinned = V[v].n0 > 0 && (deg(v) >= 3 || deg(v) === 1) && !(V[v].nS > 0 && deg(v) === 1);
+// ...and every dead end: where the data stops (a road beyond the map, an unmapped or private continuation) a flyover
+// ramps down to the street instead of ending in mid-air
+for (let v = 0; v < V.length; v++) V[v].pinned = deg(v) === 1 || (deg(v) >= 3 && (V[v].n0 >= 2 || (V[v].n0 > 0 && V[v].nS === 0)));
+// (a single at-grade ramp joining a raised road mid-span climbs to it rather than pulling the deck down)
 function dijkstra(sources, blocked) {
   // sources: [[v, d0]]; returns distances (Infinity if unreached)
   const dist = new Float64Array(V.length).fill(Infinity);
