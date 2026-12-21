@@ -7,7 +7,7 @@
 // Buildings are lifted the same way (corner by corner); their facades count floors from the ground under them
 // (tsl-materials.js setGroundHeightNode) so window rows and shopfronts keep their places.
 import * as THREE from 'three';
-import { Fn, vec2, vec3, vec4, float, ivec2, textureLoad, positionLocal, normalLocal, modelWorldMatrix, modelWorldMatrixInverse } from 'three/tsl';
+import { Fn, step, vec2, vec3, vec4, float, ivec2, textureLoad, positionLocal, normalLocal, modelWorldMatrix, modelWorldMatrixInverse } from 'three/tsl';
 import { TERRAIN } from './terrain-data.js';
 
 const { x0, z0, cell, w: W, h: H, scale } = TERRAIN;
@@ -22,9 +22,10 @@ function terrainHeight(x, z) {
   const fx = (x - x0) / cell, fz = (z - z0) / cell;
   if (!(fx >= 0 && fz >= 0 && fx < W - 1 && fz < H - 1)) return 0;
   const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, k = j * W + i;
-  const a = heights[k] + (heights[k + 1] - heights[k]) * tx;
-  const b = heights[k + W] + (heights[k + W + 1] - heights[k + W]) * tx;
-  return a + (b - a) * tz;
+  // linear on the two triangles of each cell (split along its x = z diagonal), as the GPU does: flat surfaces cut
+  // along the same lines (tessellateForTerrain) then stay exactly flat on each other after the lift
+  const h00 = heights[k], h10 = heights[k + 1], h01 = heights[k + W], h11 = heights[k + W + 1];
+  return tx >= tz ? h00 + (h10 - h00) * tx + (h11 - h10) * tz : h00 + (h11 - h01) * tx + (h01 - h00) * tz;
 }
 
 let tex = null;
@@ -50,9 +51,11 @@ const sampleTerrain = Fn(([xz]) => {
   const f = xz.sub(vec2(x0, z0)).div(cell).add(1.0).clamp(vec2(0.0), vec2(W, H)); // texel units, +1 for the padding
   const i = f.floor(), fr = f.sub(i);
   const at = (dx, dz) => textureLoad(t, ivec2(i.add(vec2(dx, dz)))).r.mul(255 * scale);
-  const lerp = (u, v, k) => u.add(v.sub(u).mul(k));
-  const a = lerp(at(0, 0), at(1, 0), fr.x), b = lerp(at(0, 1), at(1, 1), fr.x);
-  return lerp(a, b, fr.y);
+  const h00 = at(0, 0), h10 = at(1, 0), h01 = at(0, 1), h11 = at(1, 1);
+  const upper = h00.add(h10.sub(h00).mul(fr.x)).add(h11.sub(h10).mul(fr.y)); // fx >= fz
+  const lower = h00.add(h11.sub(h01).mul(fr.x)).add(h01.sub(h00).mul(fr.y));
+  const s = step(fr.y, fr.x);
+  return lower.add(upper.sub(lower).mul(s));
 });
 
 const wrapped = new WeakSet();
@@ -110,12 +113,28 @@ function padBounds(o) {
 }
 
 /** Lift everything drawn in `root` onto the hills. Objects with userData.noTerrain (sky, far backdrop) are left. */
+// Materials drawn on geometry that already carries the lift (bakeTerrain): any other user gets a lifted clone
+const bakedMaterials = new Set();
+const liftedClones = new Map();
+const liftedVersion = (m) => {
+  if (!bakedMaterials.has(m)) { liftMaterial(m); return m; }
+  let c = liftedClones.get(m);
+  if (!c) { c = m.clone(); liftedClones.set(m, c); liftMaterial(c); }
+  return c;
+};
 function applyTerrain(root) {
+  // shadow stand-ins made from baked meshes (scene-culling.js copies their world-space triangles) are baked too
   root.traverse((o) => {
-    if (o.userData && o.userData.noTerrain) return;
+    if (o.name === 'ShadowProxy' && o.isMesh && !o.isInstancedMesh && !o.userData.terrainBaked) {
+      o.userData.terrainBaked = true;
+      bakedMaterials.add(o.material);
+    }
+  });
+  root.traverse((o) => {
+    if (o.userData && (o.userData.noTerrain || o.userData.terrainBaked)) return;
     if (!(o.isMesh || o.isInstancedMesh || o.isBatchedMesh || o.isLine || o.isPoints || o.isSprite)) return;
-    const mats = Array.isArray(o.material) ? o.material : [o.material];
-    for (const m of mats) if (m) liftMaterial(m);
+    if (Array.isArray(o.material)) o.material = o.material.map((m) => (m ? liftedVersion(m) : m));
+    else if (o.material) o.material = liftedVersion(o.material);
     padBounds(o);
   });
 }
@@ -141,11 +160,12 @@ function raisedIn(minX, maxX, minZ, maxZ) {
 const _v = new THREE.Vector3();
 // split a convex polygon (array of vertex records {x, z, d: Float32Array of attribute values}) by the plane
 // coord(axis) = c into the parts below and above
+const coord = (p, axis) => (axis === 'x' ? p.x : axis === 'z' ? p.z : p.x - x0 - (p.z - z0));
 function cut(poly, axis, c) {
   const lo = [], hi = [];
   for (let k = 0; k < poly.length; k++) {
     const p = poly[k], q = poly[(k + 1) % poly.length];
-    const pv = p[axis] - c, qv = q[axis] - c;
+    const pv = coord(p, axis) - c, qv = coord(q, axis) - c;
     if (pv <= 0) lo.push(p);
     if (pv >= 0) hi.push(p);
     if ((pv < 0 && qv > 0) || (pv > 0 && qv < 0)) {
@@ -153,7 +173,7 @@ function cut(poly, axis, c) {
       const d = new Float32Array(p.d.length);
       for (let m = 0; m < d.length; m++) d[m] = p.d[m] + (q.d[m] - p.d[m]) * t;
       const r = { x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, d };
-      if (axis === 'x') r.x = c; else r.z = c;
+      if (axis === 'x') r.x = c; else if (axis === 'z') r.z = c;
       lo.push(r); hi.push(r);
     }
   }
@@ -177,7 +197,9 @@ function tessellateGeometry(g, matrixWorld) {
     const minX = Math.min(wx[a], wx[b], wx[c]), maxX = Math.max(wx[a], wx[b], wx[c]);
     const minZ = Math.min(wz[a], wz[b], wz[c]), maxZ = Math.max(wz[a], wz[b], wz[c]);
     // only triangles over the hills that a grid line crosses
-    if (Math.floor((minX - x0) / G) === Math.floor((maxX - x0) / G) && Math.floor((minZ - z0) / G) === Math.floor((maxZ - z0) / G)) continue;
+    const da = wx[a] - x0 - (wz[a] - z0), db = wx[b] - x0 - (wz[b] - z0), dc = wx[c] - x0 - (wz[c] - z0);
+    if (Math.floor((minX - x0) / G) === Math.floor((maxX - x0) / G) && Math.floor((minZ - z0) / G) === Math.floor((maxZ - z0) / G) &&
+      Math.floor(Math.min(da, db, dc) / G) === Math.floor(Math.max(da, db, dc) / G)) continue;
     if (raisedIn(minX, maxX, minZ, maxZ)) hit.push(t);
   }
   if (!hit.length) return null;
@@ -205,7 +227,18 @@ function tessellateGeometry(g, matrixWorld) {
     for (const p of poly) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
     const i0 = Math.floor((minX - x0) / G) + 1, i1 = Math.ceil((maxX - x0) / G) - 1; // grid lines strictly inside
     const j0 = Math.floor((minZ - z0) / G) + 1, j1 = Math.ceil((maxZ - z0) / G) - 1;
-    if ((i1 < i0 && j1 < j0) || depth > 40 || !raisedIn(minX, maxX, minZ, maxZ)) return emit(poly);
+    if (depth > 60 || !raisedIn(minX, maxX, minZ, maxZ)) return emit(poly);
+    if (i1 < i0 && j1 < j0) {
+      // within one cell: cut along its diagonal if that crosses the polygon
+      let dl = Infinity, dh = -Infinity;
+      for (const p of poly) { const v = coord(p, 'd'); dl = Math.min(dl, v); dh = Math.max(dh, v); }
+      const k = Math.floor(dl / G) + 1;
+      if (k * G >= dh) return emit(poly);
+      const [lo, hi] = cut(poly, 'd', k * G);
+      if (lo.length >= 3) emit(lo);
+      if (hi.length >= 3) emit(hi);
+      return;
+    }
     const alongX = i1 - i0 >= j1 - j0;
     const m = alongX ? (i0 + i1) >> 1 : (j0 + j1) >> 1;
     const [lo, hi] = cut(poly, alongX ? 'x' : 'z', (alongX ? x0 : z0) + m * G);
@@ -253,13 +286,43 @@ function tessellateForTerrain(roots) {
     root.updateMatrixWorld(true);
     root.traverse((o) => {
       if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.isBatchedMesh || !o.geometry) return;
+      if (o.userData.terrainTessellated) return;
+      o.userData.terrainTessellated = true;
       const g = o.geometry;
+      // buildings are small (corner lifts are enough) and their facade shaders read whole walls: never cut
+      if (g.attributes.facadeWall || g.attributes.shopWall || /Building|Storefront/.test(o.name)) return;
       if (done.has(g)) { if (done.get(g)) o.geometry = done.get(g); return; }
       const t = tessellateGeometry(g, o.matrixWorld);
       done.set(g, t);
       if (t) o.geometry = t;
     });
   }
+  // bake the lift into the static meshes' vertices (each mesh gets geometry of its own)
+  const users = new Map();
+  const inv = new THREE.Matrix4();
+  for (const root of roots) root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.isBatchedMesh || !o.geometry || !o.geometry.attributes.position) return;
+    if (o.userData.noTerrain || o.userData.terrainBaked) return; // (roots can nest: bake each mesh once)
+    let g = o.geometry;
+    if (users.has(g)) g = o.geometry = g.clone();
+    users.set(g, o);
+    const p = g.attributes.position;
+    if (p.isInterleavedBufferAttribute) return;
+    inv.copy(o.matrixWorld).invert();
+    let any = false;
+    for (let i = 0; i < p.count; i++) {
+      _v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+      const h = terrainHeight(_v.x, _v.z);
+      if (!h) continue;
+      _v.y += h;
+      _v.applyMatrix4(inv);
+      p.setXYZ(i, _v.x, _v.y, _v.z);
+      any = true;
+    }
+    if (any) { p.needsUpdate = true; g.computeBoundingSphere(); g.computeBoundingBox(); }
+    o.userData.terrainBaked = true;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) bakedMaterials.add(m);
+  });
   console.log(`[terrain] tessellation added ${tessStats.tris} triangles`);
 }
 

@@ -1329,15 +1329,19 @@ class ThirdPersonControllerManager {
       const sx = c.position.x, sz = c.position.z;
       c.position.x += (nextSin * c.speed + c.vx) * step;
       c.position.z += (nextCos * c.speed + c.vz) * step;
-      // Tunnel walls, cutting walls & parapets: a bump stops the car and sheds most of its speed
+      // Tunnel walls, cutting walls & parapets: the car slides along them (scrubbing speed) rather than stopping
+      // dead, and a move that takes it out of a wall is never blocked, so it can't get wedged
       if (this.structures) {
-        const fx = c.position.x + nextSin * 2.1, fz = c.position.z + nextCos * 2.1;
-        if (this.structures.blocks(fx, fz, c.position.y) || this.structures.blocks(c.position.x, c.position.z, c.position.y)) {
-          c.position.x = sx;
-          c.position.z = sz;
-          c.speed *= -0.15;
-          c.vx = 0;
-          c.vz = 0;
+        const y = c.position.y;
+        const hits = (x, z) => this.structures.blocks(x + nextSin * 2.1, z + nextCos * 2.1, y) || this.structures.blocks(x, z, y);
+        const nx = c.position.x, nz = c.position.z;
+        if (hits(nx, nz) && !hits(sx, sz)) {
+          if (!hits(nx, sz)) c.position.z = sz; // slide along x
+          else if (!hits(sx, nz)) c.position.x = sx; // slide along z
+          else { c.position.x = sx; c.position.z = sz; c.speed *= 0.3; }
+          c.speed *= 0.85;
+          c.vx *= 0.5;
+          c.vz *= 0.5;
         }
       }
       this.resolveHorizontalCollision(c.position, 1.35, c);

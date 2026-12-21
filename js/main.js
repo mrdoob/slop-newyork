@@ -583,7 +583,7 @@ async function initApp() {
 
   const openMapBtn = document.getElementById('btn-open-map');
   // ?debug in the URL: handles for scripted checks (placing the player in the tunnels, on the Sea Link...)
-  if (new URLSearchParams(location.search).has('debug')) window.__slop = { controllerManager, cameraSystem, teleportTo, structures };
+  if (new URLSearchParams(location.search).has('debug')) window.__slop = { controllerManager, cameraSystem, teleportTo, structures, renderer };
 
   if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
 
