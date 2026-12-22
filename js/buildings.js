@@ -39,7 +39,7 @@ import { GEO } from './mumbai-geodata.js';
 const FIRE_ESCAPES = false;
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { createBuildingFootprints } from './building-footprints.js';
-import { underDeck } from './deck-footprint.js';
+import { underDeck, blocksRoad } from './deck-footprint.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
@@ -255,7 +255,10 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       const pts = b.polygons.flatMap((p) => p.outer);
       const under = pts.filter((q) => underDeck(q.x, q.z)).length;
       return underDeck((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2) || under > pts.length * 0.3;
-    })());
+    })()
+    // nor across the middle of a road (it would wall the lane off)
+    && !b.polygons.some((p) => blocksRoad(p.outer)));
+  if (typeof window !== 'undefined') window.__droppedBuildings = REAL_BUILDINGS.length - surveyedBuildings.length;
   const landmarkReserves = [...LANDMARK_RESERVE, ...landmarkColliders.map((c) =>
     ({ x0: c.minX, x1: c.maxX, z0: c.minZ, z1: c.maxZ, height: c.maxY ?? Infinity }))];
   const hitR = (a, x0, x1, z0, z1) => a.x0 < x1 && a.x1 > x0 && a.z0 < z1 && a.z1 > z0;

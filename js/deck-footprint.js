@@ -40,3 +40,58 @@ function underDeck(x, z, margin = 0) {
 }
 
 export { underDeck };
+
+// Road centrelines (the street grid's ways), for the same purpose at grade: a mapped building whose footprint reaches
+// into the middle of a road (the data overlaps a narrow lane) would wall it off, so it is left out.
+const RCELL = 32;
+const rcells = new Map();
+const rsegs = [];
+for (const r of GEO.roads || []) {
+  const f = r[5];
+  for (let i = 0; i + 3 < f.length; i += 2) {
+    const k = rsegs.length;
+    rsegs.push([f[i], f[i + 1], f[i + 2], f[i + 3], r[1]]);
+    for (let ix = Math.floor(Math.min(f[i], f[i + 2]) / RCELL); ix <= Math.floor(Math.max(f[i], f[i + 2]) / RCELL); ix++)
+      for (let iz = Math.floor(Math.min(f[i + 1], f[i + 3]) / RCELL); iz <= Math.floor(Math.max(f[i + 1], f[i + 3]) / RCELL); iz++) {
+        const key = ix * 100003 + iz;
+        let l = rcells.get(key);
+        if (!l) rcells.set(key, (l = []));
+        l.push(k);
+      }
+  }
+}
+const cross = (ax, az, bx, bz, cx, cz, dx, dz) => {
+  const d1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax), d2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax);
+  const d3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx), d4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+};
+const segDist = (px, pz, ax, az, bx, bz) => {
+  const dx = bx - ax, dz = bz - az;
+  let u = ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1);
+  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  return Math.hypot(ax + dx * u - px, az + dz * u - pz);
+};
+
+/** Does the polygon (points {x, z}) reach within `clear` metres of a road's centreline (or across it)? */
+function blocksRoad(pts, clear = 1.4) {
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const seen = new Set();
+    for (let ix = Math.floor((Math.min(a.x, b.x) - clear) / RCELL); ix <= Math.floor((Math.max(a.x, b.x) + clear) / RCELL); ix++)
+      for (let iz = Math.floor((Math.min(a.z, b.z) - clear) / RCELL); iz <= Math.floor((Math.max(a.z, b.z) + clear) / RCELL); iz++) {
+        const l = rcells.get(ix * 100003 + iz);
+        if (!l) continue;
+        for (const k of l) {
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const [cx, cz, dx, dz, w] = rsegs[k];
+          if (w < 5) continue; // (footpaths & alleys narrower than a car: buildings may crowd them)
+          if (cross(a.x, a.z, b.x, b.z, cx, cz, dx, dz) || segDist(a.x, a.z, cx, cz, dx, dz) < clear
+            || segDist(cx, cz, a.x, a.z, b.x, b.z) < clear || segDist(dx, dz, a.x, a.z, b.x, b.z) < clear) return true;
+        }
+      }
+  }
+  return false;
+}
+
+export { blocksRoad };
