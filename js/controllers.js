@@ -1335,7 +1335,9 @@ class ThirdPersonControllerManager {
         const y = c.position.y;
         const nose = (x, z) => this.structures.blocks(x + nextSin * 2.1, z + nextCos * 2.1, y);
         const wedged = nose(sx, sz); // already nose-in: moves that keep the centre on the roadway are fine
-        const ok = (x, z) => !this.structures.blocks(x, z, y) && (wedged || !nose(x, z));
+        // already standing in a blocked spot (on a deck edge at a junction): any move is allowed, so it can't lock up
+        const stuckIn = this.structures.blocks(sx, sz, y);
+        const ok = (x, z) => stuckIn || (!this.structures.blocks(x, z, y) && (wedged || !nose(x, z)));
         const nx = c.position.x, nz = c.position.z;
         if (!ok(nx, nz)) {
           if (ok(nx, sz)) c.position.z = sz; // slide along x

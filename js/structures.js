@@ -28,9 +28,27 @@ const SEA_LINK_PYLONS = [
 ];
 
 function parse() {
-  return (GEO.structures || []).map(([name, w, lanes, dir, express, flat3, kinds]) => {
+  return (GEO.structures || []).map((rec) => {
+    let [name, w, lanes, dir, express, flat3, kinds] = rec;
     const pts = [];
     for (let k = 0; k < flat3.length; k += 3) pts.push({ x: flat3[k], z: flat3[k + 1], y: flat3[k + 2] });
+    kinds = kinds.slice();
+    // mapping glitches: a short stub that doubles back on itself (a hairpin of a few metres) is dropped, or the
+    // road folds over and the car snags on the fold
+    for (let k = 1; k + 1 < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k], c = pts[k + 1];
+      const ux = b.x - a.x, uz = b.z - a.z, vx = c.x - b.x, vz = c.z - b.z;
+      const lu = Math.hypot(ux, uz), lv = Math.hypot(vx, vz);
+      const cos = (ux * vx + uz * vz) / (lu * lv || 1);
+      // (also a short kinked stub at either end, which leaves a gap in the deck where it joins the next road)
+      const endStub = (k === 1 && lu < 20) || (k === pts.length - 2 && lv < 20);
+      if ((Math.min(lu, lv) < 25 && cos < -0.5) || (endStub && cos < 0.7 && pts.length > 3)) {
+        pts.splice(k, 1);
+        kinds.splice(lu < lv ? k - 1 : k, 1);
+        k = Math.max(0, k - 2);
+      }
+    }
+    if (pts.length * 3 !== flat3.length) { rec[5] = pts.flatMap((p) => [p.x, p.z, p.y]); rec[6] = kinds; } // (shared)
     return { name, w, lanes, dir, express: !!express, pts, kinds };
   });
 }
