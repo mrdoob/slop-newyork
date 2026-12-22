@@ -139,11 +139,17 @@ function buildStructures(scene) {
   // The road level nearest to `y` at (x, z), or null where only the street is (callers use their own street height)
   function heightAt(x, z, y = 0) {
     let best = null, bd = Infinity;
-    each(x, z, 0.4, (h) => {
+    // at a fork (a ramp peeling off a wider road) the surfaces overlap at nearly the same height: of those within a
+    // step of the car, take the one it is most squarely on (the lane it is following), not just the nearest height
+    let fork = null, fo = Infinity;
+    each(x, z, 0.4, (h, s, k, over) => {
       const d = Math.abs(h - y);
       if (d < bd) { bd = d; best = h; }
+      const lat = over + s.w / 2; // distance from its centreline (a wide road must not win just for being wide)
+      if (d < 0.6 && lat < fo) { fo = lat; fork = h; }
     });
     if (best === null) return null;
+    if (fork !== null) { best = fork; bd = Math.abs(fork - y); }
     // the street wins where it is nearer, except over a cutting's opening, or where the roadway is within a step of
     // the car or just above it (a car can't sit inside a deck: a ramp rising from the street, or a deck it was pushed
     // onto from the side, lifts it up)

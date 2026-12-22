@@ -989,7 +989,7 @@ class ThirdPersonControllerManager {
     const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
 
     // On a raised deck the parapets are the walls: buildings beside & below a flyover don't reach onto it
-    if (onStructure && pos.y > 1.2) return;
+    if (onStructure) return; // (at grade too: the Coastal Road runs over reclaimed land the building data overlaps)
     const reach = Math.max(extX, extZ) + 6;
     let gx = pos.x;
     let gz = pos.z;
