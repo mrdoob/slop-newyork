@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { buildRoadNetwork } from './road-network.js';
+import { buildRoadNetwork, LEFT_HAND_TRAFFIC } from './road-network.js';
 import { createPedestrianSystem } from './pedestrian-system.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
@@ -1656,7 +1656,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const turn = v.move.turn;
     if (v.evade) v.blink = 0; // no time to signal a swerve
     else if (Math.abs(v.dl) > 0.3 && Math.abs(v.dlv) > 0.05) v.blink = v.dl > 0 ? -1 : 1;
-    else if (turn !== 'S' && (v.conn || v.edge.len - v.s < 35)) v.blink = turn === 'R' ? 1 : -1;
+    else if (turn !== 'S' && (v.conn || v.edge.len - v.s < 35)) v.blink = (turn === 'R') !== LEFT_HAND_TRAFFIC ? 1 : -1; // turns are labelled in the kerb-side frame
     else v.blink = 0;
 
     v.pitchVel += ((-0.008 * v.acc - v.pitch) * 68.0 - v.pitchVel * 10.8) * dt;
@@ -2594,6 +2594,9 @@ function createHighwayTraffic(scene, lanes) {
       c.z = z;
       c.yaw = yaw;
       c.placed = true;
+      // Expressway lanes (structures.js) begin & end where the road runs on past the map or merges into the
+      // streets: cars there are hidden rather than dipping below the road
+      if (lane.hideEnds && dip < lane.hideEnds) continue;
       const dx = x - cam.x;
       const dz = z - cam.z;
       const dy = y - cam.y;

@@ -5,7 +5,8 @@ import {
   getIslandBoundsAtZ,
   isTypingInField,
   blockAt,
-  streetZ
+  onPeninsula,
+  TELEPORT_LOCATIONS
 } from './city-config.js';
 import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
 import {
@@ -33,8 +34,15 @@ import { polygonContact } from './building-collision.js';
 
 // Player models, animation and movement for walking, driving, cycling and flying.
 
-// Spawn on 5th Ave at 37th St, facing south down the avenue toward the Empire State Building (34th St)
-const SPAWN_Z = streetZ(37);
+// Spawn on the street beside Oval Maidan, a short walk from Churchgate (city-config.js TELEPORT_LOCATIONS.spawn): the car
+// in the kerb-side lane, the walker on the footpath beyond it, the cyclist just behind, the helicopter over the maidan
+const SPAWN = TELEPORT_LOCATIONS?.spawn ?? { x: 0, z: 0, heading: 0 };
+const SPAWN_FWD = { x: Math.sin(SPAWN.heading), z: Math.cos(SPAWN.heading) };
+const SPAWN_LEFT = { x: Math.cos(SPAWN.heading), z: -Math.sin(SPAWN.heading) }; // the kerb side (left-hand traffic)
+const spawnAt = (along, left) => ({ x: SPAWN.x + SPAWN_FWD.x * along + SPAWN_LEFT.x * left, z: SPAWN.z + SPAWN_FWD.z * along + SPAWN_LEFT.z * left });
+const SPAWN_PERSON = spawnAt(4, 5.5);
+const SPAWN_CYCLIST = spawnAt(-14, 0.4);
+const SPAWN_HELI = spawnAt(-60, -40);
 const groundCollider = { type: 'ground' };
 
 const CAR_DRIVE = {
@@ -492,10 +500,10 @@ class ThirdPersonControllerManager {
       shadow: pedShadow,
       crowd,
       rig,
-      position: new THREE.Vector3(-11.6, ISLAND_BOUNDS.sidewalkHeight, SPAWN_Z + 12),
-      prevX: -11.6,
-      prevZ: SPAWN_Z + 12,
-      heading: 0,
+      position: new THREE.Vector3(SPAWN_PERSON.x, ISLAND_BOUNDS.sidewalkHeight, SPAWN_PERSON.z),
+      prevX: SPAWN_PERSON.x,
+      prevZ: SPAWN_PERSON.z,
+      heading: SPAWN.heading,
       speed: 0,
       verticalVel: 0,
       jumping: false,
@@ -599,16 +607,16 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'car',
-      label: 'NYC Yellow Taxi',
+      label: 'Kaali-Peeli Taxi',
       mesh: root,
       chassisPivot,
       carState,
       headLights,
       wheels,
-      position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
-      prevX: 3.6,
-      prevZ: SPAWN_Z + 12,
-      heading: 0,
+      position: new THREE.Vector3(SPAWN.x, 0.0, SPAWN.z),
+      prevX: SPAWN.x,
+      prevZ: SPAWN.z,
+      heading: SPAWN.heading,
       speed: 0,
       vx: 0,
       vz: 0,
@@ -762,7 +770,7 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'cyclist',
-      label: 'NYC Bike Lane Cyclist',
+      label: 'Cyclist',
       mesh: root,
       leanPivot,
       frontWheel,
@@ -774,8 +782,8 @@ class ThirdPersonControllerManager {
       riderRig,
       helmet,
       headLight,
-      position: new THREE.Vector3(5.2, 0.0, SPAWN_Z - 8),
-      heading: 0,
+      position: new THREE.Vector3(SPAWN_CYCLIST.x, 0.0, SPAWN_CYCLIST.z),
+      heading: SPAWN.heading,
       speed: 0,
       leanAngle: 0,
       pedalPhase: 0,
@@ -856,8 +864,8 @@ class ThirdPersonControllerManager {
       tailRotorPivot,
       mainRotorDisc,
       tailRotorDisc,
-      position: new THREE.Vector3(-110, 96, SPAWN_Z - 60),
-      heading: 0.62,
+      position: new THREE.Vector3(SPAWN_HELI.x, 96, SPAWN_HELI.z),
+      heading: SPAWN.heading,
       speed: 0,
       verticalSpeed: 0,
       pitchAngle: 0,
@@ -874,13 +882,18 @@ class ThirdPersonControllerManager {
     return !!b && !(b.park > 0.6 && !b.median);
   }
 
-  getGroundHeight(x, z, mode = 'person') {
-    // Inside Central Park (5th Ave to Central Park West, 59th St to 110th St)
+  getGroundHeight(x, z, mode = 'person', y = undefined) {
+    // On a structure (tunnel, cutting, flyover, bridge): the road level nearest the current height
+    if (this.structures && y !== undefined && mode !== 'helicopter') {
+      const h = this.structures.heightAt(x, z, y);
+      if (h !== null) return h + (mode === 'person' ? 0.02 : 0);
+    }
+    // Inside the engine's raised park rectangle (none in Mumbai: city-config.js puts it off the map)
     const cp = CENTRAL_PARK_BOUNDS;
     if (x > cp.minX && x < cp.maxX && z > cp.minZ && z < cp.maxZ) {
       return 1.24;
     }
-    // Inside Bryant Park's Great Lawn (west of the New York Public Library, 40th-42nd St)
+    // On a raised landmark lawn (none in Mumbai)
     const lawn = bryantParkLawn;
     if (lawn && x > lawn.minX && x < lawn.maxX && z > lawn.minZ && z < lawn.maxZ) {
       return lawn.top;
@@ -945,7 +958,9 @@ class ThirdPersonControllerManager {
     const m = heli ? 6000 : 0;
     pos.x = Math.max(ISLAND_BOUNDS.minX - m, Math.min(ISLAND_BOUNDS.maxX + m, pos.x));
     pos.z = Math.max(ISLAND_BOUNDS.minZ + (heli ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + m, pos.z));
-    if (!heli && getIslandBoundsAtZ) {
+    // (on a bridge, viaduct or tunnel the water below doesn't matter)
+    const onStructure = !heli && this.structures && this.structures.onDeck(pos.x, pos.z, pos.y);
+    if (!heli && !onStructure && getIslandBoundsAtZ) {
       const shore = getIslandBoundsAtZ(pos.z);
       const minShoreX = shore.westX + 8.0;
       const maxShoreX = shore.eastX - 8.0;
@@ -957,11 +972,24 @@ class ThirdPersonControllerManager {
         if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
       }
     }
+    // Inside the outer shores but in the water (Back Bay, the harbour's basins): back to the last point on land
+    if (!heli && entity) {
+      if (!onPeninsula || onStructure || onPeninsula(pos.x, pos.z)) {
+        entity._landX = pos.x;
+        entity._landZ = pos.z;
+      } else if (entity._landX !== undefined) {
+        pos.x = entity._landX;
+        pos.z = entity._landZ;
+        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
+      }
+    }
 
     const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0);
     const { sin: sinH, cos: cosH, extX, extZ } = body;
     const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
 
+    // On a raised deck the parapets are the walls: buildings beside & below a flyover don't reach onto it
+    if (onStructure && pos.y > 1.2) return;
     const reach = Math.max(extX, extZ) + 6;
     let gx = pos.x;
     let gz = pos.z;
@@ -1041,7 +1069,7 @@ class ThirdPersonControllerManager {
       if (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq) {
         p._charHidden = false;
         if (p.mesh) p.mesh.visible = true;
-        const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+        const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
         const air = p.position.y - groundY;
         const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.085) : air > 0.3 ? air : 0;
         if (p.shadow) {
@@ -1129,7 +1157,7 @@ class ThirdPersonControllerManager {
       p.position.x += Math.sin(p.heading) * walkSpeed * dt;
       p.position.z += Math.cos(p.heading) * walkSpeed * dt;
       this.resolveHorizontalCollision(p.position, 0.48, null, p);
-      p.position.y = this.getGroundHeight(p.position.x, p.position.z, 'person');
+      p.position.y = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
       if (p.position.z < -340) p.heading = 0;
       else if (p.position.z > 340) p.heading = Math.PI;
     }
@@ -1203,7 +1231,7 @@ class ThirdPersonControllerManager {
       else if (p.speed < 0 && actualFwd > p.speed) p.speed = Math.min(0, actualFwd);
     }
 
-    const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+    const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
     const JumpLeadTime = 0.085;
     if (this.keys.up && p.position.y <= groundY + 0.02 && !p.jumping && !(p.jumpPrep > 0)) {
       p.jumpPrep = JumpLeadTime;
@@ -1298,8 +1326,26 @@ class ThirdPersonControllerManager {
       const correction = Math.max(-lateralGrip * step, Math.min(lateralGrip * step, -slip * tireResponse));
       c.vx = nextCos * (slip + correction);
       c.vz = -nextSin * (slip + correction);
+      const sx = c.position.x, sz = c.position.z;
       c.position.x += (nextSin * c.speed + c.vx) * step;
       c.position.z += (nextCos * c.speed + c.vz) * step;
+      // Tunnel walls, cutting walls & parapets: the car slides along them (scrubbing speed) rather than stopping
+      // dead, and a move that takes it out of a wall is never blocked, so it can't get wedged
+      if (this.structures) {
+        const y = c.position.y;
+        const nose = (x, z) => this.structures.blocks(x + nextSin * 2.1, z + nextCos * 2.1, y);
+        const wedged = nose(sx, sz); // already nose-in: moves that keep the centre on the roadway are fine
+        const ok = (x, z) => !this.structures.blocks(x, z, y) && (wedged || !nose(x, z));
+        const nx = c.position.x, nz = c.position.z;
+        if (!ok(nx, nz)) {
+          if (ok(nx, sz)) c.position.z = sz; // slide along x
+          else if (ok(sx, nz)) c.position.x = sx; // slide along z
+          else { c.position.x = sx; c.position.z = sz; c.speed *= 0.3; }
+          c.speed *= 0.85;
+          c.vx *= 0.5;
+          c.vz *= 0.5;
+        }
+      }
       this.resolveHorizontalCollision(c.position, 1.35, c);
 
       const targetPitch = -Math.max(-1, Math.min(1, acceleration / CAR_DRIVE.acceleration)) * 0.026;
@@ -1311,7 +1357,16 @@ class ThirdPersonControllerManager {
       c.heaveVel += (-c.heaveY * 85 - c.heaveVel * 12) * step;
       c.heaveY = Math.max(-0.08, Math.min(0.14, c.heaveY + c.heaveVel * step));
     }
-    c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car');
+    const yNow = c.position.y;
+    c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car', yNow);
+    // Pitch with the road on ramps
+    if (this.structures) {
+      const s = Math.sin(c.heading), k = Math.cos(c.heading);
+      const yf = this.getGroundHeight(c.position.x + s * 1.4, c.position.z + k * 1.4, 'car', c.position.y);
+      const yb = this.getGroundHeight(c.position.x - s * 1.4, c.position.z - k * 1.4, 'car', c.position.y);
+      c.mesh.rotation.order = 'YXZ';
+      c.mesh.rotation.x = -Math.atan2(yf - yb, 2.8);
+    }
     c.chassisPivot.position.y = c.heaveY;
 
     if (c.carState) {
@@ -1381,7 +1436,7 @@ class ThirdPersonControllerManager {
       if (b.speed > 0 && actualFwd < b.speed) b.speed = Math.max(0, actualFwd);
       else if (b.speed < 0 && actualFwd > b.speed) b.speed = Math.min(0, actualFwd);
     }
-    b.position.y = this.getGroundHeight(b.position.x, b.position.z, 'cyclist');
+    b.position.y = this.getGroundHeight(b.position.x, b.position.z, 'cyclist', b.position.y);
 
     const targetLean = -turnInput * Math.min(1.0, Math.abs(b.speed) / 9.0) * 0.34;
     b.leanAngle += (targetLean - b.leanAngle) * Math.min(1, dt * 9);

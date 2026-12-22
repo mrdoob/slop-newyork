@@ -1,4 +1,4 @@
-import { GEO } from './nyc-geodata.js';
+import { GEO } from './mumbai-geodata.js';
 import {
   ROADS,
   BLOCKS,
@@ -8,20 +8,9 @@ import {
   getIslandBoundsAtZ,
   MANHATTAN_COASTLINE,
   WATERFRONT_PIERS,
-  NJ_SHORELINE_POLYGON,
-  BROOKLYN_POLYGONS,
-  QUEENS_POLYGONS,
-  BRONX_POLYGONS,
-  STATEN_ISLAND_POLYGON,
-  UPPER_MANHATTAN_POLYGON,
-  WESTCHESTER_POLYGON,
-  NASSAU_POLYGON,
-  ROOSEVELT_ISLAND_POLYGON,
-  GOVERNORS_ISLAND_POLYGON,
-  RANDALLS_ISLAND_POLYGON,
-  LIBERTY_ISLAND_POLYGON,
-  ELLIS_ISLAND_POLYGON,
-  MILL_ROCK_POLYGON,
+  MAINLAND_POLYGON,
+  NORTH_CITY_POLYGON,
+  HARBOUR_ISLANDS,
   EAST_RIVER_BRIDGES,
   OUTER_BRIDGES,
   getLocationLabel,
@@ -29,14 +18,13 @@ import {
 } from './city-config.js';
 
 // Minimap and full-screen map drawn from the same geography and building footprints as the 3D city.
-// World frame: 1 unit = 1 m, x = Manhattan-grid east, z = grid south. Both maps face grid north,
-// about 29 degrees east of true north.
+// World frame: 1 unit = 1 m, x = east, z = south (city-config.js). Both maps face true north (GEO.frame.bearingDeg).
 
 const FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-const MIN_ZOOM = 0.015; // full map, pixels per metre: the whole harbour, Staten Island to the Bronx
+const MIN_ZOOM = 0.015; // full map, pixels per metre: the whole harbour, out to Elephanta & the mainland
 const MAX_ZOOM = 3.0; // single lots
 const RADAR_SCALE = 0.32; // radar pixels per metre on the ground (zooms out with altitude)
-const GRID_BEARING = (GEO.frame && GEO.frame.bearingDeg) || 29.02; // Manhattan's grid north, degrees east of true north
+const GRID_BEARING = (GEO.frame && GEO.frame.bearingDeg) || 0; // the world's north, degrees east of true north
 
 // Map palette, shared by the radar & the atlas (in step with css/style.css): graphite ground with the streets a shade
 // lighter than the blocks they run between, muted parks & water; a taxi-yellow GPS route, white landmarks & player,
@@ -72,30 +60,19 @@ const MAP = {
 };
 
 // Landmarks modelled by landmarks.js on their real OpenStreetMap lots (outlined in amber)
-const MODELLED_LANDMARKS = [
-  'Empire State Building', 'Chrysler Building', 'One Vanderbilt', 'Grand Central Terminal', 'MetLife Building',
-  'Stephen A. Schwarzman Building', 'One Times Square', '30 Rockefeller Plaza', 'Citigroup Center', 'Seagram Building',
-  'Flatiron Building', 'One World Trade Center', 'New York Stock Exchange'
-];
+const MODELLED_LANDMARKS = ['Gateway of India', 'Taj Mahal Palace Hotel', 'Chhatrapati Shivaji Maharaj Terminus', 'Rajabai Clock Tower'];
 
 // Borough (0), waterway (1) & neighbourhood (2) names at their real places (world metres)
+// (positions from their real coordinates: x = (lon - 72.826) * 105 260 m/°, z = (18.932 - lat) * 110 700 m/°)
+const LL = (lat, lon) => [Math.round((lon - 72.826) * 105260), Math.round((18.932 - lat) * 110700)];
 const AREA_LABELS = [
-  ['MANHATTAN', 120, -1500, 0], ['NEW JERSEY', -7000, 2000, 0], ['BROOKLYN', 7850, 8780, 0], ['QUEENS', 8810, -1680, 0],
-  ['THE BRONX', 1010, -9640, 0], ['STATEN ISLAND', -1800, 19220, 0],
-  ['HUDSON RIVER', -2680, -300, 1], ['HUDSON RIVER', -2650, -5600, 1], ['EAST RIVER', 1700, 800, 1],
-  ['HARLEM RIVER', 220, -7930, 1], ['UPPER NEW YORK BAY', 130, 10530, 1],
-  ['HARLEM', -320, -6750, 2], ['MORNINGSIDE HEIGHTS', -1600, -6160, 2], ['EAST HARLEM', 830, -5820, 2],
-  ['UPPER WEST SIDE', -1410, -3070, 2], ['CENTRAL PARK', -430, -3280, 2], ['UPPER EAST SIDE', 590, -2680, 2],
-  ['ROOSEVELT ISLAND', 1810, -2030, 2], ["HELL'S KITCHEN", -1350, -590, 2], ['MIDTOWN', 100, -500, 2],
-  ['MURRAY HILL', 680, 330, 2], ['HUDSON YARDS', -1510, 770, 2], ['CHELSEA', -1030, 1650, 2],
-  ['FLATIRON · GRAMERCY', 330, 1660, 2], ['GREENWICH VILLAGE', -540, 2830, 2], ['EAST VILLAGE', 1250, 2800, 2],
-  ['SOHO', 200, 3560, 2], ['LOWER EAST SIDE', 1690, 3760, 2], ['TRIBECA', -140, 4460, 2], ['CHINATOWN', 850, 4420, 2],
-  ['BATTERY PARK CITY', -370, 5540, 2], ['FINANCIAL DISTRICT', 455, 5715, 2], ['GOVERNORS ISLAND', 795, 7685, 2],
-  ['LIBERTY ISLAND', -1234, 8849, 2], ['ELLIS ISLAND', -1427, 7648, 2], ["RANDALL'S ISLAND", 2268, -6301, 2],
-  ['WASHINGTON HEIGHTS', -1690, -10270, 2], ['DOWNTOWN BROOKLYN', 2570, 6280, 2], ['WILLIAMSBURG', 3670, 2980, 2],
-  ['GREENPOINT', 3305, 1277, 2], ['LONG ISLAND CITY', 2865, -473, 2], ['ASTORIA', 3345, -3699, 2],
-  ['HOBOKEN', -3293, 3032, 2], ['JERSEY CITY', -2671, 6014, 2], ['WEEHAWKEN', -3670, 193, 2], ['FORT LEE', -4456, -9911, 2],
-  ['RED HOOK', 2005, 8855, 2], ['BAYONNE', -5284, 13699, 2]
+  ['SOUTH MUMBAI', ...LL(18.928, 72.829), 0], ['NAVI MUMBAI', ...LL(19.01, 73.02), 0], ['URAN', ...LL(18.88, 72.95), 0],
+  ['ARABIAN SEA', ...LL(18.92, 72.79), 1], ['BACK BAY', ...LL(18.928, 72.815), 1], ['MUMBAI HARBOUR', ...LL(18.935, 72.87), 1],
+  ['CHURCHGATE', ...LL(18.934, 72.826), 2], ['FORT', ...LL(18.933, 72.835), 2], ['KALA GHODA', ...LL(18.928, 72.832), 2],
+  ['NARIMAN POINT', ...LL(18.925, 72.823), 2], ['CUFFE PARADE', ...LL(18.914, 72.820), 2], ['COLABA', ...LL(18.910, 72.826), 2],
+  ['APOLLO BUNDER', ...LL(18.921, 72.834), 2], ['BALLARD ESTATE', ...LL(18.938, 72.841), 2], ['MARINE LINES', ...LL(18.946, 72.824), 2],
+  ['DHOBI TALAO', ...LL(18.945, 72.830), 2], ['NAVY NAGAR', ...LL(18.900, 72.812), 2], ['MALABAR HILL', ...LL(18.956, 72.804), 2],
+  ['GIRGAON', ...LL(18.955, 72.818), 2], ['ELEPHANTA', ...LL(18.963, 72.931), 2], ['BUTCHER ISLAND', ...LL(18.958, 72.900), 2]
 ];
 
 // Shorter map names for a few real street names
@@ -206,16 +183,13 @@ function mapLayers() {
   const L = {};
   const rings = (list) => list.filter((p) => p && p.length > 2);
 
-  // Land around the harbour: New Jersey, Brooklyn, Queens, the Bronx, Staten Island and Upper Manhattan (outlined), the
-  // horizon fillers beyond the city line (not outlined); the East River & harbour islands
+  // Land around the water: the island city to the north & the mainland across the harbour (outlined); the harbour
+  // islands
   L.land = new Path2D();
-  for (const ring of rings([NJ_SHORELINE_POLYGON, ...(BROOKLYN_POLYGONS || []), ...(QUEENS_POLYGONS || []), ...(BRONX_POLYGONS || []),
-    STATEN_ISLAND_POLYGON, UPPER_MANHATTAN_POLYGON])) addRing(L.land, ring);
+  for (const ring of rings([NORTH_CITY_POLYGON, MAINLAND_POLYGON])) addRing(L.land, ring);
   L.fillers = new Path2D();
-  for (const ring of rings([WESTCHESTER_POLYGON, NASSAU_POLYGON])) addRing(L.fillers, ring);
   L.islands = new Path2D();
-  for (const ring of rings([RANDALLS_ISLAND_POLYGON, ROOSEVELT_ISLAND_POLYGON, GOVERNORS_ISLAND_POLYGON, LIBERTY_ISLAND_POLYGON,
-    ELLIS_ISLAND_POLYGON, MILL_ROCK_POLYGON])) addRing(L.islands, ring);
+  for (const ring of rings(HARBOUR_ISLANDS.map((i) => i.poly))) addRing(L.islands, ring);
 
   // Manhattan inside its bulkhead line, and its piers
   L.manhattan = new Path2D();
@@ -250,6 +224,19 @@ function mapLayers() {
     if (r.highway) {
       if (!/Underpass|Tunnel/.test(r.name)) addLine(L.highways, r.pts);
     } else if (r.w >= 15) L.mainRoads.line(r.pts);
+  }
+
+  // Structures (structures.js): the Coastal Road, Sea Link, expressways & flyovers as highways; the tunnels apart
+  L.tunnels = new Path2D();
+  for (const [, w, , , express, flat3, kinds] of GEO.structures || []) {
+    for (let k = 0; k + 1 < kinds.length + 1 && k * 3 + 5 < flat3.length; k++) {
+      const raised = kinds[k] === 1 || kinds[k] === 2 || express;
+      if (!raised && kinds[k] !== 3) continue;
+      const path = kinds[k] === 3 ? L.tunnels : L.highways;
+      if (!raised && w < 6) continue;
+      path.moveTo(flat3[k * 3], flat3[k * 3 + 1]);
+      path.lineTo(flat3[k * 3 + 3], flat3[k * 3 + 4]);
+    }
   }
 
   // Landmark lots
@@ -471,9 +458,9 @@ class NYCMapSystem {
     this.searchHighlight = '';
     this.searchPath = null;
     this.textWidths = new Map();
-    // Start with a waypoint at Times Square / Broadway.
-    const ts = NYC_LANDMARKS.find((l) => l.id === 'timessquare') || { x: 0, z: 0 };
-    this.waypoint = { x: ts.x, z: ts.z, name: 'Times Square & 42nd St' };
+    // Start with a waypoint at the Gateway of India.
+    const gw = NYC_LANDMARKS.find((l) => l.id === 'gateway') || { x: 0, z: 0, name: 'Gateway of India' };
+    this.waypoint = { x: gw.x, z: gw.z, name: gw.name };
 
     // Street names measured before the web font arrived would be spaced for the fallback font: measure & draw again
     if (document.fonts) {
@@ -525,7 +512,7 @@ class NYCMapSystem {
     }
     if (fullIslandBtn) {
       fullIslandBtn.addEventListener('click', () => {
-        // Fits all of Manhattan, from the Harlem River to the Battery
+        // Fits all of South Mumbai, from Marine Lines to Navy Nagar
         const b = ISLAND_BOUNDS;
         const { w, h } = this.fullSize();
         this.viewCenterX = (b.minX + b.maxX) * 0.5;
@@ -727,7 +714,7 @@ class NYCMapSystem {
     };
   }
 
-  // Teleports land on Manhattan: inside the island's extent at that latitude
+  // Teleports land on the peninsula: inside its extent at that latitude
   clampToManhattan(p) {
     const z = Math.max(ISLAND_BOUNDS.minZ + 25, Math.min(ISLAND_BOUNDS.maxZ - 25, p.z));
     const shore = getIslandBoundsAtZ(z);
@@ -852,6 +839,13 @@ class NYCMapSystem {
     ctx.strokeStyle = MAP.highway;
     ctx.lineWidth = Math.max(px(isMinimap ? 2.4 : 1.6), 14);
     ctx.stroke(L.highways);
+    // the Coastal Road's tunnels: dashed, under the streets
+    ctx.save();
+    ctx.setLineDash([px(4), px(3)]);
+    ctx.lineWidth = Math.max(px(isMinimap ? 2 : 1.4), 10);
+    ctx.globalAlpha = 0.75;
+    ctx.stroke(L.tunnels);
+    ctx.restore();
 
     // 9. Bridges
     ctx.strokeStyle = MAP.bridge;

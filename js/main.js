@@ -8,8 +8,11 @@ import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
 import { buildCityGrid } from './city-grid.js';
-import { buildBoroughs } from './boroughs.js';
+import { buildSurroundings } from './surroundings.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildStructures } from './structures.js';
+import { terrainHeight, applyTerrain, tessellateForTerrain, sampleTerrain } from './terrain.js';
+import { setGroundHeightNode } from './tsl-materials.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
@@ -26,6 +29,7 @@ import { CityAudioSystem } from './audio-system.js';
 // Application setup, shader warm-up and frame loop.
 
 async function initApp() {
+  setGroundHeightNode(sampleTerrain); // facades count floors from the hills' ground (terrain.js)
   const container = document.getElementById('canvas-container');
   const loadingOverlay = document.getElementById('loading-overlay');
   const loadingStatus = document.getElementById('loading-status');
@@ -111,7 +115,7 @@ async function initApp() {
     renderer.dispose();
     renderer.domElement.remove();
     if (loadingFill) loadingFill.parentElement.style.visibility = 'hidden';
-    if (loadingStatus) loadingStatus.textContent = 'Slop New York needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.';
+    if (loadingStatus) loadingStatus.textContent = 'Slop Mumbai needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.';
     return;
   }
   markInit('renderer');
@@ -122,12 +126,14 @@ async function initApp() {
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
 
-  // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
+  // 3. Build South Mumbai's Geography, Landmarks, Blocks, Street Details & Traffic
   await showLoadingStage('Building streets, parks and waterfronts...', 'cityGrid');
   const cityGrid = buildCityGrid(scene);
+  // The Coastal Road's tunnels & cuttings, the Sea Link, flyovers & creek bridges
+  const structures = buildStructures(scene);
   markInit('cityGrid');
-  await showLoadingStage('Building bridges and surrounding boroughs...', 'boroughs');
-  const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
+  await showLoadingStage('Building the harbour islands and the island city beyond...', 'boroughs');
+  const boroughs = buildSurroundings(scene, { sidewalks: cityGrid.sidewalks });
   markInit('boroughs');
   await showLoadingStage('Building landmarks...', 'landmarks');
   const { colliders: landmarkColliders } = buildLandmarks(scene);
@@ -150,7 +156,7 @@ async function initApp() {
     ...allColliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)
   ], streetDetails.signalIntersections);
   markInit('traffic');
-  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
+  const highwayTraffic = createHighwayTraffic(scene, [...cityGrid.highwayLanes, ...structures.lanes]);
   await showLoadingStage('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   markInit('roadPaint');
@@ -158,6 +164,7 @@ async function initApp() {
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
   await showLoadingStage('Preparing player, vehicles and controls...', 'controllers');
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  controllerManager.structures = structures;
   // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
   trafficSystem.setWorld({
     ground: (x, z) => controllerManager.getGroundHeight(x, z, 'person'),
@@ -166,7 +173,7 @@ async function initApp() {
   });
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
-    const saved = JSON.parse(localStorage.getItem('nyc-player-state'));
+    const saved = JSON.parse(localStorage.getItem('mumbai-player-state'));
     if (saved?.version === 1) {
       for (const mode of Object.keys(controllerManager.entities)) {
         const p = saved.entities?.[mode];
@@ -183,7 +190,7 @@ async function initApp() {
       const entities = Object.fromEntries(Object.entries(controllerManager.entities).map(([mode, entity]) => [mode, {
         x: entity.position.x, y: entity.position.y, z: entity.position.z, heading: entity.heading
       }]));
-      localStorage.setItem('nyc-player-state', JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
+      localStorage.setItem('mumbai-player-state', JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
     } catch { /* Storage may be disabled or full. */ }
   }
 
@@ -214,10 +221,12 @@ async function initApp() {
   // Island-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
   // (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs', 'RoadMarkings']
+  const cullingRoots = ['MumbaiCityGround', 'MumbaiStructures', 'MumbaiCityBlocks', 'MumbaiStreetDetails', 'MumbaiLandmarks', 'MumbaiSurroundings', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
+  tessellateForTerrain(cullingRoots); // long flat triangles over the hills bend with them (terrain.js)
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
+  applyTerrain(scene); // before anything is compiled: a material's vertex stage is built once
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
@@ -337,8 +346,8 @@ async function initApp() {
     cyclist: [[['W', 'S'], 'Pedal / Brake'], [['Space'], 'Brake'], [['A', 'D'], 'Lean & Turn'], [['Drag'], 'Orbit']],
     helicopter: [[['W', 'S'], 'Pitch'], [['A', 'D'], 'Yaw'], [['Space', 'E'], 'Ascend'], [['Q', 'C'], 'Descend']]
   };
-  // Top speeds in mph (controllers.js caps them at 8.2, 36, 19 & 52 m/s): full scale of the speed meter
-  const topSpeedMph = { person: 18, car: 81, cyclist: 43, helicopter: 116 };
+  // Top speeds in km/h (controllers.js caps them at 8.2, 36, 19 & 52 m/s): full scale of the speed meter
+  const topSpeedKmh = { person: 30, car: 130, cyclist: 68, helicopter: 187 };
 
   function renderControlHints(mode) {
     if (!elControlsHint) return;
@@ -486,7 +495,7 @@ async function initApp() {
     if (btn && e.detail > 0) btn.blur();
   });
 
-  // Where you are: the place's name over its street corner, drawn as a pair of NYC street-name signs
+  // Where you are: the place's name over its street corner, drawn as a pair of street-name boards
   const roadNames = new Set(ROADS.map((r) => r.name));
   const placeNames = new Set(NYC_LANDMARKS.map((l) => l.name));
   let locationText = '';
@@ -573,6 +582,9 @@ async function initApp() {
   });
 
   const openMapBtn = document.getElementById('btn-open-map');
+  // ?debug in the URL: handles for scripted checks (placing the player in the tunnels, on the Sea Link...)
+  if (new URLSearchParams(location.search).has('debug')) window.__slop = { controllerManager, cameraSystem, teleportTo, structures, renderer };
+
   if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
 
   if (hudToggleBtn) {
@@ -612,13 +624,13 @@ async function initApp() {
         selectCamera('pov', true);
         break;
       case 'Digit8':
-        selectCamera('fifthAve', true);
+        selectCamera('gateway', true);
         break;
       case 'Digit9':
-        selectCamera('timesSquare', true);
+        selectCamera('marineDrive', true);
         break;
       case 'Digit0':
-        selectCamera('chryslerGCT', true);
+        selectCamera('csmt', true);
         break;
       case 'KeyV':
         cycleCamera(e.shiftKey ? -1 : 1);
@@ -655,12 +667,46 @@ async function initApp() {
 
   // Compile shaders behind the loading screen. Overlapping compileAsync() jobs keep compilation moving
   // while individual jobs yield to the browser.
+  // Hills (terrain.js): the world is drawn lifted by the ground height; the camera and the lights are lifted by the
+  // same amount for the frame and put back afterwards, so the game's own positions stay on the flat datum
+  const terrainLights = [];
+  let terrainLightsAt = -1;
+  const liftedPos = new THREE.Vector3();
+  function collectTerrainLights() {
+    applyTerrain(scene);
+    terrainLights.length = 0;
+    scene.traverse((o) => { if ((o.isPointLight || o.isSpotLight) && !o.userData.noTerrain) terrainLights.push(o); });
+  }
+  const liftSaved = [];
+  const tmpW = new THREE.Vector3();
+  function liftForRender() {
+    const cam = cameraSystem.camera;
+    liftSaved.length = 0;
+    const lift = (o, h) => { liftSaved.push(o, o.position.y); o.position.y += h; o.updateMatrixWorld(); };
+    // the higher of the ground under the camera and under the player, so a chase camera never sinks into the slope
+    // between them
+    const player = controllerManager.getActiveEntity();
+    lift(cam, Math.max(terrainHeight(cam.position.x, cam.position.z), player ? terrainHeight(player.position.x, player.position.z) : 0));
+    for (const l of terrainLights) {
+      if (!l.visible || l.intensity <= 0) continue;
+      l.getWorldPosition(tmpW);
+      const h = terrainHeight(tmpW.x, tmpW.z);
+      if (!h) continue;
+      lift(l, h);
+      if (l.target && l.target.parent !== l) lift(l.target, h);
+    }
+  }
+  function dropAfterRender() {
+    for (let i = liftSaved.length - 2; i >= 0; i -= 2) { liftSaved[i].position.y = liftSaved[i + 1]; liftSaved[i].updateMatrixWorld(); }
+    liftSaved.length = 0;
+  }
   const COMPILE_POOL = 16;
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
   async function precompileShaders() {
     await showLoadingStage('Preparing reflections and bloom...', 'postFX');
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
+    collectTerrainLights();
     scene.visible = false;
     renderPipeline.render();
     scene.visible = true;
@@ -766,11 +812,11 @@ async function initApp() {
       savePlayerState();
       nextPlayerSave = now + 5000;
     }
-    if (boroughs.update) boroughs.update(elapsed); // Roosevelt Island Tramway cabins
+    if (boroughs.update) boroughs.update(elapsed); // animated scenery, if any
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
-    lightingSystem.update(cameraSystem.currentPos);
+    lightingSystem.update(liftedPos.copy(cameraSystem.currentPos).setY(cameraSystem.currentPos.y + terrainHeight(cameraSystem.currentPos.x, cameraSystem.currentPos.z)));
     colorGrade.update();
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
@@ -778,6 +824,8 @@ async function initApp() {
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
 
+    if (++terrainLightsAt % 120 === 0) collectTerrainLights(); // catch late-added meshes & lights
+    liftForRender();
     // Render frame via TSL RenderPipeline (SSR + Bloom)
     if (!warmedUp) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
@@ -799,6 +847,7 @@ async function initApp() {
       markInit('warmup');
     }
     renderPipeline.render();
+    dropAfterRender();
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
@@ -827,16 +876,16 @@ async function initApp() {
 
       const activeEnt = controllerManager.getActiveEntity();
       const mode = controllerManager.activeMode;
-      const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);
-      const altFt = Math.max(0, Math.round(activeEnt.position.y * 3.281));
+      const kmh = Math.round(Math.abs(activeEnt.speed) * 3.6);
+      const altM = Math.max(0, Math.round(activeEnt.position.y));
 
       if (elFps) {
         elFps.textContent = String(currentFps);
         elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
       }
-      if (elSpeed) elSpeed.textContent = String(mph);
-      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, mph / (topSpeedMph[mode] || 80))})`;
-      if (elAltitude) elAltitude.textContent = altFt.toLocaleString('en-US');
+      if (elSpeed) elSpeed.textContent = String(kmh);
+      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, kmh / (topSpeedKmh[mode] || 130))})`;
+      if (elAltitude) elAltitude.textContent = altM.toLocaleString('en-IN');
       // The street corner of the player on the follow cameras, of the camera itself on the scenic ones
       const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
       renderLocation(getLocationLabel(where.x, where.z));

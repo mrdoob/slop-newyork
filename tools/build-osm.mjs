@@ -107,10 +107,13 @@ export function buildingHeight(tags, levelHeight = 3.2) {
   const minLevel = levelsOf(tags['building:min_level']);
   if ((minHeight && minHeight > 0) || (minLevel && minLevel > 0)) return null;
   const tagged = parseLength(tags.height) ?? parseLength(tags['building:height']);
-  if (tagged != null && tagged > 0) return tagged;
   const levels = levelsOf(tags['building:levels']);
   const roof = levelsOf(tags['roof:levels']) || 0;
-  if (levels != null && levels + roof > 0) return (levels + roof) * levelHeight;
+  // A height far beyond what a well-counted storey total allows (over 8 m a storey) is a typo: trust the storeys
+  const typo = tagged != null && levels != null && levels >= 8 && tagged > (levels + roof) * 8 + 30;
+  if (tagged != null && tagged > 0 && !typo) return tagged;
+  // storey counts of 100+ without a height are typos too
+  if (levels != null && levels + roof > 0 && levels < 100) return (levels + roof) * levelHeight;
   return (DEFAULT_LEVELS[tags.building] ?? FALLBACK_LEVELS) * levelHeight;
 }
 

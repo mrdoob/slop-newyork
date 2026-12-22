@@ -1,5 +1,16 @@
 import * as THREE from 'three/webgpu';
-import { bryantParkLawn } from './landmarks.js';
+import { LANDMARK_SITES, CITY_LANDMARKS } from './city-config.js';
+
+// Scenic anchors from the real landmark sites (city-config.js), with fallbacks at their surveyed places
+const SITE = (name, x, z) => LANDMARK_SITES?.[name] || { x, z };
+const PLACE = (id, x, z) => CITY_LANDMARKS?.find((l) => l.id === id) || { x, z };
+const GATEWAY = SITE('Gateway of India', 905, 1110);
+const TAJ = SITE('Taj Mahal Palace Hotel', 740, 1140);
+const CSMT = SITE('Chhatrapati Shivaji Maharaj Terminus', 980, -890);
+const RAJABAI = SITE('Rajabai Clock Tower', 490, 280);
+const HORNIMAN = SITE('Horniman Circle Garden', 970, -40);
+const OVAL = PLACE('oval', 180, 330);
+const NARIMAN = PLACE('narimanpoint', -315, 735);
 
 // Chase, action, cockpit, fixed-location and aerial cameras, with mouse/touch orbit and zoom.
 
@@ -7,13 +18,14 @@ const CAMERA_PRESETS = [
   { id: 'chase',       name: '3rd-Person Chase',         category: 'follow', fov: 56 },
   { id: 'action',      name: 'Low-Angle Action',         category: 'follow', fov: 60 },
   { id: 'pov',         name: 'First-Person / Cockpit',   category: 'follow', fov: 68 },
-  { id: 'centralPark', name: 'Central Park Oasis',       category: 'scenic', fov: 52 },
-  { id: 'fifthAve',    name: '5th Ave & Empire State',   category: 'scenic', fov: 48 },
-  { id: 'timesSquare', name: 'Times Square Crossroads',  category: 'scenic', fov: 58 },
-  { id: 'chryslerGCT', name: '42nd St · Chrysler & GCT', category: 'scenic', fov: 50 },
-  { id: 'observatory', name: 'Empire State 86th Deck',   category: 'scenic', fov: 52 },
-  { id: 'bryantPark',  name: 'Bryant Park & NYPL',       category: 'scenic', fov: 52 },
-  { id: 'waterfront',  name: 'East River & Skyline',     category: 'scenic', fov: 46 },
+  { id: 'gateway',     name: 'Gateway of India & Taj',   category: 'scenic', fov: 50 },
+  { id: 'marineDrive', name: "Marine Drive · Queen's Necklace", category: 'scenic', fov: 52 },
+  { id: 'csmt',        name: 'CSMT Façade',              category: 'scenic', fov: 50 },
+  { id: 'oval',        name: 'Oval Maidan & Rajabai Tower', category: 'scenic', fov: 50 },
+  { id: 'rajabai',     name: 'Rajabai Tower Gallery',    category: 'scenic', fov: 54 },
+  { id: 'horniman',    name: 'Horniman Circle',          category: 'scenic', fov: 56 },
+  { id: 'nariman',     name: 'Nariman Point Sea Face',   category: 'scenic', fov: 48 },
+  { id: 'waterfront',  name: 'Mumbai Harbour & Skyline', category: 'scenic', fov: 46 },
   { id: 'drone',       name: 'Auto-Director Aerial',     category: 'scenic', fov: 50 }
 ];
 
@@ -31,7 +43,7 @@ class CameraSystem {
       56,
       window.innerWidth / window.innerHeight,
       0.35,
-      60000 // at 1:1 the boroughs & harbor run out ~20-40 km to the fogged horizon (reversed float depth keeps precision)
+      60000 // at 1:1 the harbour & the mainland run out ~20-40 km to the fogged horizon (reversed float depth keeps precision)
     );
 
     this.activePresetId = 'chase';
@@ -205,7 +217,9 @@ class CameraSystem {
 
         desiredPos.set(
           entity.position.x - Math.sin(totalYaw) * horizDist,
-          Math.max(0.65, entity.position.y + height),
+          // (below street level, in a cutting or tunnel, the road is the floor and the tunnel's ceiling the limit)
+          Math.min(entity.position.y < -3 ? entity.position.y + 5.4 : Infinity,
+            Math.max(entity.position.y < -1 ? entity.position.y + 0.65 : 0.65, entity.position.y + height)),
           entity.position.z - Math.cos(totalYaw) * horizDist
         );
 
@@ -265,61 +279,68 @@ class CameraSystem {
         break;
       }
 
-      case 'centralPark': {
-        // Above the southern canopy, looking across The Pond toward the park and skyline.
-        const sway = Math.sin(elapsed * 0.22) * 3.5;
-        desiredPos.set(-70.0 + sway, 26.0, -1425.0);
-        desiredLook.set(-250.0, 6.5, -1690.0);
+      case 'gateway': {
+        // Apollo Bunder from the harbour wall: the Gateway's arch with the Taj's red domes behind it
+        const sway = Math.sin(elapsed * 0.22) * 3.0;
+        const dx = GATEWAY.x - TAJ.x, dz = GATEWAY.z - TAJ.z, L = Math.hypot(dx, dz) || 1;
+        desiredPos.set(GATEWAY.x + (dx / L) * 70 + (dz / L) * sway, 9.0, GATEWAY.z + (dz / L) * 70 - (dx / L) * sway);
+        desiredLook.set((GATEWAY.x + TAJ.x) * 0.5, 22.0, (GATEWAY.z + TAJ.z) * 0.5);
         break;
       }
 
-      case 'fifthAve': {
-        // 5th Avenue & 42nd St looking South down the 5th Ave canyon toward the Empire State Building
-        const sway = Math.sin(elapsed * 0.25) * 1.8;
-        desiredPos.set(0.0 + sway, 6.5, -20.0);
-        desiredLook.set(-60.0, 150.0, 686.0);
+      case 'marineDrive': {
+        // Over Back Bay at Nariman Point looking north up the curve of Marine Drive to Malabar Hill
+        const drift = Math.sin(elapsed * 0.12) * 30.0;
+        desiredPos.set(NARIMAN.x - 160.0 + drift, 38.0, NARIMAN.z - 120.0);
+        desiredLook.set(-1100.0, 25.0, -2300.0);
         break;
       }
 
-      case 'timesSquare': {
-        // Times Square & Broadway looking across Duffy Square red steps and One Times Square billboards
-        const sway = Math.sin(elapsed * 0.3) * 3.0;
-        desiredPos.set(-603.0 + sway, 5.5, -290.0);
-        desiredLook.set(-566.0, 40.0, -40.0);
+      case 'csmt': {
+        // Across the junction from the terminus, looking up at its central dome
+        const sway = Math.sin(elapsed * 0.25) * 2.0;
+        desiredPos.set(CSMT.x - 60.0 + sway, 7.0, CSMT.z + 140.0);
+        desiredLook.set(CSMT.x, 32.0, CSMT.z);
         break;
       }
 
-      case 'chryslerGCT': {
-        // Park Ave & 42nd St intersection looking straight at Grand Central, MetLife, and Chrysler Building Crown
-        const sway = Math.cos(elapsed * 0.22) * 2.5;
-        desiredPos.set(300.0 + sway, 9.5, 95.0);
-        desiredLook.set(470.0, 120.0, -50.0);
+      case 'oval': {
+        // From the middle of Oval Maidan east to the High Court and the Rajabai Clock Tower
+        const sway = Math.sin(elapsed * 0.2) * 4.0;
+        desiredPos.set(OVAL.x + sway, 2.2, OVAL.z);
+        desiredLook.set(RAJABAI.x, 45.0, RAJABAI.z);
         break;
       }
 
-      case 'observatory': {
-        // Empire State Building 86th Floor Deck looking North-East across Midtown skyline
-        const pan = Math.sin(elapsed * 0.18) * 80.0;
-        desiredPos.set(-58.0, 322.0, 660.0);
-        desiredLook.set(420.0 + pan, 150.0, -200.0);
+      case 'rajabai': {
+        // The clock tower's gallery, looking west over the maidans to Back Bay and Nariman Point
+        const pan = Math.sin(elapsed * 0.16) * 120.0;
+        desiredPos.set(RAJABAI.x, 62.0, RAJABAI.z);
+        desiredLook.set(RAJABAI.x - 700.0, 10.0, RAJABAI.z + 200.0 + pan);
         break;
       }
 
-      case 'bryantPark': {
-        // Inside Bryant Park Great Lawn looking East toward NYPL portico, One Vanderbilt & Chrysler Building
+      case 'horniman': {
+        // Horniman Circle's garden with the Asiatic Society's colonnade behind
         const sway = Math.sin(elapsed * 0.25) * 1.5;
-        const lawn = bryantParkLawn || { minX: -260, maxX: -150, minZ: 40, maxZ: 120, top: 1.3 };
-        const lz = (lawn.minZ + lawn.maxZ) * 0.5;
-        desiredPos.set(lawn.minX + 18.0, lawn.top + 1.7, lz + sway);
-        desiredLook.set(lawn.maxX + 260.0, 70.0, lz - 60.0);
+        desiredPos.set(HORNIMAN.x - 40.0, 3.0, HORNIMAN.z + sway);
+        desiredLook.set(HORNIMAN.x + 120.0, 12.0, HORNIMAN.z + 10.0);
+        break;
+      }
+
+      case 'nariman': {
+        // On the sea wall at Nariman Point looking along the towers at the tip of the peninsula
+        const sway = Math.sin(elapsed * 0.2) * 2.0;
+        desiredPos.set(NARIMAN.x - 40.0, 4.0, NARIMAN.z - 60.0 + sway);
+        desiredLook.set(NARIMAN.x + 200.0, 30.0, NARIMAN.z + 150.0);
         break;
       }
 
       case 'waterfront': {
-        // Over the shimmering East River looking across the FDR Drive, Queensboro Bridge & Midtown Skyline
+        // Out on Mumbai Harbour looking back at the Gateway, the Taj and Colaba's skyline
         const drift = Math.sin(elapsed * 0.15) * 40.0;
-        desiredPos.set(1640.0, 60.0, 60.0 + drift);
-        desiredLook.set(150.0, 150.0, -150.0);
+        desiredPos.set(GATEWAY.x + 900.0, 45.0, GATEWAY.z + 300.0 + drift);
+        desiredLook.set(GATEWAY.x - 300.0, 30.0, GATEWAY.z - 200.0);
         break;
       }
 
@@ -327,12 +348,13 @@ class CameraSystem {
         const angle = elapsed * 0.07 + 0.65;
         const radius = 720.0 + Math.sin(elapsed * 0.23) * 140.0;
         const alt = 330.0 + Math.cos(elapsed * 0.19) * 90.0;
+        // circling over Fort, between the maidans and the docks
         desiredPos.set(
-          Math.cos(angle) * radius + 60.0,
+          Math.cos(angle) * radius + 450.0,
           alt,
-          Math.sin(angle) * radius + 250.0
+          Math.sin(angle) * radius + 100.0
         );
-        desiredLook.set(60.0, 160.0, 250.0);
+        desiredLook.set(450.0, 30.0, 100.0);
         break;
       }
     }
@@ -361,7 +383,8 @@ class CameraSystem {
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
       this.currentLookAt.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followLookOffset);
-      this.currentPos.y = Math.max(0.55, this.currentPos.y);
+      this.currentPos.y = Math.max(entity.position.y < -1 ? entity.position.y + 0.55 : 0.55, this.currentPos.y);
+      if (entity.position.y < -3) this.currentPos.y = Math.min(entity.position.y + 5.6, this.currentPos.y);
     } else {
       this.followEntity = null;
       const k = 1 - Math.exp(-dt * 8.5);
