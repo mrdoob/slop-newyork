@@ -150,7 +150,10 @@ class Raster {
     for (let i = 0; i < this.d.length; i++) this.d[i] = dil[i] && toGap[i] > rc ? 1 : 0;
   }
   // Keep only the 4-connected component containing the most cells
-  keepLargest() {
+  // Keeps the largest land region. With { bridge: { minArea, maxGap, width } } (metres), other regions of at least
+  // minArea that lie within maxGap of it (across a creek or nallah) are kept too, joined to it by a strip `width` wide
+  // along the shortest crossing, so the result is still one region.
+  keepLargest(opts = {}) {
     const { w, h, d } = this;
     const lab = new Int32Array(w * h);
     let best = 0, bestN = 0, cur = 0;
@@ -171,8 +174,48 @@ class Raster {
         if (j < h - 1 && d[p + w] && !lab[p + w]) { lab[p + w] = cur; stack.push(p + w); }
       }
       if (n > bestN) { bestN = n; best = cur; }
+      (this._sizes ??= [])[cur] = n;
     }
-    for (let i = 0; i < w * h; i++) d[i] = best && lab[i] === best ? 1 : 0; // (an empty raster stays empty)
+    const keep = new Set([best]);
+    if (opts.bridge && best) {
+      const { minArea, maxGap, width } = opts.bridge;
+      const minCells = minArea / (this.res * this.res), maxSteps = Math.ceil(maxGap / this.res);
+      // breadth-first search outwards from the largest region across water, remembering the way back
+      const from = new Int32Array(w * h).fill(-1), dist = new Uint16Array(w * h);
+      let q = [];
+      for (let p = 0; p < w * h; p++) if (lab[p] === best) { from[p] = p; q.push(p); }
+      const reached = new Map();
+      for (let step = 0; step < maxSteps && q.length; step++) {
+        const next = [];
+        for (const p of q) {
+          const i = p % w, j = (p - i) / w;
+          for (const nb of [i > 0 ? p - 1 : -1, i < w - 1 ? p + 1 : -1, j > 0 ? p - w : -1, j < h - 1 ? p + w : -1]) {
+            if (nb < 0 || from[nb] !== -1) continue;
+            from[nb] = p;
+            if (d[nb]) {
+              const c = lab[nb];
+              if (c !== best && this._sizes[c] >= minCells && !reached.has(c)) reached.set(c, nb);
+              continue; // (don't search through other land)
+            }
+            next.push(nb);
+          }
+        }
+        q = next;
+      }
+      const r = Math.max(1, Math.round(width / 2 / this.res));
+      for (const [c, end] of reached) {
+        keep.add(c);
+        for (let p = from[end]; lab[p] !== best && p !== from[p]; p = from[p]) {
+          const i = p % w, j = (p - i) / w;
+          for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+            const ii = i + di, jj = j + dj;
+            if (ii >= 0 && jj >= 0 && ii < w && jj < h && di * di + dj * dj <= r * r) { d[jj * w + ii] = 1; lab[jj * w + ii] = best; }
+          }
+        }
+      }
+      this.bridged = reached.size;
+    }
+    for (let i = 0; i < w * h; i++) d[i] = best && keep.has(lab[i]) ? 1 : 0; // (an empty raster stays empty)
   }
   // Outer boundary of the (single) region as a ring of cell-corner points (Moore-neighbour style edge walk)
   traceOuter() {

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, float, color, positionWorld, uniform, mod, fract, step, smoothstep, mix } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { underDeck } from './deck-footprint.js';
 import {
   AVENUES,
   STREETS,
@@ -903,6 +904,8 @@ function buildStreetDetails(scene, colliders = []) {
   let sidewalkTreePositions = placeStreetTrees(REAL_TREES, treePositions,
     (x, z) => !inPlaza(x, z, 1.5) && isClearOfPoles(x, z, 2.2));
   for (const tree of sidewalkTreePositions) treePositions.push(tree);
+  // nothing planted, lit or stood in a flyover's footprint (it would come up through the deck)
+  for (let i = treePositions.length - 1; i >= 0; i--) if (underDeck(treePositions[i].x, treePositions[i].z, 1)) treePositions.splice(i, 1);
   const treeField = createTreeField(scene, treePositions, [...colliders, ...subwayColliders]);
   group.add(treeField.group);
   sidewalkTreePositions = sidewalkTreePositions.filter((t) => treeField.sites.has(t));
@@ -1001,6 +1004,7 @@ function buildStreetDetails(scene, colliders = []) {
     }
     return cells;
   }
+  for (const list of [cobraLampSites, streetPointSites]) for (let i = list.length - 1; i >= 0; i--) if (underDeck(list[i].x, list[i].z, 1)) list.splice(i, 1);
   const cobraCells = indexLights(cobraLampSites);
   const pointCells = indexLights(streetPointSites);
 
@@ -1094,6 +1098,21 @@ function buildStreetDetails(scene, colliders = []) {
     }
   }
 
+  // street furniture (lamp posts, signals, signs, hydrants...) under a deck: hidden (scaled to nothing)
+  {
+    const m = new THREE.Matrix4(), zero = new THREE.Matrix4().makeScale(0, 0, 0), p = new THREE.Vector3();
+    group.updateMatrixWorld(true);
+    group.traverse((o) => {
+      if (!o.isInstancedMesh) return;
+      let hidden = 0;
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        p.setFromMatrixPosition(m).applyMatrix4(o.matrixWorld);
+        if (p.y < 2.5 && underDeck(p.x, p.z, 0.5)) { o.setMatrixAt(i, zero); hidden++; }
+      }
+      if (hidden) { o.instanceMatrix.needsUpdate = true; o.computeBoundingSphere(); }
+    });
+  }
   scene.add(group);
   return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, update };
 }

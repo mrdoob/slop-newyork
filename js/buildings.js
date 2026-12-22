@@ -39,6 +39,7 @@ import { GEO } from './mumbai-geodata.js';
 const FIRE_ESCAPES = false;
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { createBuildingFootprints } from './building-footprints.js';
+import { underDeck } from './deck-footprint.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
@@ -248,7 +249,13 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     b.polygons.some((p) => polygonContains({ outer: p.outer, holes: [] }, h.x, h.z)))
     && !landmarkColliders.some((c) => b.minX < c.maxX && b.maxX > c.minX && b.minZ < c.maxZ && b.maxZ > c.minZ
       && b.polygons.some((p) => polygonBoxOverlaps(p, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2,
-        (c.maxX - c.minX) / 2, (c.maxZ - c.minZ) / 2))));
+        (c.maxX - c.minX) / 2, (c.maxZ - c.minZ) / 2)))
+    // not in a flyover's footprint (mapped under or across a deck, it would stand up through it)
+    && !(() => {
+      const pts = b.polygons.flatMap((p) => p.outer);
+      const under = pts.filter((q) => underDeck(q.x, q.z)).length;
+      return underDeck((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2) || under > pts.length * 0.3;
+    })());
   const landmarkReserves = [...LANDMARK_RESERVE, ...landmarkColliders.map((c) =>
     ({ x0: c.minX, x1: c.maxX, z0: c.minZ, z1: c.maxZ, height: c.maxY ?? Infinity }))];
   const hitR = (a, x0, x1, z0, z1) => a.x0 < x1 && a.x1 > x0 && a.z0 < z1 && a.z1 > z0;

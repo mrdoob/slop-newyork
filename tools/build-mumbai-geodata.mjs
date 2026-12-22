@@ -135,7 +135,9 @@ function landOutline() {
   log(`coast raster: ${((sea / r.d.length) * 100).toFixed(0)}% sea`);
   if (sea < r.d.length * 0.05 || sea > r.d.length * 0.95) throw new Error('implausible land / sea split: is the coastline in the input?');
   r.open(6); // jetty stubs & breakwater slivers
-  r.keepLargest();
+  // the city's land is cut up by creeks & nallahs (Mithi river, Vakola nallah): pieces across them stay, bridged
+  r.keepLargest({ bridge: { minArea: 200000, maxGap: 150, width: 30 } });
+  log(`coast: ${r.bridged || 0} land pieces across creeks joined on`);
   let ring = rdpRing(r.traceOuter(), 2.0);
   if (ringArea(ring) > 0) ring.reverse(); // negative shoelace area in (x, z), like the Manhattan ring
   log(`peninsula ring: ${ring.length} pts, ${(Math.abs(ringArea(ring)) / 1e6).toFixed(2)} km²`);
