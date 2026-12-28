@@ -317,16 +317,11 @@ async function initApp() {
   // What the materials take from the effects: the occlusion, and the reflected radiance with its coverage in alpha
   // (scaling both hands the rest back to the environment). They sample plain textures: a pass texture node would set
   // its effect up again, SSR's shader included, for every material that is compiled.
-  // Materials that never reflect skip the sample and specular-occlusion lift at shader build time; dynamic ones
-  // (wet roads, facades) gate on metalness > 0 so roughness-mip blur never bleeds onto matte neighbours, and skip the
-  // fetch & lift math where the reflection has faded out or missed.
+  // Surfaces that aren't metallic are left out, so that the blur by roughness never bleeds onto matte neighbours, and the
+  // sample and the lift are skipped where nothing reflects. That is decided per pixel, not when a material's shader is
+  // built: three.js shares one shader between materials that differ only in the value of their roughness.
   const blurredReflections = ssrPass.getBlurredTextureNode(roughness);
-  const sceneReflections = Fn((builder) => {
-    const m = builder.material;
-    if (m && ((m.metalness === 0 && !m.metalnessNode && !m.metalnessMap) ||
-      (m.roughness >= SSR_ROUGHNESS && !m.roughnessNode && !m.roughnessMap))) {
-      return vec4(0);
-    }
+  const sceneReflections = Fn(() => {
     const fade = metalness.greaterThan(0).select(
       smoothstep(SSR_DISTANCE, SSR_DISTANCE / 2, positionView.z.negate())
         .mul(smoothstep(SSR_ROUGHNESS, 0.55, roughness)),
