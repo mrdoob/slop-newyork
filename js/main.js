@@ -263,19 +263,16 @@ async function initApp() {
   prePassLayers.set(PRE_PASS_LAYER);
   prePass.setLayers(prePassLayers);
   prePass.setResolutionScale(RENDER_SCALE);
+  const reflective = metalness.greaterThan(0).and(roughness.lessThan(SSR_ROUGHNESS)).and(positionView.z.greaterThan(-SSR_DISTANCE)).select(1, 0);
   const prePassMRT = mrt({
     output: packNormalToOctahedral(normalView), // takes the colour attachment, so the pre-pass computes no lighting
-    velocity: vec3(velocity, velocityViewZ),
-    reflective: metalness.greaterThan(0).and(roughness.lessThan(SSR_ROUGHNESS)).and(positionView.z.greaterThan(-SSR_DISTANCE)).select(1, 0)
+    velocity: vec4(velocity, velocityViewZ, reflective)
   });
   prePass.setMRT(prePassMRT);
   const normalTexture = prePass.getTexture('output');
   normalTexture.format = THREE.RGFormat;
   normalTexture.minFilter = normalTexture.magFilter = THREE.NearestFilter; // octahedral normals can't be filtered across their folds
   prePass.getTexture('velocity').format = THREE.RGBAFormat;
-  const reflectiveTexture = prePass.getTexture('reflective');
-  reflectiveTexture.format = THREE.RedFormat;
-  reflectiveTexture.type = THREE.UnsignedByteType;
 
   const prePassDepth = prePass.getTextureNode('depth');
   const prePassNormal = sample((uv) => unpackOctahedralToNormal(prePass.getTextureNode().sample(uv).rg));
@@ -300,13 +297,13 @@ async function initApp() {
   const reflectedScene = sample((uv) => {
     // At the centre of a pixel, whose depth it checks last frame's against: off it, the walls along a street are so
     // steep in depth that the check fails and leaves holes. A thin edge that passes in part still counts in full.
-    const size = vec2(textureSize(prePassDepth)).toVar();
+    const size = vec2(textureSize(prePassDepth)).toConst();
     const lit = history.sample(uv.mul(size).floor().add(0.5).div(size)).toVar();
     const edge = min(min(uv.x, uv.x.oneMinus()), min(uv.y, uv.y.oneMinus()));
     return vec4(lit.rgb, lit.a.mul(4).min(1).mul(smoothstep(0.0, 0.1, edge)));
   });
   const ssrPass = ssr(reflectedScene, prePassDepth, prePassNormal, {
-    metalnessNode: prePass.getTextureNode('reflective'), // only skips the pixels SSR doesn't reflect on
+    metalnessNode: prePass.getTextureNode('velocity').a, // only skips the pixels SSR doesn't reflect on
     camera: cameraSystem.camera,
     binaryRefine: true // refines the hits of the few coarse steps below, which keeps reflection edges precise
   });
