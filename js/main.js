@@ -9,6 +9,7 @@ import { reprojectedBeauty } from 'three/addons/tsl/display/ReprojectedBeautyNod
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { createGBufferMRT, deferMaterials, createLightingPass } from './deferred.js';
 import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
@@ -284,6 +285,19 @@ async function initApp() {
   scenePass.renderTarget.storeMultisampledColorBuffer = false;
   scenePass.renderTarget.storeMultisampledDepthBuffer = false;
 
+  // Experiment: with ?deferred the scene pass writes the opaque materials' surfaces, and one full-screen pass lights them
+  // (deferred.js). GTAO and SSR go to that pass, and to the materials that stay forward.
+  const sceneMRT = new URLSearchParams(location.search).has('deferred') ? createGBufferMRT() : null;
+  const deferred = sceneMRT ? createLightingPass(scene, cameraSystem.camera, scenePass) : null;
+  if (deferred) {
+    console.log('[deferred]', JSON.stringify(deferMaterials(scene)));
+    scenePass.setMRT(sceneMRT);
+    scenePass.getTexture('packed').type = THREE.UnsignedByteType;
+    scenePass.renderTarget.storeMultisampledDepthBuffer = true; // the lighting pass reads it
+    deferred.lightingPass.setResolutionScale(RENDER_SCALE);
+  }
+  const litPass = deferred ? deferred.lightingPass : scenePass;
+
   // Ground Truth Ambient Occlusion: contact shading under cars and people and along the foot of every wall
   const aoPass = ao(prePassDepth, prePassNormal, cameraSystem.camera);
   aoPass.resolutionScale = 0.5 * RENDER_SCALE; // half of the scene's resolution: no sharper at more, and the cost doubles
@@ -293,7 +307,7 @@ async function initApp() {
 
   // Reflections trace the lit scene of the previous frame, moved to where its surfaces are now. Towards the edges of the
   // screen, where they would end abruptly, they give way to the environment.
-  const history = reprojectedBeauty(scenePass, prePass);
+  const history = reprojectedBeauty(litPass, prePass);
   const reflectedScene = sample((uv) => {
     // At the centre of a pixel, whose depth it checks last frame's against: off it, the walls along a street are so
     // steep in depth that the check fails and leaves holes. A thin edge that passes in part still counts in full.
@@ -349,12 +363,15 @@ async function initApp() {
     texture(occlusion.getTexture(), screenUV).r,
     builtinIndirectSpecularContext(sceneReflections)
   );
+  if (deferred) deferred.lightingPass.contextNode = builtinIndirectSpecularContext(sceneReflections);
 
-  const colorGrade = createPostProcessing(renderer, fsr1(scenePass.getTextureNode()).getTextureNode());
+  const colorGrade = createPostProcessing(renderer, fsr1(litPass.getTextureNode()).getTextureNode());
   // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first
   const outputNode = Fn(() => {
     occlusion.getTextureNode().toVar();
     ssrPass.getTextureNode().toVar();
+    // The lighting pass only names the G-buffer in its material, too late for precompileShaders() to know its MSAA samples
+    if (deferred) scenePass.getTextureNode().toVar();
     return colorGrade.outputNode;
   })();
   const renderPipeline = new THREE.RenderPipeline(renderer, outputNode);
@@ -797,7 +814,8 @@ async function initApp() {
       (o) => !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false)
     );
     // The pass's own context node: pipelines are looked up by its identity
-    await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), null, () => false);
+    await compilePass(scenePass.renderTarget, sceneMRT, scenePass._getContextNode(renderer), null, () => false);
+    if (deferred) await deferred.compile(renderer);
     for (const o of culled) o.frustumCulled = true;
   }
 
