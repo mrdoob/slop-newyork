@@ -2604,6 +2604,9 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const mat = new THREE.MeshStandardNodeMaterial();
   mat.envMapIntensity = 1.35;
   if (fixed) mat.userData.carState = stateUniform;
+  // Its metalness takes the whole of surfaceFn to work out: the pre-pass (main.js) traces reflections on all of the car
+  // instead, and the scene pass leaves out the ones on its matte parts
+  mat.userData.reflectsInPrePass = true;
   const surface = surfaceFn();
   mat.colorNode = surface.get('color');
   mat.roughnessNode = surface.get('roughness');

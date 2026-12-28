@@ -269,6 +269,27 @@ async function initApp() {
     velocity: vec4(velocity, velocityViewZ, reflective)
   });
   prePass.setMRT(prePassMRT);
+  // Its shaders leave out the materials' colour, light and glow. three.js drops what isn't used only where it is a simple
+  // expression, and in the facades and cars it is most of the code to compile.
+  const { setupDiffuseColor, setupAmbientOcclusion, setupLighting } = THREE.NodeMaterial.prototype;
+  const inPrePass = (builder) => builder.renderer.getMRT() === prePassMRT;
+  THREE.NodeMaterial.prototype.setupDiffuseColor = function (builder) {
+    // The alpha of the colour cuts holes in some surfaces
+    const cutout = this.maskNode || this.alphaTestNode || this.alphaTest > 0 || this.alphaHash;
+    if (cutout || !inPrePass(builder)) setupDiffuseColor.call(this, builder);
+  };
+  THREE.NodeMaterial.prototype.setupAmbientOcclusion = function (builder) {
+    if (!inPrePass(builder)) setupAmbientOcclusion.call(this, builder);
+  };
+  THREE.NodeMaterial.prototype.setupLighting = function (builder) {
+    return inPrePass(builder) ? vec3(0) : setupLighting.call(this, builder);
+  };
+  const { setupVariants } = THREE.MeshStandardNodeMaterial.prototype;
+  THREE.MeshStandardNodeMaterial.prototype.setupVariants = function (builder) {
+    if (!this.userData.reflectsInPrePass || !inPrePass(builder)) return setupVariants.call(this, builder);
+    metalness.assign(1);
+    roughness.assign(0);
+  };
   const normalTexture = prePass.getTexture('output');
   normalTexture.format = THREE.RGFormat;
   normalTexture.minFilter = normalTexture.magFilter = THREE.NearestFilter; // octahedral normals can't be filtered across their folds
