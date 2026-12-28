@@ -223,14 +223,24 @@ test('buildRoadPaint splits markings into spatial chunks that cull with distance
   assert.equal(c1.visible, true);
 });
 
-test('setupSceneCulling leaves far static opaque meshes out of the pre-pass', () => {
+test('setupSceneCulling leaves far static opaque meshes, lights, sky and transparents out of the pre-pass', () => {
   const scene = new THREE.Group();
   const root = new THREE.Group();
   scene.add(root);
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: false });
   mesh.geometry.boundingSphere = { clone: () => ({ applyMatrix4: () => ({ center: { x: 0, y: 0, z: 0 }, radius: 50 }) }) };
+  const sky = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: false, depthWrite: false });
+  const decal = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: true, depthWrite: false });
+  const light = new THREE.Group();
+  light.isLight = true;
   root.add(mesh);
+  scene.add(sky);
+  scene.add(decal);
+  scene.add(light);
   setupSceneCulling(scene, [root], null);
+  assert.equal(sky.layers.isEnabled(PRE_PASS_LAYER), false, 'non-depth-writing meshes skip the pre-pass');
+  assert.equal(decal.layers.isEnabled(PRE_PASS_LAYER), false, 'transparent meshes skip the pre-pass');
+  assert.equal(light.layers.isEnabled(PRE_PASS_LAYER), false, 'lights skip the pre-pass');
   updateSceneCulling({ x: 1040, y: 0, z: 0 });
   assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), true, 'its near side is within reach');
   updateSceneCulling({ x: 1060, y: 0, z: 0 });

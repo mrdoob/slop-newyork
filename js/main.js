@@ -794,7 +794,13 @@ async function initApp() {
       renderer.setMRT(null);
       renderer.setRenderTarget(null);
     };
-    await compilePass(prePass.renderTarget, prePassMRT, null, prePassLighting, (o) => !Array.isArray(o.material) && o.material.transparent);
+    await compilePass(
+      prePass.renderTarget,
+      prePassMRT,
+      null,
+      prePassLighting,
+      (o) => !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false)
+    );
     // The pass's own context node: pipelines are looked up by its identity
     await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), null, () => false);
     for (const o of culled) o.frustumCulled = true;

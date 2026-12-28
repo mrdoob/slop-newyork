@@ -349,14 +349,17 @@ function setupSceneCulling(scene, roots, shadow = null) {
 
   state.culled = culled;
 
-  // 4. The pre-pass layer: everything in view (without lights, since the pre-pass disables lighting), less the far static meshes
+  // 4. The pre-pass layer: opaque depth-writing objects in view (no lights, sky or transparents), less the far static meshes
+  const prePassExcluded = (o) => o.isLight || (o.material && !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false));
   scene.traverse((o) => {
-    if (!o.isLight && o.layers.isEnabled(0)) o.layers.enable(PRE_PASS_LAYER);
+    if (o.layers.isEnabled(0) && !prePassExcluded(o)) o.layers.enable(PRE_PASS_LAYER);
   });
+  const culledCloser = new Set();
+  for (const c of culled) if (c.d <= PRE_PASS_DISTANCE) culledCloser.add(c.mesh);
   state.prePass = [];
   for (const root of roots) {
     root.traverse((o) => {
-      if (!isStaticMesh(o) || Array.isArray(o.material) || o.material.transparent) return;
+      if (!isStaticMesh(o) || culledCloser.has(o) || Array.isArray(o.material) || o.material.transparent || o.material.depthWrite === false) return;
       if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return; // refilled every frame
       const bounds = o.isInstancedMesh ? o : o.geometry;
       if (!bounds.boundingSphere) bounds.computeBoundingSphere();
@@ -373,10 +376,17 @@ const state = { culled: [], prePass: [] };
 // the far static meshes out of the pre-pass
 function updateSceneCulling(cameraPosition) {
   const { x, y, z } = cameraPosition;
-  const inReach = (c) => (c.x - x) ** 2 + (c.y - y) ** 2 + (c.z - z) ** 2 < c.maxDistSq;
-  for (const c of state.culled) c.mesh.visible = inReach(c);
+  for (const c of state.culled) {
+    const dx = c.x - x;
+    const dy = c.y - y;
+    const dz = c.z - z;
+    c.mesh.visible = dx * dx + dy * dy + dz * dz < c.maxDistSq;
+  }
   for (const c of state.prePass) {
-    if (inReach(c)) c.mesh.layers.enable(PRE_PASS_LAYER);
+    const dx = c.x - x;
+    const dy = c.y - y;
+    const dz = c.z - z;
+    if (dx * dx + dy * dy + dz * dz < c.maxDistSq) c.mesh.layers.enable(PRE_PASS_LAYER);
     else c.mesh.layers.disable(PRE_PASS_LAYER);
   }
 }
