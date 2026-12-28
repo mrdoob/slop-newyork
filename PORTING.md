@@ -62,7 +62,7 @@ sidewalks from its numbered streets and avenues, and the road network, traffic a
 
 These modules know nothing about New York:
 
-- Rendering: `main.js` (setup and frame loop), `lighting.js`, `post-processing.js`, `scene-culling.js`
+- Rendering: `main.js` (setup and frame loop), `lighting.js`, `post-processing.js`, `scene-culling.js`, `occlusion-culling.js`
 - Vehicles: `vehicles.js`, `cars.js`, `bus.js`, `helicopter.js`, `vehicle-physics.js`, `vehicle-lights.js`
 - People: `pedestrians.js` (characters and animation), `controllers.js` (walking, driving, cycling, flying)
 - Buildings: `building-footprints.js`, `building-collision.js`, `building-details.js`, `fire-escapes.js`

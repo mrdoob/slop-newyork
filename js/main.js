@@ -26,6 +26,7 @@ import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling, PRE_PASS_LAYER } from './scene-culling.js';
+import { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromPrePass } from './occlusion-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
 // Application setup, shader warm-up and frame loop.
@@ -222,7 +223,8 @@ async function initApp() {
   const cullingRoots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
-  setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
+  const occludable = setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
+  setupOcclusionCulling(scene, occludable);
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
@@ -794,10 +796,10 @@ async function initApp() {
       prePassMRT,
       null,
       prePassLighting,
-      (o) => !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false)
+      (o) => !Array.isArray(o.material) && (o.material.transparent || (o.material.depthWrite === false && !o.userData.occlusionQuery))
     );
     // The pass's own context node: pipelines are looked up by its identity
-    await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), null, () => false);
+    await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), null, (o) => o.userData.occlusionQuery);
     for (const o of culled) o.frustumCulled = true;
   }
 
@@ -847,7 +849,11 @@ async function initApp() {
     colorGrade.update();
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
-    if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
+    if (warmedUp) { // the warm-up frame draws every chunk
+      updateOcclusionCulling(cameraSystem.camera);
+      updateSceneCulling(cameraSystem.camera.position);
+      hideOccludedFromPrePass();
+    }
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
 
