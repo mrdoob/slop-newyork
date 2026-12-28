@@ -105,7 +105,7 @@ class Object3D {
     this.castShadow = false;
     this.receiveShadow = false;
     this.renderOrder = 0;
-    this.layers = { mask: 1, set(l) { this.mask = 1 << l; }, enable(l) { this.mask |= 1 << l; } };
+    this.layers = { mask: 1, set(l) { this.mask = 1 << l; }, enable(l) { this.mask |= 1 << l; }, disable(l) { this.mask &= ~(1 << l); }, isEnabled(l) { return (this.mask & (1 << l)) !== 0; } };
     this.userData = {};
     this.position = new Vector3();
     this.quaternion = { x: 0, y: 0, z: 0, w: 1, copy() {} };
@@ -176,7 +176,7 @@ const { buildRoadPaint, createRoadPaintChunkBuilder } = loadModule(roadPaintSrc,
   }
 });
 
-const { setupSceneCulling, updateSceneCulling } = loadModule(sceneCullingSrc, {
+const { setupSceneCulling, updateSceneCulling, PRE_PASS_LAYER } = loadModule(sceneCullingSrc, {
   filename: 'scene-culling.js',
   imports: { 'three/webgpu': THREE }
 });
@@ -221,6 +221,23 @@ test('buildRoadPaint splits markings into spatial chunks that cull with distance
   updateSceneCulling({ x: 180, y: 10, z: 1600 });
   assert.equal(c0.visible, false);
   assert.equal(c1.visible, true);
+});
+
+test('setupSceneCulling leaves far static opaque meshes out of the pre-pass', () => {
+  const scene = new THREE.Group();
+  const root = new THREE.Group();
+  scene.add(root);
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: false });
+  mesh.geometry.boundingSphere = { clone: () => ({ applyMatrix4: () => ({ center: { x: 0, y: 0, z: 0 }, radius: 50 }) }) };
+  root.add(mesh);
+  setupSceneCulling(scene, [root], null);
+  updateSceneCulling({ x: 1040, y: 0, z: 0 });
+  assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), true, 'its near side is within reach');
+  updateSceneCulling({ x: 1060, y: 0, z: 0 });
+  assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), false);
+  assert.equal(mesh.layers.isEnabled(0), true, 'the scene pass still draws it');
+  updateSceneCulling({ x: 0, y: 0, z: 0 });
+  assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), true);
 });
 
 test('createRoadPaintChunkBuilder subdivides long strips across cells with continuous dash phase and ramp height', () => {

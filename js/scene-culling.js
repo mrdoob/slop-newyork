@@ -10,8 +10,12 @@ import * as THREE from 'three/webgpu';
 //    a layer only the shadow cascade cameras render (they cull the cells outside the ~300 m the cascades cover); the
 //    originals stop casting. The stand-ins share one material per face side, so a cell costs one draw.
 // 3. Splits the remaining large batches into cells for view-frustum culling, keeping their full draw distance.
+// 4. Puts what the pre-pass draws on a layer of its own, which far static meshes leave (updateSceneCulling): at street
+//    level most of the meshes in view are too far away to show in the ambient occlusion or a reflection.
 
 const SHADOW_PROXY_LAYER = 3;
+const PRE_PASS_LAYER = 4;
+const PRE_PASS_DISTANCE = 1000; // reflections fade out by 360 m, but one at a grazing angle looks further down the street
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport
 const CULL_PER_METRE = 1100;
 const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at street level
@@ -344,19 +348,37 @@ function setupSceneCulling(scene, roots, shadow = null) {
   }
 
   state.culled = culled;
-}
 
-const state = { culled: [] };
-
-// Per frame (after the warm-up frame, which must see everything): hide the chunks beyond their cull distance
-function updateSceneCulling(cameraPosition) {
-  const { x, y, z } = cameraPosition;
-  for (const c of state.culled) {
-    const dx = c.x - x;
-    const dy = c.y - y;
-    const dz = c.z - z;
-    c.mesh.visible = dx * dx + dy * dy + dz * dz < c.maxDistSq;
+  // 4. The pre-pass layer: everything in view (lights too, so its materials match), less the far static meshes
+  scene.traverse((o) => {
+    if (o.layers.isEnabled(0)) o.layers.enable(PRE_PASS_LAYER);
+  });
+  state.prePass = [];
+  for (const root of roots) {
+    root.traverse((o) => {
+      if (!isStaticMesh(o) || Array.isArray(o.material) || o.material.transparent) return;
+      if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return; // refilled every frame
+      const bounds = o.isInstancedMesh ? o : o.geometry;
+      if (!bounds.boundingSphere) bounds.computeBoundingSphere();
+      const { center, radius } = bounds.boundingSphere.clone().applyMatrix4(o.matrixWorld);
+      const reach = PRE_PASS_DISTANCE + radius;
+      state.prePass.push({ mesh: o, x: center.x, y: center.y, z: center.z, maxDistSq: reach * reach });
+    });
   }
 }
 
-export { setupSceneCulling, updateSceneCulling, SHADOW_PROXY_LAYER };
+const state = { culled: [], prePass: [] };
+
+// Per frame (after the warm-up frame, which must see everything): hide the chunks beyond their cull distance, and leave
+// the far static meshes out of the pre-pass
+function updateSceneCulling(cameraPosition) {
+  const { x, y, z } = cameraPosition;
+  const inReach = (c) => (c.x - x) ** 2 + (c.y - y) ** 2 + (c.z - z) ** 2 < c.maxDistSq;
+  for (const c of state.culled) c.mesh.visible = inReach(c);
+  for (const c of state.prePass) {
+    if (inReach(c)) c.mesh.layers.enable(PRE_PASS_LAYER);
+    else c.mesh.layers.disable(PRE_PASS_LAYER);
+  }
+}
+
+export { setupSceneCulling, updateSceneCulling, SHADOW_PROXY_LAYER, PRE_PASS_LAYER };

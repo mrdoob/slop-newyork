@@ -25,7 +25,7 @@ import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
-import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
+import { setupSceneCulling, updateSceneCulling, PRE_PASS_LAYER } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
 // Application setup, shader warm-up and frame loop.
@@ -252,10 +252,13 @@ async function initApp() {
   const SSR_DISTANCE = 360;
   const SSR_ROUGHNESS = 0.75;
 
-  // Opaque surfaces only, without MSAA: transparent decals leave the surface underneath as it is
+  // Opaque surfaces within reach of the effects (scene-culling.js), without MSAA: transparent decals leave the surface underneath as it is
   const prePass = pass(scene, cameraSystem.camera, { samples: 0 });
   prePass.name = 'Pre-Pass';
   prePass.transparent = false;
+  const prePassLayers = new THREE.Layers();
+  prePassLayers.set(PRE_PASS_LAYER);
+  prePass.setLayers(prePassLayers);
   prePass.setResolutionScale(RENDER_SCALE);
   const prePassMRT = mrt({
     output: packNormalToOctahedral(normalView), // takes the colour attachment, so the pre-pass computes no lighting
