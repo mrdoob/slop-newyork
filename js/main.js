@@ -256,6 +256,9 @@ async function initApp() {
   const prePass = pass(scene, cameraSystem.camera, { samples: 0 });
   prePass.name = 'Pre-Pass';
   prePass.transparent = false;
+  const prePassLighting = new THREE.Lighting();
+  prePassLighting.enabled = false;
+  prePass.lighting = prePassLighting;
   const prePassLayers = new THREE.Layers();
   prePassLayers.set(PRE_PASS_LAYER);
   prePass.setLayers(prePassLayers);
@@ -755,11 +758,13 @@ async function initApp() {
       }
     };
     let done = 0;
-    const compilePass = async (target, targetMRT, contextNode, skip) => {
+    const compilePass = async (target, targetMRT, contextNode, lighting, skip) => {
       const rendererContext = renderer.contextNode;
+      const rendererLighting = renderer.lighting;
       renderer.setRenderTarget(target);
       renderer.setMRT(targetMRT);
       renderer.contextNode = contextNode || rendererContext;
+      if (lighting) renderer.lighting = lighting;
       let next = 0;
       const worker = async () => {
         while (next < jobs.length) {
@@ -770,13 +775,14 @@ async function initApp() {
         }
       };
       await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
+      renderer.lighting = rendererLighting;
       renderer.contextNode = rendererContext;
       renderer.setMRT(null);
       renderer.setRenderTarget(null);
     };
-    await compilePass(prePass.renderTarget, prePassMRT, null, (o) => !Array.isArray(o.material) && o.material.transparent);
+    await compilePass(prePass.renderTarget, prePassMRT, null, prePassLighting, (o) => !Array.isArray(o.material) && o.material.transparent);
     // The pass's own context node: pipelines are looked up by its identity
-    await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), () => false);
+    await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), null, () => false);
     for (const o of culled) o.frustumCulled = true;
   }
 

@@ -349,9 +349,9 @@ function setupSceneCulling(scene, roots, shadow = null) {
 
   state.culled = culled;
 
-  // 4. The pre-pass layer: everything in view (lights too, so its materials match), less the far static meshes
+  // 4. The pre-pass layer: everything in view (without lights, since the pre-pass disables lighting), less the far static meshes
   scene.traverse((o) => {
-    if (o.layers.isEnabled(0)) o.layers.enable(PRE_PASS_LAYER);
+    if (!o.isLight && o.layers.isEnabled(0)) o.layers.enable(PRE_PASS_LAYER);
   });
   state.prePass = [];
   for (const root of roots) {
