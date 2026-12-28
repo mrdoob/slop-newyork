@@ -33,6 +33,7 @@ import {
   normalView,
   positionViewDirection
 } from 'three/tsl';
+import { withPreviousPosition } from './tsl-materials.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAGDOLL_POINTS } from './ragdoll.js';
 import { prand } from './random.js';
@@ -921,7 +922,7 @@ function createPersonMaterial(pose, detail = 1) {
     const qb = pose.element(ib);
     const tb = pose.element(ib.add(1));
     normalLocal.assign(normalize(mix(qrot(qa, n), qrot(qb, n), w)));
-    return mix(qrot(qa, p).mul(ta.w).add(ta.xyz), qrot(qb, p).mul(tb.w).add(tb.xyz), w);
+    return withPreviousPosition(mix(qrot(qa, p).mul(ta.w).add(ta.xyz), qrot(qb, p).mul(tb.w).add(tb.xyz), w));
   })();
 
   const roughnessVal = mix(

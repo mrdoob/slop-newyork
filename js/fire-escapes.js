@@ -5,7 +5,7 @@ import {
   positionGeometry, positionLocal, normalGeometry,
   abs, floor, fract, mod, round, step, fwidth, max, min, mix, clamp
 } from 'three/tsl';
-import { filteredPulse } from './tsl-materials.js';
+import { filteredPulse, withPreviousPosition } from './tsl-materials.js';
 
 const MAX_ESCAPES = 2400;
 const MAX_LANDINGS = 7; // (buildings.js addSurveyedFireEscapes)
@@ -105,7 +105,7 @@ export function createFireEscapeMaterial() {
     const landings = round(size.y.sub(1).mul(invStorey)).add(1);
     const shown = step(attribute('escapeLevel', 'float').add(step(5.5, part)).add(0.5), landings);
     const y = mix(p.y.mul(fullHeight), p.y.add(2.2).mul(scale), flat);
-    return positionLocal.add(vec3(0, y.sub(p.y), 0)).mul(mix(1, shown, flat));
+    return withPreviousPosition(positionLocal.add(vec3(0, y.sub(p.y), 0)).mul(mix(1, shown, flat)));
   })();
 
   // Precompute linear coordinates & per-instance ratios in the vertex stage so each fragment only evaluates its own part
