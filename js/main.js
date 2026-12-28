@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, pass, mrt, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
+  Fn, If, pass, mrt, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
   specularColorBlended, ambientOcclusion, velocity, velocityViewZ, packNormalToOctahedral, unpackOctahedralToNormal,
   builtinAOContext, builtinIndirectSpecularContext, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
@@ -317,25 +317,42 @@ async function initApp() {
   // What the materials take from the effects: the occlusion, and the reflected radiance with its coverage in alpha
   // (scaling both hands the rest back to the environment). They sample plain textures: a pass texture node would set
   // its effect up again, SSR's shader included, for every material that is compiled.
-  const reflectionFade = smoothstep(SSR_DISTANCE, SSR_DISTANCE / 2, positionView.z.negate())
-    .mul(smoothstep(SSR_ROUGHNESS, 0.55, roughness));
+  // Materials that never reflect skip the sample and specular-occlusion lift at shader build time; dynamic ones
+  // (wet roads, facades) gate on metalness > 0 so roughness-mip blur never bleeds onto matte neighbours, and skip the
+  // fetch & lift math where the reflection has faded out or missed.
   const blurredReflections = ssrPass.getBlurredTextureNode(roughness);
-  // The materials dim their reflections by how much of the surroundings hides the sky (the street canyon's aoNode &
-  // GTAO). What SSR found is those very surroundings, so it is lifted by as much beforehand: the specular occlusion of
-  // PhysicalLightingModel.ambientOcclusion(), undone. Without it, puddles keep a quarter of their reflections.
-  const reflectionLift = Fn(() => {
-    const facing = normalView.dot(positionViewDirection).clamp();
-    const visible = ambientOcclusion.sub(facing.add(ambientOcclusion).pow(roughness.mul(-16).sub(1).exp2()).oneMinus()).clamp();
-    const a = specularColorBlended.mul(2.0404).sub(0.3324);
-    const b = specularColorBlended.mul(-4.7951).add(0.6417);
-    const c = specularColorBlended.mul(2.7552).add(0.6903);
-    const multiBounce = max(vec3(visible), a.mul(visible).add(b).mul(visible).add(c).mul(visible));
-    return vec4(multiBounce.max(0.05).reciprocal(), 1);
+  const sceneReflections = Fn((builder) => {
+    const m = builder.material;
+    if (m && ((m.metalness === 0 && !m.metalnessNode && !m.metalnessMap) ||
+      (m.roughness >= SSR_ROUGHNESS && !m.roughnessNode && !m.roughnessMap))) {
+      return vec4(0);
+    }
+    const fade = metalness.greaterThan(0).select(
+      smoothstep(SSR_DISTANCE, SSR_DISTANCE / 2, positionView.z.negate())
+        .mul(smoothstep(SSR_ROUGHNESS, 0.55, roughness)),
+      0
+    ).toVar();
+    const result = vec4(0).toVar();
+    If(fade.greaterThan(0), () => {
+      const hit = texture(blurredReflections.value, screenUV).level(blurredReflections.levelNode).toVar();
+      If(hit.a.greaterThan(0), () => {
+        // The materials dim their reflections by how much of the surroundings hides the sky (the street canyon's aoNode &
+        // GTAO). What SSR found is those very surroundings, so it is lifted by as much beforehand: the specular occlusion of
+        // PhysicalLightingModel.ambientOcclusion(), undone. Without it, puddles keep a quarter of their reflections.
+        const facing = normalView.dot(positionViewDirection).clamp();
+        const visible = ambientOcclusion.sub(facing.add(ambientOcclusion).pow(roughness.mul(-16).sub(1).exp2()).oneMinus()).clamp();
+        const a = specularColorBlended.mul(2.0404).sub(0.3324);
+        const b = specularColorBlended.mul(-4.7951).add(0.6417);
+        const c = specularColorBlended.mul(2.7552).add(0.6903);
+        const multiBounce = max(vec3(visible), a.mul(visible).add(b).mul(visible).add(c).mul(visible));
+        result.assign(hit.mul(vec4(multiBounce.max(0.05).reciprocal(), 1)).mul(fade));
+      });
+    });
+    return result;
   })();
   scenePass.contextNode = builtinAOContext(
     texture(occlusion.getTexture(), screenUV).r,
-    builtinIndirectSpecularContext(texture(blurredReflections.value, screenUV).level(blurredReflections.levelNode)
-      .mul(reflectionLift).mul(reflectionFade))
+    builtinIndirectSpecularContext(sceneReflections)
   );
 
   const colorGrade = createPostProcessing(renderer, fsr1(scenePass.getTextureNode()).getTextureNode());
