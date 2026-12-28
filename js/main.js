@@ -2,14 +2,14 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, pass, mrt, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
   specularColorBlended, ambientOcclusion, velocity, velocityViewZ, packNormalToOctahedral, unpackOctahedralToNormal,
-  builtinAOContext, builtinIndirectSpecularContext, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
+  builtinAOContext, builtinIndirectSpecularContext, context, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { reprojectedBeauty } from 'three/addons/tsl/display/ReprojectedBeautyNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
-import { createGBufferMRT, deferMaterials, createLightingPass } from './deferred.js';
+import { createDeferredPasses } from './deferred.js';
 import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
@@ -253,50 +253,41 @@ async function initApp() {
   const SSR_DISTANCE = 360;
   const SSR_ROUGHNESS = 0.75;
 
+  // Experiment: with ?deferred one G-buffer takes the place of the pre-pass, and one full-screen pass lights it (deferred.js)
+  const deferred = new URLSearchParams(location.search).has('deferred') ? createDeferredPasses(scene, cameraSystem.camera, renderer.samples, RENDER_SCALE) : null;
+
   // Opaque surfaces within reach of the effects (scene-culling.js), without MSAA: transparent decals leave the surface underneath as it is
-  const prePass = pass(scene, cameraSystem.camera, { samples: 0 });
-  prePass.name = 'Pre-Pass';
-  prePass.transparent = false;
-  const prePassLighting = new THREE.Lighting();
-  prePassLighting.enabled = false;
-  prePass.lighting = prePassLighting;
-  const prePassLayers = new THREE.Layers();
-  prePassLayers.set(PRE_PASS_LAYER);
-  prePass.setLayers(prePassLayers);
+  const prePass = deferred ? deferred.gBuffer : pass(scene, cameraSystem.camera, { samples: 0 });
+  if (!deferred) {
+    prePass.name = 'Pre-Pass';
+    prePass.transparent = false;
+    const prePassLighting = new THREE.Lighting();
+    prePassLighting.enabled = false;
+    prePass.lighting = prePassLighting;
+    const prePassLayers = new THREE.Layers();
+    prePassLayers.set(PRE_PASS_LAYER);
+    prePass.setLayers(prePassLayers);
+    const reflective = metalness.greaterThan(0).and(roughness.lessThan(SSR_ROUGHNESS)).and(positionView.z.greaterThan(-SSR_DISTANCE)).select(1, 0);
+    prePass.setMRT(mrt({
+      output: packNormalToOctahedral(normalView), // takes the colour attachment, so the pre-pass computes no lighting
+      velocity: vec4(velocity, velocityViewZ, reflective)
+    }));
+    const normalTexture = prePass.getTexture('output');
+    normalTexture.format = THREE.RGFormat;
+    normalTexture.minFilter = normalTexture.magFilter = THREE.NearestFilter; // octahedral normals can't be filtered across their folds
+  }
   prePass.setResolutionScale(RENDER_SCALE);
-  const reflective = metalness.greaterThan(0).and(roughness.lessThan(SSR_ROUGHNESS)).and(positionView.z.greaterThan(-SSR_DISTANCE)).select(1, 0);
-  const prePassMRT = mrt({
-    output: packNormalToOctahedral(normalView), // takes the colour attachment, so the pre-pass computes no lighting
-    velocity: vec4(velocity, velocityViewZ, reflective)
-  });
-  prePass.setMRT(prePassMRT);
-  const normalTexture = prePass.getTexture('output');
-  normalTexture.format = THREE.RGFormat;
-  normalTexture.minFilter = normalTexture.magFilter = THREE.NearestFilter; // octahedral normals can't be filtered across their folds
   prePass.getTexture('velocity').format = THREE.RGBAFormat;
 
   const prePassDepth = prePass.getTextureNode('depth');
-  const prePassNormal = sample((uv) => unpackOctahedralToNormal(prePass.getTextureNode().sample(uv).rg));
+  const prePassNormal = sample((uv) => unpackOctahedralToNormal(prePass.getTextureNode(deferred ? 'normal' : 'output').sample(uv).rg));
 
-  const scenePass = pass(scene, cameraSystem.camera);
+  const scenePass = deferred ? deferred.scenePass : pass(scene, cameraSystem.camera);
   scenePass.setResolutionScale(RENDER_SCALE);
   // The multisampled colour and depth only need resolving, never storing: discarding them spares the GPU writing them to
   // memory every frame (transient, memoryless attachments where the browser supports them).
   scenePass.renderTarget.storeMultisampledColorBuffer = false;
-  scenePass.renderTarget.storeMultisampledDepthBuffer = false;
-
-  // Experiment: with ?deferred the scene pass writes the opaque materials' surfaces, and one full-screen pass lights them
-  // (deferred.js). GTAO and SSR go to that pass, and to the materials that stay forward.
-  const sceneMRT = new URLSearchParams(location.search).has('deferred') ? createGBufferMRT() : null;
-  const deferred = sceneMRT ? createLightingPass(scene, cameraSystem.camera, scenePass) : null;
-  if (deferred) {
-    console.log('[deferred]', JSON.stringify(deferMaterials(scene)));
-    scenePass.setMRT(sceneMRT);
-    scenePass.getTexture('packed').type = THREE.UnsignedByteType;
-    scenePass.renderTarget.storeMultisampledDepthBuffer = true; // the lighting pass reads it
-    deferred.lightingPass.setResolutionScale(RENDER_SCALE);
-  }
-  const litPass = deferred ? deferred.lightingPass : scenePass;
+  scenePass.renderTarget.storeMultisampledDepthBuffer = deferred !== null; // the G-buffer's, which the next frame reads
 
   // Ground Truth Ambient Occlusion: contact shading under cars and people and along the foot of every wall
   const aoPass = ao(prePassDepth, prePassNormal, cameraSystem.camera);
@@ -307,7 +298,7 @@ async function initApp() {
 
   // Reflections trace the lit scene of the previous frame, moved to where its surfaces are now. Towards the edges of the
   // screen, where they would end abruptly, they give way to the environment.
-  const history = reprojectedBeauty(litPass, prePass);
+  const history = reprojectedBeauty(scenePass, prePass);
   const reflectedScene = sample((uv) => {
     // At the centre of a pixel, whose depth it checks last frame's against: off it, the walls along a street are so
     // steep in depth that the check fails and leaves holes. A thin edge that passes in part still counts in full.
@@ -316,8 +307,11 @@ async function initApp() {
     const edge = min(min(uv.x, uv.x.oneMinus()), min(uv.y, uv.y.oneMinus()));
     return vec4(lit.rgb, lit.a.mul(4).min(1).mul(smoothstep(0.0, 0.1, edge)));
   });
+  // Only skips the pixels SSR doesn't reflect on
+  const gloss = deferred ? prePass.getTextureNode('gloss') : null;
+  const reflects = deferred ? gloss.r.greaterThan(1 - SSR_ROUGHNESS).select(gloss.g, 0) : prePass.getTextureNode('velocity').a;
   const ssrPass = ssr(reflectedScene, prePassDepth, prePassNormal, {
-    metalnessNode: prePass.getTextureNode('velocity').a, // only skips the pixels SSR doesn't reflect on
+    metalnessNode: reflects,
     camera: cameraSystem.camera,
     binaryRefine: true // refines the hits of the few coarse steps below, which keeps reflection edges precise
   });
@@ -363,15 +357,19 @@ async function initApp() {
     texture(occlusion.getTexture(), screenUV).r,
     builtinIndirectSpecularContext(sceneReflections)
   );
-  if (deferred) deferred.lightingPass.contextNode = builtinIndirectSpecularContext(sceneReflections);
 
-  const colorGrade = createPostProcessing(renderer, fsr1(litPass.getTextureNode()).getTextureNode());
+  if (deferred) {
+    deferred.lightingPass.contextNode = scenePass.contextNode;
+    scenePass.contextNode = context(scenePass.contextNode, { invariant: true }); // see the G-buffer's
+  }
+
+  const colorGrade = createPostProcessing(renderer, fsr1(scenePass.getTextureNode()).getTextureNode());
   // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first
   const outputNode = Fn(() => {
+    if (deferred) prePass.getTextureNode().toVar(); // before GTAO, which would have it clear to white
     occlusion.getTextureNode().toVar();
     ssrPass.getTextureNode().toVar();
-    // The lighting pass only names the G-buffer in its material, too late for precompileShaders() to know its MSAA samples
-    if (deferred) scenePass.getTextureNode().toVar();
+    if (deferred) deferred.resolved.toVar();
     return colorGrade.outputNode;
   })();
   const renderPipeline = new THREE.RenderPipeline(renderer, outputNode);
@@ -771,7 +769,7 @@ async function initApp() {
       job.push(o);
     });
 
-    const total = jobs.length * 2;
+    const total = jobs.length * (deferred ? 3 : 2);
     await showLoadingStage(`Compiling scene shaders... 0 / ${total} batches`, 'compile', false);
     const compile = async (object) => {
       // Each compile starts in a task of its own: compileAsync() keeps one precompilation state on the renderer,
@@ -784,13 +782,14 @@ async function initApp() {
       }
     };
     let done = 0;
-    const compilePass = async (target, targetMRT, contextNode, lighting, skip) => {
+    const compilePass = async (scenePass, skip) => {
       const rendererContext = renderer.contextNode;
       const rendererLighting = renderer.lighting;
-      renderer.setRenderTarget(target);
-      renderer.setMRT(targetMRT);
-      renderer.contextNode = contextNode || rendererContext;
-      if (lighting) renderer.lighting = lighting;
+      renderer.setRenderTarget(scenePass.renderTarget);
+      renderer.setMRT(scenePass.getMRT());
+      // The pass's own context node: pipelines are looked up by its identity
+      if (scenePass.contextNode) renderer.contextNode = scenePass._getContextNode(renderer);
+      if (scenePass.lighting) renderer.lighting = scenePass.lighting;
       let next = 0;
       const worker = async () => {
         while (next < jobs.length) {
@@ -806,16 +805,12 @@ async function initApp() {
       renderer.setMRT(null);
       renderer.setRenderTarget(null);
     };
-    await compilePass(
-      prePass.renderTarget,
-      prePassMRT,
-      null,
-      prePassLighting,
-      (o) => !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false)
-    );
-    // The pass's own context node: pipelines are looked up by its identity
-    await compilePass(scenePass.renderTarget, sceneMRT, scenePass._getContextNode(renderer), null, () => false);
-    if (deferred) await deferred.compile(renderer);
+    if (deferred) {
+      await deferred.compile(compilePass);
+    } else {
+      await compilePass(prePass, (o) => !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false));
+      await compilePass(scenePass, () => false);
+    }
     for (const o of culled) o.frustumCulled = true;
   }
 
