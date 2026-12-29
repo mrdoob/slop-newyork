@@ -14,6 +14,7 @@ import {
   headlightDistance
 } from './vehicle-lights.js';
 import { minStdRandom } from './random.js';
+import { flagRange } from './batching.js';
 import {
   BODY_SPECS,
   buildCarGeometry,
@@ -127,13 +128,6 @@ function createBusDestinationTexture() {
 }
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-
-// Flags the first n items of an attribute for upload (static usage: once per frame, not once per render pass)
-function flagRange(attr, n) {
-  attr.clearUpdateRanges();
-  attr.addUpdateRange(0, n * attr.itemSize);
-  attr.needsUpdate = true;
-}
 
 // Car bodies' per-instance paint & lamp state (carState: brake, left & right turn signal, style code), uploaded only
 // when a slot changes hands or its lamps change
@@ -2646,7 +2640,7 @@ function createHighwayTraffic(scene, lanes) {
     }
     // Upload just the instances in use (the buffers hold every car of the kind), and nothing for empty meshes, which
     // are hidden too (an empty instanced mesh still costs a render object update in every pass). They stay visible
-    // for the first couple of frames so that the shader precompile & warm-up frame (main.js) see all of them.
+    // for the first couple of frames so that the shader precompile & warm-up frame (shader-warmup.js) see all of them.
     const hideEmpty = ++updates > 2;
     for (const kind of KINDS) {
       for (const mesh of meshes[kind]) {

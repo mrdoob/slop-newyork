@@ -3287,4 +3287,4 @@ function buildBoroughs(scene, { sidewalks = [] } = {}) {
   return { group, ridgeHeightAt, landAt, colliders: bridgeSite.colliders.concat(tram.colliders), update: tram.update };
 }
 
-export { buildBoroughs, ridgeHeightAt, landAt as boroughLandAt };
+export { buildBoroughs };

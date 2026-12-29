@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, Loop, Break, float, int, vec2, vec3, vec4, uvec3, uniform, texture, texture3D, textureStore, instanceIndex, normalWorld, positionWorld,
+  Fn, If, Loop, Break, float, int, vec2, vec3, vec4, uvec3, uniform, texture3D, textureStore, instanceIndex, normalWorld, positionWorld,
   smoothstep, mix, max, renderGroup
 } from 'three/tsl';
 import { createHeightTexture, createLookUp } from './city-light.js';

@@ -1220,4 +1220,4 @@ function createTreeField(_scene, sites, colliders = []) {
   return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites };
 }
 
-export { createTreeField, createLeafAtlas, buildTreeGeometries, SPECIES as TREE_SPECIES };
+export { createTreeField };

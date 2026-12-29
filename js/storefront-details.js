@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, step, smoothstep, mix, min, dot } from 'three/tsl';
+import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, step, smoothstep, mix, min, luminance } from 'three/tsl';
 import { cityUniforms, storefrontLabel, STOREFRONTS, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
 import { AWNING_PROJECTION } from './building-details.js';
+import { flagRange } from './batching.js';
 
 // Shop awnings, blade signs and the lights under the awnings, for the shops the storefront material paints: each awning
 // record (building-details.js) carries the name and opening hours of the shop it hangs on, so the awning, its blade sign
@@ -53,7 +54,7 @@ function awningGeometry() {
 const nameRow = (a) => Math.floor(a.namePick * STOREFRONTS.length);
 
 // Letters stand out from the shop's colour: dark on light canvas, cream on dark
-const inkOn = (canvasColor) => mix(color(0xf6f0e2), color(0x1b1a19), step(0.32, dot(canvasColor, vec3(0.2126, 0.7152, 0.0722))));
+const inkOn = (canvasColor) => mix(color(0xf6f0e2), color(0x1b1a19), step(0.32, luminance(canvasColor)));
 
 // Canvas in the shop's colour or striped with cream, its name on the slope (seen from across the street) and the
 // valance (seen from the sidewalk); a third of the open shops' are backlit vinyl that glows at night.
@@ -142,13 +143,6 @@ function bladeMaterial() {
   return material;
 }
 
-function flagRange(attribute, count) {
-  if (!count) return;
-  attribute.clearUpdateRanges();
-  attribute.addUpdateRange(0, count * attribute.itemSize);
-  attribute.needsUpdate = true;
-}
-
 // An awning record's outward normal and the middle of its top edge on the wall (records hold the centre of the
 // footprint it shades)
 const anchor = { nx: 0, nz: 0, x: 0, z: 0 };
@@ -164,8 +158,6 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
   const awningGeo = awningGeometry();
   const colors = new THREE.InstancedBufferAttribute(new Float32Array(maxAwnings * 3), 3);
   const styles = new THREE.InstancedBufferAttribute(new Float32Array(maxAwnings * 4), 4);
-  colors.setUsage(THREE.DynamicDrawUsage);
-  styles.setUsage(THREE.DynamicDrawUsage);
   awningGeo.setAttribute('awningColor', colors);
   awningGeo.setAttribute('awningStyle', styles);
   const awnings = new THREE.InstancedMesh(awningGeo, awningMaterial(), maxAwnings);
@@ -177,8 +169,6 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
   const bladeGeo = new THREE.BoxGeometry(1, 1, 1);
   const bladeColors = new THREE.InstancedBufferAttribute(new Float32Array(maxAwnings * 3), 3);
   const bladeSigns = new THREE.InstancedBufferAttribute(new Float32Array(maxAwnings * 2), 2);
-  bladeColors.setUsage(THREE.DynamicDrawUsage);
-  bladeSigns.setUsage(THREE.DynamicDrawUsage);
   bladeGeo.setAttribute('bladeColor', bladeColors);
   bladeGeo.setAttribute('bladeSign', bladeSigns);
   const blades = new THREE.InstancedMesh(bladeGeo, bladeMaterial(), maxAwnings);

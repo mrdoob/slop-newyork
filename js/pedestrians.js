@@ -2738,6 +2738,6 @@ for (const rise of [PRONE_RISE, SUPINE_RISE]) {
 }
 
 export {
-  BONE as PERSON_BONES, buildPersonGeometry, createPersonMaterial, PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE,
+  BONE as PERSON_BONES, buildPersonGeometry, PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE,
   RISE_BLEND
 };

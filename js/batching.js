@@ -88,4 +88,15 @@ function geometryFromArrays(pos, nor, uv) {
   return g;
 }
 
-export { createPartCollector, batchStaticGroupMeshes, geometryFromArrays };
+/**
+ * Uploads just the first `count` items of an attribute, once. Leave its usage static: three.js uploads a DynamicDrawUsage
+ * attribute whole, again and again.
+ */
+function flagRange(attribute, count) {
+  if (count === 0) return;
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count * attribute.itemSize);
+  attribute.needsUpdate = true;
+}
+
+export { createPartCollector, batchStaticGroupMeshes, geometryFromArrays, flagRange };

@@ -12,9 +12,14 @@ const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
 const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, storefronts: true, polygons: [{ outer, holes }] });
 const random = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+// A building as its neighbours see it: with the bounds of its outline
+const reserve = b => {
+  const points = b.polygons.flatMap(p => p.outer), xs = points.map(p => p.x), zs = points.map(p => p.z);
+  return { ...b, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+};
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
   const result = { cornices: [], waterTowers: [], hvacUnits: [], awnings: [], scaffoldSheds: [] };
-  addBuildingDetails(b, result, { masonry: true, rand, neighbours, groundFloor: 3.8 });
+  addBuildingDetails(b, result, { masonry: true, rand, neighbours: neighbours.map(reserve), groundFloor: 3.8 });
   return result;
 }
 const overlaps = (polygon, item) => collision.polygonBoxOverlaps(polygon, item.x, item.z,

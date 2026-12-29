@@ -40,6 +40,7 @@ import { createBuildingFootprints } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
+import { flagRange } from './batching.js';
 
 // Surveyed footprints define buildings and collisions; architectural details stream around the player.
 
@@ -318,8 +319,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
           for (let k = 0; k < count; k++) {
             const t = (k + 0.5) / count, x = a.x + dx * t, z = a.z + dz * t;
             // The clearance box starts just outside the wall, including on concave footprints.
-            if (neighbours.some((r) => r.polygons.some((p) =>
-              polygonBoxOverlaps(p, x + nx * 0.75, z + nz * 0.75, 1.9, 0.65, nz, nx)))) continue;
+            const bx = x + nx * 0.75, bz = z + nz * 0.75;
+            if (neighbours.some((r) => hitR(r, bx - 2.1, bx + 2.1, bz - 2.1, bz + 2.1) && r.polygons.some((p) =>
+              polygonBoxOverlaps(p, bx, bz, 1.9, 0.65, nz, nx)))) continue;
             const fe = {
               x: x + nx * 0.55, y: storey + 0.1, z: z + nz * 0.55, h, storey, landings,
               facing: Math.atan2(nx, nz)
@@ -606,14 +608,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   let lastStreamX = Infinity;
   let lastStreamZ = Infinity;
   const STREAM_RADIUS = 560; // High-detail architectural radius around player in meters
-
-  // Streaming rewrites only the active prefix; unused pool capacity need not cross the GPU queue.
-  function flagRange(attribute, count) {
-    if (count === 0) return;
-    attribute.clearUpdateRanges();
-    attribute.addUpdateRange(0, count * attribute.itemSize);
-    attribute.needsUpdate = true;
-  }
 
   function update(focusX, focusZ, force = false) {
     const dx = focusX - lastStreamX;

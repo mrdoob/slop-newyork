@@ -1618,7 +1618,6 @@ function createCarWheelMaterial({ instanced = false, style = 0, wheelRadius = BO
   });
 
   const mat = new THREE.MeshStandardNodeMaterial();
-  mat.envMapIntensity = 1.35;
   mat.colorNode = colorFn();
   mat.roughnessNode = mix(float(0.78), mix(float(0.22), float(0.52), isPolice), isAlloy);
   mat.metalnessNode = mix(float(0.04), mix(float(0.84), float(0.22), isPolice), isAlloy);
@@ -1814,7 +1813,6 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const frontZone = spec.zFront - 0.58;
   const rearZone = spec.zRear + 0.58;
   const sillY = spec.sill[1][1];
-  const rearSill = spec.tail.sill[1];
   const doorMid = (spec.doors[0] + spec.doors[1]) / 2;
   const trunkBot = spec.rear.lid[1];
   const one = float(1.0);
@@ -2218,7 +2216,6 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const fasciaRear = (bCol, plateCol, badgeInk) => {
     const R = spec.rear;
     const back = smoothstep(0.12, 0.38, n.z.negate()).mul(smoothstep(0.85, 0.6, n.y));
-    const trim = trimFinish();
     const [lidW, lidBottom] = R.lid;
     const TL = tailLampMasks();
     const lidRev = R.reverse ? lidReverse() : null;
@@ -2602,7 +2599,6 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   });
 
   const mat = new THREE.MeshStandardNodeMaterial();
-  mat.envMapIntensity = 1.35;
   if (fixed) mat.userData.carState = stateUniform;
   const surface = surfaceFn();
   mat.colorNode = surface.get('color');
@@ -2617,7 +2613,6 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
 export {
   CAR_PARTS,
   BODY_SPECS,
-  carLayout,
   carBodyHalfWidthAt,
   carTipZ,
   buildCarSidePatch,

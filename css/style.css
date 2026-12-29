@@ -215,7 +215,7 @@ body::after {
   overflow: hidden;
 }
 
-/* Filled through every start-up stage by js/main.js, as compositor transitions that keep moving while a stage blocks
+/* Filled through every start-up stage by js/loading.js, as compositor transitions that keep moving while a stage blocks
    the main thread. Until that script runs, it fills the share of fetching the code and data (STAGE_MS.data) */
 .loader-fill {
   position: absolute;
@@ -786,7 +786,7 @@ body.hud-minimized .icon-show {
   padding: 5px;
 }
 
-/* The taxi-yellow pill glides to the selected mode (positioned by main.js) */
+/* The taxi-yellow pill glides to the selected mode (positioned by interface.js) */
 .mode-indicator {
   position: absolute;
   z-index: 0;

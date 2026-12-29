@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, Loop, Break, float, int, ivec2, vec2, vec3, vec4, uniform, texture, screenCoordinate, screenUV, getViewPosition, pmremTexture,
+  Fn, If, Loop, Break, float, int, ivec2, vec2, vec3, vec4, uniform, screenCoordinate, screenUV, getViewPosition, pmremTexture,
   unpackOctahedralToNormal, isBackgroundDepth, smoothstep, mix, max, floor, fract, fwidth, hash, rtt, reflect
 } from 'three/tsl';
 import { cityUniforms } from './tsl-materials.js';
