@@ -475,7 +475,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const state = attribute('busState', 'vec4');
     const vRow = varying(vertexStage(mod(floor(max(float(0.0), state.w.sub(1.0)).add(0.5)), 8.0)));
     const signUV = vec2(uv().x, uv().y.mul(0.095).add(0.015).add(float(7.0).sub(vRow).mul(0.125)));
-    busDestMat.colorNode = texture(busDestTex, signUV).rgb.mul(1.25);
+    busDestMat.colorNode = texture(busDestTex, signUV).bias(cityUniforms.uMipBias).rgb.mul(1.25);
   }
 
   const busWheelMat = createBusWheelMaterial();

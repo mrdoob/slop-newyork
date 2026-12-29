@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, pass, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
   specularColorBlended, ambientOcclusion, unpackOctahedralToNormal, builtinAOContext,
-  builtinIndirectSpecularContext, context, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
+  builtinIndirectSpecularContext, context, rtt, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { reprojectedBeauty } from 'three/addons/tsl/display/ReprojectedBeautyNode.js';
@@ -11,6 +11,7 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { createDeferredPasses } from './deferred.js';
 import { createPostProcessing } from './post-processing.js';
+import { cityUniforms } from './tsl-materials.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
 import { buildCityGrid } from './city-grid.js';
@@ -96,7 +97,9 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
-  renderer.setPixelRatio(1.0);
+  // ?retina draws every pixel of a high-density display, by upscaling further: the scene keeps its resolution
+  const PIXEL_RATIO = new URLSearchParams(window.location?.search).has('retina') ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+  renderer.setPixelRatio(PIXEL_RATIO);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
@@ -242,14 +245,15 @@ async function initApp() {
   markInit('culling');
 
   // 5. TSL RenderPipeline: G-buffer -> ambient occlusion & reflections -> deferred lighting -> scene (what stays forward) ->
-  //    FSR 1 upscaling -> bloom & filmic toning
+  //    bloom & filmic toning -> FSR 1 upscaling
   //    GTAO and SSR run on the G-buffer, before anything is lit, so the lighting itself applies both: the occlusion dims
   //    only the ambient light, and the reflections replace the part of the environment reflection that is on screen,
   //    shaded by the surface's own BRDF.
   await showLoadingStage('Setting up visual effects, map and interface...', 'ui');
-  // Everything up to the lit scene renders at 3/4 of the resolution (the scene with MSAA) and FidelityFX Super
+  // Everything before the upscaling renders at 3/4 of the resolution (the scene with MSAA) and FidelityFX Super
   // Resolution 1 reconstructs the full resolution, which cuts the GPU frame time by about a third.
-  const RENDER_SCALE = 0.75;
+  const RENDER_SCALE = 0.75 / PIXEL_RATIO;
+  cityUniforms.uMipBias.value = Math.log2(RENDER_SCALE);
 
   // SSR traces the glossy surfaces with metalness (the ones the materials make mirror their surroundings) and fades out
   // with distance and roughness, so it spends its rays on visible reflections.
@@ -328,7 +332,8 @@ async function initApp() {
   );
   scenePass.contextNode = context(lightingPass.contextNode, { invariant: true }); // on the G-buffer's very depth
 
-  const colorGrade = createPostProcessing(renderer, fsr1(scenePass.getTextureNode()).getTextureNode());
+  const colorGrade = createPostProcessing(renderer, scenePass.getTextureNode());
+  const upscaled = fsr1(rtt(colorGrade.outputNode, null, null, { depthBuffer: false, resolutionScale: RENDER_SCALE })).getTextureNode();
   // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first. The G-buffer goes
   // before GTAO, which would have it clear to white.
   const outputNode = Fn(() => {
@@ -337,9 +342,11 @@ async function initApp() {
     ssrPass.getTextureNode().toVar();
     if (edges) edges.toVar();
     litScene.toVar();
-    return colorGrade.outputNode;
+    scenePass.getTextureNode().toVar(); // sets it up before the G-buffer first renders, which clears their shared depth through it
+    return upscaled;
   })();
   const renderPipeline = new THREE.RenderPipeline(renderer, outputNode);
+  renderPipeline.outputColorTransform = false; // already in colorGrade
 
   // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
   const modeButtons = document.querySelectorAll('[data-mode]');

@@ -134,7 +134,7 @@ function bladeMaterial() {
   const face = step(0.5, abs(normalLocal.z));
   const printed = Fn(() => {
     const u = uv();
-    const letters = texture(atlas, vec2(sign.x.add(u.x).div(STOREFRONTS.length), u.y)).a;
+    const letters = texture(atlas, vec2(sign.x.add(u.x).div(STOREFRONTS.length), u.y)).bias(cityUniforms.uMipBias).a;
     return mix(signColor, inkOn(signColor), letters);
   })().toVar();
   material.colorNode = mix(color(0x1a1b1d), printed, face);

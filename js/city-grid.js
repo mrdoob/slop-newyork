@@ -602,7 +602,7 @@ function createWaterfrontPierMaterialsPart2(shared) {
   signTex.anisotropy = 4;
   // Lettering and the golf / sports-cage netting share this alpha-tested material: net panels (uv.x >= 2) discard on a
   // stable screen-space dither (~42% coverage) that reads as fine mesh at any distance, without a transparent pass
-  const tex = texture(signTex, uv());
+  const tex = texture(signTex, uv()).bias(cityUniforms.uMipBias);
   const isNet = step(1.5, uv().x);
   const sc = screenCoordinate;
   const dither = fract(fract(sc.x.mul(0.06711056).add(sc.y.mul(0.00583715))).mul(52.9829189));

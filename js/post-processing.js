@@ -13,12 +13,13 @@ import {
   pow,
   smoothstep,
   length,
+  renderOutput,
   screenUV,
   screenSize
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
-// Scene-linear color grading and lens bloom, composed in the existing final render pass.
+// Scene-linear color grading and lens bloom, tone mapped at the scene's resolution, ready for FSR 1.
 
 // Exposure and white balance belong to the camera, independently of the physical lighting presets.
 // Keep exposure restrained for ACES; stronger bloom stays selective so midtones retain their contrast.
@@ -32,9 +33,9 @@ const LOOKS = {
 };
 
 function createPostProcessing(renderer, sceneColor) {
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   // Exposure is applied before bloom so its threshold follows the image's exposed brightness.
-  // RenderPipeline performs ACES and the output color-space conversion exactly once, after this graph.
+  // ACES and the output color-space conversion end this graph, as FSR 1 needs display colors: its sharpening does nothing
+  // to those above 1.
   renderer.toneMappingExposure = 1.0;
 
   const exposure = uniform(1.0);
@@ -49,7 +50,7 @@ function createPostProcessing(renderer, sceneColor) {
   const bloomInput = vec4(exposed.mul(float(8.0).div(max(peak, 8.0))), 1.0);
   const bloomPass = bloom(bloomInput, 0.24, 0.40, 1.20);
   bloomPass.smoothWidth.value = 0.30;
-  bloomPass.setResolutionScale(0.35);
+  bloomPass.setResolutionScale(0.35 / renderer.getPixelRatio());
 
   const outputNode = Fn(() => {
     const color = exposed.add(bloomPass.rgb).toVar();
@@ -71,7 +72,7 @@ function createPostProcessing(renderer, sceneColor) {
     const aspect = screenSize.x.div(screenSize.y);
     const radius = length(screenUV.sub(0.5).mul(vec2(aspect, 1))).div(length(vec2(aspect, 1).mul(0.5)));
     const vignette = float(1).sub(smoothstep(0.35, 1.0, radius).mul(0.12));
-    return vec4(color.mul(vignette), 1.0);
+    return renderOutput(vec4(color.mul(vignette), 1.0), THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace);
   })();
 
   // The look shown, and a change of look under way (from what was shown to `to`, eased in and out)
