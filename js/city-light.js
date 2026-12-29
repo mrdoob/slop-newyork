@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, float, vec2, vec3, vec4, uniform, texture, texture3D, normalWorld, positionWorld, positionView, cameraViewMatrix, lightPosition,
+  Fn, float, ivec2, vec2, vec3, vec4, uniform, texture, texture3D, normalWorld, positionWorld, positionView, cameraViewMatrix, lightPosition,
   smoothstep, mix, max, dot, renderGroup, diffuseContribution
 } from 'three/tsl';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
@@ -67,6 +67,23 @@ function createHeightMap(colliders) {
       const i = Math.floor((x - minX) / CELL), j = Math.floor((z - minZ) / CELL);
       return i < 0 || j < 0 || i >= width || j >= depth ? 0 : data[j * width + i];
     }
+  };
+}
+
+function createHeightTexture(map) {
+  const data = new Uint16Array(map.data.length);
+  for (let i = 0; i < data.length; i++) if (map.data[i] > 0) data[i] = THREE.DataUtils.toHalfFloat(map.data[i]);
+  const heights = new THREE.DataTexture(data, map.width, map.depth, THREE.RedFormat, THREE.HalfFloatType);
+  heights.needsUpdate = true;
+  return heights;
+}
+
+/** The cell of a texture of the map's at world xz, 0 outside of it */
+function createLookUp(map) {
+  return (source, xz) => {
+    const at = ivec2(xz.sub(vec2(map.minX, map.minZ)).div(CELL).floor()).toConst();
+    const inside = at.x.greaterThanEqual(0).and(at.y.greaterThanEqual(0)).and(at.x.lessThan(map.width)).and(at.y.lessThan(map.depth));
+    return inside.select(texture(source).load(at.clamp(ivec2(0), ivec2(map.width - 1, map.depth - 1))).r, 0);
   };
 }
 
@@ -279,4 +296,4 @@ function createScreenLight(scene, map) {
   return screenLight;
 }
 
-export { createHeightMap, sweepShade, CitySunLightNode, setupDistantShadows, updateDistantShadows, createScreenLight };
+export { createHeightMap, createHeightTexture, createLookUp, sweepShade, CitySunLightNode, setupDistantShadows, updateDistantShadows, createScreenLight };

@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, Loop, Break, float, int, ivec2, vec2, vec3, vec4, uvec3, uniform, texture, texture3D, textureStore, instanceIndex, normalWorld, positionWorld,
+  Fn, If, Loop, Break, float, int, vec2, vec3, vec4, uvec3, uniform, texture, texture3D, textureStore, instanceIndex, normalWorld, positionWorld,
   smoothstep, mix, max, renderGroup
 } from 'three/tsl';
+import { createHeightTexture, createLookUp } from './city-light.js';
 import { canyonSkyAONode } from './tsl-materials.js';
 
 // The light of the day in the streets: how much of the sky each place sees, and the sunlight that the buildings and the
@@ -32,11 +33,7 @@ const levelAt = (y) => y.div(TOP).clamp(0, 1).sqrt().mul(LEVELS);
  * update(), which traces.
  */
 function createStreetLight(map, shade) {
-  const data = new Uint16Array(map.data.length);
-  for (let i = 0; i < data.length; i++) if (map.data[i] > 0) data[i] = THREE.DataUtils.toHalfFloat(map.data[i]);
-  const heights = new THREE.DataTexture(data, map.width, map.depth, THREE.RedFormat, THREE.HalfFloatType);
-  heights.needsUpdate = true;
-
+  const heights = createHeightTexture(map);
   // Mean (w) and direction (xyz), of the sky in the lower half and of the reflected sunlight in the upper one
   const volume = new THREE.Storage3DTexture(SIZE, LEVELS * 2, SIZE);
   volume.type = THREE.HalfFloatType;
@@ -50,13 +47,7 @@ function createStreetLight(map, shade) {
   const sunlight = uniform(new THREE.Color(0)).setGroup(renderGroup);
   const middle = uniform(new THREE.Vector2()).setGroup(renderGroup); // the camera's, m
 
-  const coordAt = (xz) => ivec2(xz.sub(vec2(map.minX, map.minZ)).div(map.cell).floor());
-  const inMap = (at) => at.x.greaterThanEqual(0).and(at.y.greaterThanEqual(0)).and(at.x.lessThan(map.width)).and(at.y.lessThan(map.depth));
-  const lookUp = (source, xz) => {
-    const at = coordAt(xz).toConst();
-    return inMap(at).select(texture(source).load(at.clamp(ivec2(0), ivec2(map.width - 1, map.depth - 1))).r, 0);
-  };
-
+  const lookUp = createLookUp(map);
   const trace = Fn(() => {
     const index = int(instanceIndex).toConst();
     const i = index.mod(SIZE).toConst(), j = index.div(SIZE).mod(LEVELS).toConst();
@@ -168,7 +159,7 @@ function createStreetLight(map, shade) {
     }
   }
 
-  return { visibility, bounce, update };
+  return { heights, visibility, bounce, update };
 }
 
 export { createStreetLight };
