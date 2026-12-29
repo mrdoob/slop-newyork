@@ -76,11 +76,11 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   }
   const notify = (text) => { if (!menuOpen) showHint([[null, text]], 2); };
 
+  // Touch has no keys to list
   function showControls() {
     if (menuOpen) return;
-    showHint(touchControls.available
-      ? [[null, 'Drag to look'], [null, 'Pinch to zoom']]
-      : [...controlHints[controllerManager.activeMode], ['Esc', 'Menu']], HINT_SECONDS);
+    if (touchControls.available) elHint?.classList.remove('visible');
+    else showHint([...controlHints[controllerManager.activeMode], ['Esc', 'Menu']], HINT_SECONDS);
   }
   touchControls.onAvailabilityChange = showControls;
 
