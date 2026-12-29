@@ -400,4 +400,4 @@ function updateSceneCulling(cameraPosition) {
   }
 }
 
-export { setupSceneCulling, updateSceneCulling, SHADOW_PROXY_LAYER, G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER };
+export { setupSceneCulling, updateSceneCulling, G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER };

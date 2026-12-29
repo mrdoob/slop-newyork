@@ -67,7 +67,6 @@ const SHORT = {
   lex: 'Lexington', 3: '3rd Ave', 2: '2nd Ave', 1: '1st Ave', york: 'York/Ave A', eastend: 'East End/Ave B',
   c: 'Ave C', d: 'Ave D', vanderbilt: 'Vanderbilt', university: 'University Pl', irving: 'Irving Pl'
 };
-const MINOR_AVENUES = new Set(['vanderbilt', 'university', 'irving', 'manhattan', 'st_nicholas', 'riverside', 'c', 'd']);
 const CP_SPLIT = new Set(['6', '7']); // avenues interrupted by Central Park (their Harlem continuations resume at 110th St)
 
 const ALL_AVENUES = GEO.avenues.map((a) => {
@@ -86,7 +85,6 @@ const ALL_AVENUES = GEO.avenues.map((a) => {
     maxZ: Math.max(...segs.map((s) => s.z1)),
     segs,
     hasMedian: a.id === 'park',
-    isSecondary: MINOR_AVENUES.has(a.id),
     splitByCentralPark: CP_SPLIT.has(a.id)
   };
 });
@@ -105,7 +103,7 @@ const coreAve = (id, name, extra = {}) => {
 };
 const AVENUES = [
   coreAve('8', '8th Ave'),
-  coreAve('7', '7th Ave / Broadway', { isTimesSquare: true }),
+  coreAve('7', '7th Ave / Broadway'),
   coreAve('6', '6th Ave'),
   coreAve('5', '5th Ave'),
   coreAve('park', 'Park Ave', { dir: 0, hasMedian: true, width: 33 }), // both roadways & the planted malls between them
@@ -183,26 +181,6 @@ function getIslandBoundsAtZ(z) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Broadway: the real centreline (north to south), its x at any z
-// ---------------------------------------------------------------------------------------------------------------------
-const BROADWAY_LINE = toPts(GEO.broadway);
-function getBroadwayX(z) {
-  const L = BROADWAY_LINE;
-  if (z <= L[0].z) return L[0].x;
-  if (z >= L[L.length - 1].z) return L[L.length - 1].x;
-  let lo = 0;
-  let hi = L.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (L[mid].z <= z) lo = mid;
-    else hi = mid;
-  }
-  const a = L[lo];
-  const b = L[hi];
-  return a.x + ((z - a.z) / Math.max(1e-6, b.z - a.z)) * (b.x - a.x);
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
 // Waterfront piers: the real piers (position, length, width, heading) with what the pier builder puts on them
 // ---------------------------------------------------------------------------------------------------------------------
 const PIER_KINDS = [
@@ -211,7 +189,7 @@ const PIER_KINDS = [
   ['Pier 92', 'Pier 92 · Cruise Terminal', 'cruise'],
   ['Pier 90', 'Pier 90 · Cruise Terminal', 'cruise', { cruiseShip: true }],
   ['Pier 88', 'Pier 88 · Cruise Terminal', 'cruise'],
-  ['Pier 86', 'Pier 86 · Intrepid Museum', 'intrepid', { isLandmarkPier: true }],
+  ['Pier 86', 'Pier 86 · Intrepid Museum', 'intrepid'],
   ['Pier 84', 'Pier 84 · Hudson River Pk', 'park'],
   ['Pier 83', 'Pier 83 · Circle Line', 'ferryPier', { circleLine: true }],
   ['Pier 81', 'Pier 81 · World Yacht', 'ferryPier', { ferries: 2, ferryLen: 24 }],
@@ -364,7 +342,6 @@ const OUTER_BRIDGES = [
 // streets (z & extent where they cross the island, for labels and the maps' search)
 // ---------------------------------------------------------------------------------------------------------------------
 const MAJOR_STREETS = new Set([125, 116, 110, 96, 86, 79, 72, 66, 59, 57, 42, 34, 23, 14]);
-const CP_TRANSVERSES = new Set([97, 86, 79, 65]);
 const STREET_SUFFIX = {
   125: ' (MLK Jr Blvd · Harlem)', 110: ' (Cathedral Pkwy · Central Park N)', 59: ' (Central Park South)', 42: ' (Times Sq · Grand Central)',
   34: ' (Herald Sq · Empire State)', 23: ' (Madison Sq · Flatiron)', 14: ' (Union Square)', 8: ' (St Marks Pl)', 4: ' (West 4th · Washington Sq)'
@@ -383,7 +360,6 @@ for (const s of GEO.streets) {
     short: `${ordinal(s.n)} St`,
     z: s.z,
     isMajor: MAJOR_STREETS.has(s.n),
-    isTransverse: CP_TRANSVERSES.has(s.n),
     dir: MAJOR_STREETS.has(s.n) ? 0 : main[2],
     width: main[3],
     westX,
@@ -628,11 +604,7 @@ function getBlockBounds(col, row) {
     cx: (minX + maxX) * 0.5,
     cz: (minZ + maxZ) * 0.5,
     width: maxX - minX,
-    depth: maxZ - minZ,
-    sidewalkMinX: westAve.x + westAve.width * 0.5,
-    sidewalkMaxX: eastAve.x - eastAve.width * 0.5,
-    sidewalkMinZ: northSt.z + northSt.width * 0.5,
-    sidewalkMaxZ: southSt.z - southSt.width * 0.5
+    depth: maxZ - minZ
   };
 }
 
@@ -727,8 +699,6 @@ export {
   CENTRAL_PARK_BOUNDS,
   getIslandBoundsAtZ,
   MANHATTAN_COASTLINE,
-  getBroadwayX,
-  BROADWAY_LINE,
   WATERFRONT_PIERS,
   ROOSEVELT_ISLAND_POLYGON,
   GOVERNORS_ISLAND_POLYGON,
@@ -761,7 +731,6 @@ export {
   SIGNAL_TIMING,
   streetZ,
   avenueX,
-  districtAt,
   blockAt,
   nearestRoads,
   getBlockBounds,

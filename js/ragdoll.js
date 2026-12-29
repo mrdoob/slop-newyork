@@ -554,8 +554,7 @@ class Ragdoll {
   // neck's tilt and the ankles' range
   solveLimits() {
     const x = this.x;
-    const HL = P.HIP_L * 3, HR = P.HIP_R * 3, S = P.SPINE * 3, N = P.NECK * 3, H = P.HEAD * 3;
-    const SL = P.SHOULDER_L * 3, SR = P.SHOULDER_R * 3;
+    const HL = P.HIP_L * 3, HR = P.HIP_R * 3, S = P.SPINE * 3, N = P.NECK * 3;
     const mx = (x[HL] + x[HR]) * 0.5, my = (x[HL + 1] + x[HR + 1]) * 0.5, mz = (x[HL + 2] + x[HR + 2]) * 0.5;
     // pelvis frame: x to the left, y up the spine, z forward
     frameYX(_f, x[S] - mx, x[S + 1] - my, x[S + 2] - mz, x[HL] - x[HR], x[HL + 1] - x[HR + 1], x[HL + 2] - x[HR + 2]);
@@ -895,7 +894,7 @@ function vehicleShape(geometry, { cell = 0.08, wheels = [] } = {}) {
   for (let rw = 0; rw < nz; rw++) {
     for (let c = 0; c < nx; c++) {
       if (top[rw * nx + c] === -Infinity) continue;
-      const x = minX + c * cell, z = minZ + rw * cell;
+      const x = minX + c * cell;
       half[rw] = Math.max(half[rw], Math.abs(x));
     }
   }

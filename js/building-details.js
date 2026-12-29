@@ -64,7 +64,9 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
   if (!edges.length || b.height < 6) return streetReserves;
 
   function blocked(x, z, w, d, cs, sn, roof = false) {
-    return neighbours.some((r) => (!roof || (r.polygons !== b.polygons && (r.height ?? Infinity) > roofY - 0.1))
+    // The bounds of the box, a little enlarged, spare most neighbours the exact test
+    const hx = (w * Math.abs(cs) + d * Math.abs(sn)) / 2 + 0.01, hz = (w * Math.abs(sn) + d * Math.abs(cs)) / 2 + 0.01;
+    return neighbours.some((r) => r.x0 < x + hx && r.x1 > x - hx && r.z0 < z + hz && r.z1 > z - hz && (!roof || (r.polygons !== b.polygons && (r.height ?? Infinity) > roofY - 0.1))
       && r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
   }
 

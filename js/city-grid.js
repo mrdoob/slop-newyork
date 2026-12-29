@@ -27,7 +27,6 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   ISLAND_BOUNDS,
-  CENTRAL_PARK_BOUNDS,
   getIslandBoundsAtZ,
   MANHATTAN_COASTLINE,
   WATERFRONT_PIERS,
@@ -861,7 +860,7 @@ function buildWaterfrontPiers(group) {
   };
 
   // Pier 25 (Tribeca): artificial-turf field in a fenced cage, beach volleyball, mini golf, schooner alongside
-  kinds.fields = (F, p) => {
+  kinds.fields = (F) => {
     const { L, hw } = F;
     deck(F, F.u0, L, -hw, hw, { lamps: 18, surface: 7 });
     const f1 = L * 0.56;
@@ -908,7 +907,7 @@ function buildWaterfrontPiers(group) {
   };
 
   // Pier 99: DSNY marine transfer station (tall tipping hall, truck ramp, container barge alongside)
-  kinds.sanitation = (F, p) => {
+  kinds.sanitation = (F) => {
     const { L, hw } = F;
     deck(F, F.u0, L, -hw, hw, { lamps: false });
     const a = L * 0.32;
@@ -1906,7 +1905,6 @@ function buildCityGrid(scene) {
   centralParkClearings = {
     polygons: [...cpLawnPolys, ...cpWaterPolys],
     drives: [...cpDrives, ...cpTransverses],
-    transverseZ: [],
     rects: [
       { minX: mallX - 19, maxX: mallX + 19, minZ: mallZ0, maxZ: mallZ0 + MALL_LEN }, // The Mall & Literary Walk
       { minX: beth.x - 24, maxX: beth.x + 28, minZ: beth.z - 12, maxZ: beth.z + 30 }, // Bethesda Terrace & fountain
@@ -3410,6 +3408,5 @@ export {
   parkTreeSites,
   parkLampSites,
   pavedPlazaRects,
-  sidewalkBlocks,
-  fdrViaduct
+  sidewalkBlocks
 };

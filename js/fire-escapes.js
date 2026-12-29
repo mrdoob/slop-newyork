@@ -6,6 +6,7 @@ import {
   abs, floor, fract, mod, round, step, fwidth, max, min, mix, clamp
 } from 'three/tsl';
 import { filteredPulse, withPreviousPosition } from './tsl-materials.js';
+import { flagRange } from './batching.js';
 
 const MAX_ESCAPES = 2400;
 const MAX_LANDINGS = 7; // (buildings.js addSurveyedFireEscapes)
@@ -78,13 +79,6 @@ export function escapeGeometry() {
     }
   }
   return mergeGeometries(planes);
-}
-
-function flagRange(attribute, count) {
-  if (!count) return;
-  attribute.clearUpdateRanges();
-  attribute.addUpdateRange(0, count * attribute.itemSize);
-  attribute.needsUpdate = true;
 }
 
 export function createFireEscapeMaterial() {
@@ -233,7 +227,6 @@ export function createFireEscapes(group) {
     geo.boundingBox = baseGeometry.boundingBox;
     geo.boundingSphere = baseGeometry.boundingSphere;
     const sizes = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
-    sizes.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('escapeSize', sizes);
 
     const mesh = new THREE.InstancedMesh(geo, material, capacity);

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, pass, texture, sample, normalView, positionViewDirection, metalness, roughness,
+  Fn, If, texture, sample, normalView, positionViewDirection, metalness, roughness,
   specularColorBlended, ambientOcclusion, unpackOctahedralToNormal, builtinAOContext,
   builtinIndirectSpecularContext, builtinIndirectDiffuseContext, context, rtt, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';

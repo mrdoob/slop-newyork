@@ -430,7 +430,10 @@ const {
     'three/webgpu': threeStub,
     'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries },
     'three/tsl': tslStub,
-    './tsl-materials.js': { filteredPulse: filteredPulseStub, withPreviousPosition: (position) => position }
+    './tsl-materials.js': { filteredPulse: filteredPulseStub, withPreviousPosition: (position) => position },
+    './batching.js': loadModule(readFileSync(join(__dirname, '../js/batching.js'), 'utf8'), {
+      imports: { 'three/webgpu': {}, 'three/addons/utils/BufferGeometryUtils.js': {} }
+    })
   },
   filename: 'js/fire-escapes.js'
 });
