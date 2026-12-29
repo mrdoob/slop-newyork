@@ -1621,7 +1621,7 @@ class TreeNodeMaterial extends THREE.MeshStandardNodeMaterial {
   }
 }
 
-// Marks `position` (a positionNode's result) as also last frame's, for the velocity the pre-pass writes: three.js starts
+// Marks `position` (a positionNode's result) as also last frame's, for the velocity the G-buffer holds: three.js starts
 // from the raw geometry otherwise, which sends the reflections of these surfaces looking far from where they were.
 // Their own movement within a frame (sway, a person's step) is too small to matter there.
 const withPreviousPosition = Fn(([position], builder) => {
