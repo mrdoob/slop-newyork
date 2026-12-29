@@ -4,9 +4,10 @@ import {
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createFacadeBoxes,
-  createChryslerCrownMaterial,
-  createBillboardMaterial
+  createChryslerCrownMaterial
 } from './tsl-materials.js';
+import { BillboardBuilder, coverWall, RIBBON_HEIGHT } from './billboards.js';
+import { mulberry32 } from './random.js';
 import { batchStaticGroupMeshes } from './batching.js';
 
 let bryantParkLawn;
@@ -718,24 +719,6 @@ function buildLandmarks(scene) {
     otsTower.receiveShadow = true;
     tsGroup.add(otsTower);
 
-    for (let s = 0; s < 5; s++) {
-      const panelH = 17.5;
-      const panelY = 14 + s * 19.5;
-      const screenW = new THREE.Mesh(new THREE.PlaneGeometry(otsD - 2, panelH), createBillboardMaterial(s));
-      screenW.rotation.y = -Math.PI * 0.5;
-      screenW.position.set(otsX - otsW * 0.5 - 0.25, panelY, 14);
-      tsGroup.add(screenW);
-
-      const screenS = new THREE.Mesh(new THREE.PlaneGeometry(otsW - 2, panelH), createBillboardMaterial(s + 1));
-      screenS.position.set(otsX, panelY, 14 + otsD * 0.5 + 0.25);
-      tsGroup.add(screenS);
-
-      const screenN = new THREE.Mesh(new THREE.PlaneGeometry(otsW - 2, panelH), createBillboardMaterial(s + 3));
-      screenN.rotation.y = Math.PI;
-      screenN.position.set(otsX, panelY, 14 - otsD * 0.5 - 0.25);
-      tsGroup.add(screenN);
-    }
-
     const ballMast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 26, 8), stainlessSteelMat);
     ballMast.position.set(otsX, otsH + 13, 14);
     tsGroup.add(ballMast);
@@ -751,6 +734,22 @@ function buildLandmarks(scene) {
     group.add(tsGroup);
     colliders.push({ minX: b.cx + otsX - 9, maxX: b.cx + otsX + 9, minZ: b.cz + 1, maxZ: b.cz + 27, maxY: otsH });
     fitToSite([tsGroup], site('One Times Square'), c0, { height: 120 });
+
+    // Screens up three of its sides, over a news ribbon that runs all the way round
+    tsGroup.updateMatrixWorld(true);
+    const tower = new THREE.Box3().setFromObject(otsTower);
+    const size = tower.getSize(new THREE.Vector3()), middle = tower.getCenter(new THREE.Vector3());
+    const builder = new BillboardBuilder();
+    const random = mulberry32(1928); // the year of its first ribbon
+    let along = 0;
+    for (const [nx, nz] of [[0, -1], [-1, 0], [0, 1], [1, 0]]) { // in the order in which the text is read
+      const at = { x: middle.x + nx * size.x / 2, z: middle.z + nz * size.z / 2, nx, nz };
+      const width = nx ? size.z : size.x;
+      builder.addRibbon({ ...at, y: 9 }, width + 0.9, 0, along);
+      along += width + 0.9;
+      if (nx < 1) coverWall(builder, at, width, 9.6 + RIBBON_HEIGHT / 2, tower.max.y - 6, random, false);
+    }
+    group.add(builder.build('OneTimesSquare'));
   }
 
   // =========================================================================

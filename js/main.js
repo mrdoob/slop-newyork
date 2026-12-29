@@ -11,7 +11,8 @@ import { ThirdPersonControllerManager } from './controllers.js';
 import { CameraSystem } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { createStreetLight } from './street-light.js';
-import { createHeightMap, setupDistantShadows, createScreenLight } from './city-light.js';
+import { createHeightMap, setupDistantShadows, createScreenLight, SCREEN_LIGHT_PARTS } from './city-light.js';
+import { collectScreens, createBillboardPlayer, channelLight, CHANNEL_COUNT } from './billboards.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromGBuffer } from './occlusion-culling.js';
 import { CityAudioSystem } from './audio-system.js';
@@ -77,7 +78,9 @@ async function initApp() {
   const heightMap = createHeightMap(allColliders);
   const shade = setupDistantShadows(heightMap);
   const streetLight = createStreetLight(heightMap, shade);
-  createScreenLight(scene, heightMap);
+  const screens = collectScreens(scene);
+  const screenLight = createScreenLight(scene, heightMap, screens, CHANNEL_COUNT, channelLight);
+  const billboards = createBillboardPlayer(screens);
   loading.mark('cityLight');
 
   await loading.show('Placing trees, streetlights and street furniture...', 'streetDetails');
@@ -175,6 +178,8 @@ async function initApp() {
   const ui = createInterface({ controllerManager, cameraSystem, lightingSystem, colorGrade, audioSystem, allBlocks: cityBlocks.allBlocks });
   loading.mark('ui');
 
+  billboards.warmUp(renderer);
+  screenLight?.update(renderer, SCREEN_LIGHT_PARTS);
   await precompileShaders({ renderer, scene, camera, rendering, loading });
   loading.mark('compile');
   await loading.show('Preparing shadows and the first frame...', 'warmup');
@@ -215,6 +220,7 @@ async function initApp() {
     if (streetDetails.update) streetDetails.update(camera);
     lightingSystem.update(cameraSystem.currentPos);
     streetLight.update(renderer, cameraSystem.currentPos, lightingSystem.sunLight);
+    if (billboards.update(renderer, camera, elapsed)) screenLight?.update(renderer);
     colorGrade.update(dt);
     ui.update(rawDt);
     audioSystem.update(dt, elapsed, camera, lightingSystem.activePresetId === 'midnight');
