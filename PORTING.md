@@ -67,6 +67,7 @@ These modules know nothing about New York:
 - People: `pedestrians.js` (characters and animation), `controllers.js` (walking, driving, cycling, flying)
 - Buildings: `building-footprints.js`, `building-collision.js`, `building-details.js`, `fire-escapes.js`
 - Trees: `trees.js`
+- Advertising screens: `billboards.js` (layout, LED walls, news ribbons), `billboard-ads.js` (the ads that they play)
 - Input and audio: `cameras.js`, `touch-controls.js`, `gamepad-controls.js`, `audio-*.js`
 
 A few of these have small New York touches: `controllers.js`, `cameras.js` and `street-details.js` import
@@ -79,13 +80,13 @@ These work for any city once their inputs exist:
 
 - `buildings.js`: builds every surveyed building from `building-geodata.js` and streams roof details, cornices, fire
   escapes, awnings and signs around the player. It also keeps a list of landmark lots clear (`LANDMARK_RESERVE`) and
-  adds Times Square billboards; both are skipped gracefully if the sites are missing.
+  hangs screens around Times Square; both are skipped gracefully if the sites are missing.
 - `road-network.js`, `traffic.js`, `road-paint.js`: the drivable road graph, traffic and road markings, derived from
   the layout `city-grid.js` builds. Traffic drives on the right (the lane offsets in `road-network.js`).
 - `pedestrian-system.js`, `pedestrian-routes.js`: crowds on the generated sidewalks and crosswalks.
 - `street-details.js`, `street-props.js`, `tree-placements.js`, `subway-entrances.js`: street furniture, signals,
   trees fitted to the curbs, subway stairs.
-- `nyc-map.js`: the minimap and full map, drawn from the same geography.
+- `nyc-map.js`: the menu's map, drawn from the same geography. `compass.js`: the landmarks' bearings.
 
 ### New York through and through
 

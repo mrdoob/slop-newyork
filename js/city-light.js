@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, float, ivec2, vec2, vec3, vec4, uniform, texture, texture3D, normalWorld, positionWorld, positionView, cameraViewMatrix, lightPosition,
+  Fn, If, float, int, ivec2, ivec3, uvec3, vec2, vec3, vec4, uniform, texture, texture3D, textureStore, instanceIndex, normalWorld, positionWorld, positionView, cameraViewMatrix, lightPosition,
   smoothstep, mix, max, dot, renderGroup, diffuseContribution
 } from 'three/tsl';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
@@ -23,11 +23,12 @@ const SCREEN_TOP = 80; // m
 // The screens are drawn as bright as the picture can show, far dimmer than real ones are next to street lights. What they
 // cast is not bound by that.
 const SCREEN_GAIN = 4;
+const SCREEN_LIGHT_PARTS = 4; // frames in which the whole volume follows the pictures
 const PATCH = 9; // m, the largest piece of screen that shines from its centre
 
-/** The tallest building over every cell, from the buildings' colliders */
+/** The tallest building over every cell, from the buildings' colliders or, of those that have any, their `tiers` */
 function createHeightMap(colliders) {
-  const buildings = colliders.filter((c) => c.maxY > 4 && !((c.minY ?? 0) > 1));
+  const buildings = colliders.filter((c) => c.maxY > 4 && !((c.minY ?? 0) > 1)).flatMap((c) => c.tiers ?? c);
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   for (const c of buildings) {
     minX = Math.min(minX, c.minX); maxX = Math.max(maxX, c.maxX);
@@ -209,36 +210,32 @@ class ScreenLightNode extends THREE.AnalyticLightNode {
   }
 }
 
-/** Bakes the light of every screen (a quad of a material with userData.screenLight, the mean radiance of its picture) */
-function createScreenLight(scene, map) {
+/**
+ * The light of the advertising screens. What each of their `channels` casts on every place is baked, for a picture of
+ * radiance 1; update() then adds them up by the colour of what each is showing (`radianceOf(channel)`), so the street
+ * changes with the pictures. `screens`: { corners, normal, channel }, from collectScreens() (billboards.js).
+ */
+function createScreenLight(scene, map, screens, channels, radianceOf) {
   const patches = [];
   const box = new THREE.Box3();
-  const corners = [0, 1, 2, 3].map(() => new THREE.Vector3());
-  scene.updateMatrixWorld(true);
-  scene.traverse((mesh) => {
-    const radiance = mesh.material?.userData?.screenLight;
-    if (!radiance) return;
-    const { position, normal } = mesh.geometry.attributes;
-    for (let q = 0; q + 3 < position.count; q += 4) {
-      corners.forEach((corner, i) => corner.fromBufferAttribute(position, q + i).applyMatrix4(mesh.matrixWorld));
-      const n = new THREE.Vector3().fromBufferAttribute(normal, q).transformDirection(mesh.matrixWorld);
-      const right = corners[1].clone().sub(corners[0]), down = corners[2].clone().sub(corners[0]);
-      const nx = Math.ceil(right.length() / PATCH), ny = Math.ceil(down.length() / PATCH);
-      const area = right.length() * down.length() / (nx * ny);
-      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
-        const center = corners[0].clone().addScaledVector(right, (i + 0.5) / nx).addScaledVector(down, (j + 0.5) / ny);
-        box.expandByPoint(center);
-        patches.push({ x: center.x, y: center.y, z: center.z, nx: n.x, ny: n.y, nz: n.z, area, r: radiance.r, g: radiance.g, b: radiance.b });
-      }
+  for (const { corners, normal: n, channel } of screens) {
+    const right = corners[1].clone().sub(corners[0]), down = corners[2].clone().sub(corners[0]);
+    const nx = Math.ceil(right.length() / PATCH), ny = Math.ceil(down.length() / PATCH);
+    const area = right.length() * down.length() / (nx * ny);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const center = corners[0].clone().addScaledVector(right, (i + 0.5) / nx).addScaledVector(down, (j + 0.5) / ny);
+      box.expandByPoint(center);
+      patches.push({ x: center.x, y: center.y, z: center.z, nx: n.x, ny: n.y, nz: n.z, area, channel });
     }
-  });
+  }
   if (!patches.length) return null;
 
   const min = new THREE.Vector3(box.min.x - SCREEN_MARGIN, 0, box.min.z - SCREEN_MARGIN);
   const w = Math.ceil((box.max.x + SCREEN_MARGIN - min.x) / SCREEN_CELL);
   const d = Math.ceil((box.max.z + SCREEN_MARGIN - min.z) / SCREEN_CELL);
   const h = Math.ceil(SCREEN_TOP / SCREEN_CELL);
-  const light = new Float32Array(w * h * d * 12);
+  const stride = channels * 4;
+  const light = new Float32Array(w * h * d * stride);
   const inside = new Uint8Array(w * h * d);
   for (let k = 0; k < d; k++) for (let i = 0; i < w; i++) {
     const x = min.x + (i + 0.5) * SCREEN_CELL, z = min.z + (k + 0.5) * SCREEN_CELL;
@@ -251,7 +248,7 @@ function createScreenLight(scene, map) {
         inside[cell] = 1;
         continue;
       }
-      const o = cell * 12;
+      const o = cell * stride;
       for (const p of near) {
         const dx = p.x - x, dy = p.y - y, dz = p.z - z;
         const d2 = dx * dx + dy * dy + dz * dz;
@@ -268,13 +265,11 @@ function createScreenLight(scene, map) {
         if (blocked) continue;
         // The irradiance of a light from one direction, as a mean and a direction: 3/4 facing it, none facing away
         const a = flux * 0.25, b = flux * 0.5 / distance;
-        const rgb = [p.r, p.g, p.b];
-        for (let c = 0; c < 3; c++) {
-          light[o + c * 4] += rgb[c] * dx * b;
-          light[o + c * 4 + 1] += rgb[c] * dy * b;
-          light[o + c * 4 + 2] += rgb[c] * dz * b;
-          light[o + c * 4 + 3] += rgb[c] * a;
-        }
+        const c = o + p.channel * 4;
+        light[c] += dx * b;
+        light[c + 1] += dy * b;
+        light[c + 2] += dz * b;
+        light[c + 3] += a;
       }
     }
   }
@@ -283,22 +278,49 @@ function createScreenLight(scene, map) {
     const cell = i + w * (j + h * k);
     if (!inside[cell]) continue;
     const open = [cell - 1, cell + 1, cell - w * h, cell + w * h].filter((n) => !inside[n]);
-    for (const n of open) for (let c = 0; c < 12; c++) light[cell * 12 + c] += light[n * 12 + c] / open.length;
+    for (const n of open) for (let c = 0; c < stride; c++) light[cell * stride + c] += light[n * stride + c] / open.length;
   }
+  // Of every channel a volume, one behind the other in a single texture
   const cells = w * h * d;
-  const data = new Uint16Array(cells * 12);
-  for (let i = 0; i < cells; i++) for (let c = 0; c < 12; c++) {
-    data[(Math.floor(c / 4) * cells + i) * 4 + c % 4] = THREE.DataUtils.toHalfFloat(light[i * 12 + c]);
+  const data = new Uint16Array(cells * stride);
+  for (let i = 0; i < cells; i++) for (let c = 0; c < stride; c++) {
+    data[(Math.floor(c / 4) * cells + i) * 4 + c % 4] = THREE.DataUtils.toHalfFloat(light[i * stride + c]);
   }
-  const volume = new THREE.Data3DTexture(data, w, h, d * 3);
-  volume.format = THREE.RGBAFormat;
+  const cast = new THREE.Data3DTexture(data, w, h, d * channels);
+  cast.format = THREE.RGBAFormat;
+  cast.type = THREE.HalfFloatType;
+  cast.needsUpdate = true;
+  const volume = new THREE.Storage3DTexture(w, h, d * 3);
   volume.type = THREE.HalfFloatType;
-  volume.minFilter = volume.magFilter = THREE.LinearFilter;
-  volume.needsUpdate = true;
+
+  // A part of the volume at a time, slice by slice
+  const slices = Math.ceil(d / SCREEN_LIGHT_PARTS);
+  const part = uniform(0, 'int');
+  const addUp = Fn(() => {
+    const index = int(instanceIndex).toConst();
+    const slice = index.div(w * h).add(part.mul(slices)).toConst();
+    If(slice.lessThan(d), () => {
+      const at = ivec3(index.mod(w), index.div(w).mod(h), slice).toConst();
+      const sums = [0, 1, 2].map(() => vec4(0).toVar());
+      for (let channel = 0; channel < channels; channel++) {
+        const light = texture3D(cast).load(at.add(ivec3(0, 0, channel * d))).toConst();
+        const radiance = radianceOf(channel).toConst();
+        sums.forEach((sum, c) => sum.addAssign(light.mul([radiance.r, radiance.g, radiance.b][c])));
+      }
+      sums.forEach((sum, c) => textureStore(volume, uvec3(at.add(ivec3(0, 0, c * d))), sum));
+    });
+  })().compute(w * h * slices);
   ScreenLight.registerNode(ScreenLightNode);
   const screenLight = new ScreenLight(volume, min, new THREE.Vector3(w, h, d).multiplyScalar(SCREEN_CELL));
   scene.add(screenLight);
+  /** Per frame while the light can be seen. `parts`: how many of the SCREEN_LIGHT_PARTS to bring up to date. */
+  screenLight.update = (renderer, parts = 1) => {
+    for (let i = 0; i < parts; i++) {
+      part.value = (part.value + 1) % SCREEN_LIGHT_PARTS;
+      renderer.compute(addUp);
+    }
+  };
   return screenLight;
 }
 
-export { createHeightMap, createHeightTexture, createLookUp, sweepShade, CitySunLightNode, setupDistantShadows, updateDistantShadows, createScreenLight };
+export { createHeightMap, createHeightTexture, createLookUp, sweepShade, CitySunLightNode, setupDistantShadows, updateDistantShadows, createScreenLight, SCREEN_LIGHT_PARTS };

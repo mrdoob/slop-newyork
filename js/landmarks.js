@@ -1,12 +1,15 @@
 import * as THREE from 'three/webgpu';
 import { getBlockBounds, LANDMARK_SITES, BLOCKS } from './city-config.js';
 import {
+  createWeatheredStoneMaterial,
+  createParkLawnMaterial,
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createFacadeBoxes,
-  createChryslerCrownMaterial,
-  createBillboardMaterial
+  createChryslerCrownMaterial
 } from './tsl-materials.js';
+import { BillboardBuilder, coverWall, RIBBON_HEIGHT } from './billboards.js';
+import { mulberry32 } from './random.js';
 import { batchStaticGroupMeshes } from './batching.js';
 
 let bryantParkLawn;
@@ -18,11 +21,7 @@ function buildLandmarks(scene) {
   group.name = 'ManhattanLandmarks';
   const colliders = [];
 
-  const limestoneTrimMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xdad0bc,
-    roughness: 0.68,
-    metalness: 0.12
-  });
+  const limestoneTrimMat = createWeatheredStoneMaterial(0xd3c9b6, { roughness: 0.72 });
   const stainlessSteelMat = new THREE.MeshStandardNodeMaterial({
     color: 0xe2ebf4,
     metalness: 0.88,
@@ -69,7 +68,7 @@ function buildLandmarks(scene) {
   const metlifeSignMat = new THREE.MeshBasicNodeMaterial({ map: metlifeSignTex });
 
   // Shared canonical landmark facade TSL materials (avoids compiling 13 separate WGSL pipelines)
-  const LIMESTONE_CROWN = {
+  const LIMESTONE = {
     stoneColor: 0xdad0bc,
     trimColor: 0xa89e8a,
     windowGlassColor: 0x1a2836,
@@ -77,8 +76,6 @@ function buildLandmarks(scene) {
     floorHeight: 3.6,
     litProbability: 0.58,
     warmth: 0.82,
-    crownGlowHeight: 185.0,
-    crownGlowColor: 0xffd584,
     seed: 19.31
   };
   const MARBLE_STONE = {
@@ -89,7 +86,6 @@ function buildLandmarks(scene) {
     floorHeight: 3.6,
     litProbability: 0.60,
     warmth: 0.82,
-    crownGlowHeight: 152.0,
     seed: 30.19
   };
   const SILVER_CURTAIN = {
@@ -112,13 +108,13 @@ function buildLandmarks(scene) {
     reflectivity: 0.88,
     seed: 58.2
   };
-  const landmarkLimestoneCrownMat = createPreWarBuildingMaterial(LIMESTONE_CROWN);
+  const landmarkLimestoneMat = createPreWarBuildingMaterial(LIMESTONE);
   const landmarkMarbleStoneMat = createPreWarBuildingMaterial(MARBLE_STONE);
   const landmarkSilverCurtainMat = createCurtainWallMaterial(SILVER_CURTAIN);
   const landmarkBronzeCurtainMat = createCurtainWallMaterial(BRONZE_CURTAIN);
   // Their box-local twins: box-shaped parts are re-emitted as facade boxes at the end (see below)
   const boxLocalTwins = new Map([
-    [landmarkLimestoneCrownMat, createPreWarBuildingMaterial({ ...LIMESTONE_CROWN, boxLocal: true })],
+    [landmarkLimestoneMat, createPreWarBuildingMaterial({ ...LIMESTONE, boxLocal: true })],
     [landmarkMarbleStoneMat, createPreWarBuildingMaterial({ ...MARBLE_STONE, boxLocal: true })],
     [landmarkSilverCurtainMat, createCurtainWallMaterial({ ...SILVER_CURTAIN, boxLocal: true })],
     [landmarkBronzeCurtainMat, createCurtainWallMaterial({ ...BRONZE_CURTAIN, boxLocal: true })]
@@ -129,7 +125,20 @@ function buildLandmarks(scene) {
   // OpenStreetMap outline's grid-aligned box): scaled up to its real height (as wide as the real outline allows, about
   // the model's centre) and moved so its centre stands on the outline's centre. Its colliders follow.
   // -------------------------------------------------------------------------------------------------------------------
-  function fitToSite(objs, site, c0, { height, horizontal, stretch = false, offset = [0, 0] } = {}) {
+  function tiersOf(objs) {
+    const tiers = [];
+    for (const o of objs) {
+      o.updateMatrixWorld(true);
+      o.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        const { min, max } = new THREE.Box3().setFromObject(mesh);
+        // Without the railings, fins & spires
+        if (Math.min(max.x - min.x, max.z - min.z) > 8) tiers.push({ minX: min.x, maxX: max.x, minZ: min.z, maxZ: max.z, maxY: max.y });
+      });
+    }
+    return tiers;
+  }
+  function fitToSite(objs, site, c0, { height, horizontal, stretch = false, setbacks = false, offset = [0, 0] } = {}) {
     if (!site) return;
     const box = new THREE.Box3();
     for (const o of objs) {
@@ -168,6 +177,8 @@ function buildLandmarks(scene) {
       k.maxZ = Math.max(z0, z1);
       k.maxY *= sy;
     }
+    // The collider is one box around it all. The light needs to know where the tower steps back (see createHeightMap)
+    if (setbacks) colliders[c0].tiers = tiersOf(objs);
   }
   const site = (name) => LANDMARK_SITES[name];
   // A site spanning several real outlines (Grand Central + the MetLife Building over it)
@@ -196,7 +207,7 @@ function buildLandmarks(scene) {
     const esb = new THREE.Group();
     esb.position.set(b.cx, 0, b.cz);
 
-    const esbMat = landmarkLimestoneCrownMat;
+    const esbMat = landmarkLimestoneMat;
 
     const podium = new THREE.Mesh(new THREE.BoxGeometry(68, 22, 50), esbMat);
     podium.position.y = 11;
@@ -307,7 +318,7 @@ function buildLandmarks(scene) {
       maxZ: b.cz + 25,
       maxY: 245
     });
-    fitToSite([esb], site('Empire State Building'), c0, { height: 443 });
+    fitToSite([esb], site('Empire State Building'), c0, { height: 443, setbacks: true });
   }
 
   // =========================================================================
@@ -396,7 +407,7 @@ function buildLandmarks(scene) {
       maxZ: b.cz + 28,
       maxY: 225
     });
-    fitToSite([chrysler], site('Chrysler Building'), c0, { height: 319 });
+    fitToSite([chrysler], site('Chrysler Building'), c0, { height: 319, setbacks: true });
   }
 
   // =========================================================================
@@ -454,7 +465,7 @@ function buildLandmarks(scene) {
       maxY: 260
     });
 
-    fitToSite([vanderbilt], site('One Vanderbilt'), c0, { height: 427 });
+    fitToSite([vanderbilt], site('One Vanderbilt'), c0, { height: 427, setbacks: true });
   }
 
   // =========================================================================
@@ -652,12 +663,7 @@ function buildLandmarks(scene) {
     lawnWall.receiveShadow = true;
     bpGroup.add(lawnWall);
 
-    const lawnGrassMat = new THREE.MeshStandardNodeMaterial({
-      color: 0x388c42,
-      emissive: 0x081e0b,
-      roughness: 0.80
-    });
-    const lawn = new THREE.Mesh(new THREE.BoxGeometry(38, 0.28, 48), lawnGrassMat);
+    const lawn = new THREE.Mesh(new THREE.BoxGeometry(38, 0.28, 48), createParkLawnMaterial(true));
     lawn.position.set(-13, 0.92, 0);
     lawn.receiveShadow = true;
     bpGroup.add(lawn);
@@ -718,24 +724,6 @@ function buildLandmarks(scene) {
     otsTower.receiveShadow = true;
     tsGroup.add(otsTower);
 
-    for (let s = 0; s < 5; s++) {
-      const panelH = 17.5;
-      const panelY = 14 + s * 19.5;
-      const screenW = new THREE.Mesh(new THREE.PlaneGeometry(otsD - 2, panelH), createBillboardMaterial(s));
-      screenW.rotation.y = -Math.PI * 0.5;
-      screenW.position.set(otsX - otsW * 0.5 - 0.25, panelY, 14);
-      tsGroup.add(screenW);
-
-      const screenS = new THREE.Mesh(new THREE.PlaneGeometry(otsW - 2, panelH), createBillboardMaterial(s + 1));
-      screenS.position.set(otsX, panelY, 14 + otsD * 0.5 + 0.25);
-      tsGroup.add(screenS);
-
-      const screenN = new THREE.Mesh(new THREE.PlaneGeometry(otsW - 2, panelH), createBillboardMaterial(s + 3));
-      screenN.rotation.y = Math.PI;
-      screenN.position.set(otsX, panelY, 14 - otsD * 0.5 - 0.25);
-      tsGroup.add(screenN);
-    }
-
     const ballMast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 26, 8), stainlessSteelMat);
     ballMast.position.set(otsX, otsH + 13, 14);
     tsGroup.add(ballMast);
@@ -751,6 +739,22 @@ function buildLandmarks(scene) {
     group.add(tsGroup);
     colliders.push({ minX: b.cx + otsX - 9, maxX: b.cx + otsX + 9, minZ: b.cz + 1, maxZ: b.cz + 27, maxY: otsH });
     fitToSite([tsGroup], site('One Times Square'), c0, { height: 120 });
+
+    // Screens up three of its sides, over a news ribbon that runs all the way round
+    tsGroup.updateMatrixWorld(true);
+    const tower = new THREE.Box3().setFromObject(otsTower);
+    const size = tower.getSize(new THREE.Vector3()), middle = tower.getCenter(new THREE.Vector3());
+    const builder = new BillboardBuilder();
+    const random = mulberry32(1928); // the year of its first ribbon
+    let along = 0;
+    for (const [nx, nz] of [[0, -1], [-1, 0], [0, 1], [1, 0]]) { // in the order in which the text is read
+      const at = { x: middle.x + nx * size.x / 2, z: middle.z + nz * size.z / 2, nx, nz };
+      const width = nx ? size.z : size.x;
+      builder.addRibbon({ ...at, y: 9 }, width + 0.9, 0, along);
+      along += width + 0.9;
+      if (nx < 1) coverWall(builder, at, width, 9.6 + RIBBON_HEIGHT / 2, tower.max.y - 6, random, false);
+    }
+    group.add(builder.build('OneTimesSquare'));
   }
 
   // =========================================================================
@@ -762,7 +766,7 @@ function buildLandmarks(scene) {
     const rockGroup = new THREE.Group();
     rockGroup.position.set(b.cx, 0, b.cz);
 
-    const rockMat = landmarkLimestoneCrownMat;
+    const rockMat = landmarkLimestoneMat;
 
     const slabMain = new THREE.Mesh(new THREE.BoxGeometry(24, 212, 56), rockMat);
     slabMain.position.set(-14, 106, 0);
@@ -800,7 +804,7 @@ function buildLandmarks(scene) {
       maxZ: b.cz + 28,
       maxY: 212
     });
-    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259 });
+    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259, setbacks: true });
   }
 
   // =========================================================================

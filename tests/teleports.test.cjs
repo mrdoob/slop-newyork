@@ -33,47 +33,60 @@ test('One World Trade Center arrives on Vesey Street facing the tower', () => {
   assert.ok(alignment > 0.999, 'face the tower rather than the neighboring buildings');
 });
 
-test('preset and map teleports share arrival resets and mark the resolved landing point', () => {
+test('picking a destination marks it, and teleporting there resets the arrival', () => {
   const source = read('js/interface.js');
   const start = source.indexOf('  function teleportTo(');
-  const end = source.indexOf('  const openMapBtn', start);
+  const end = source.indexOf('  // The destination\'s name, whereabouts', start);
+  assert.ok(start > 0 && end > start);
   const handlers = new Map();
   const calls = [];
-  const landed = { x: -305.7, z: 5210 };
-  let map;
+  const landmark = { id: 'esb', short: 'Empire State', x: 10, z: 20 };
   const environment = {
     TELEPORT_LOCATIONS,
-    controllerManager: {
-      teleportActiveTo: (...args) => { calls.push(['teleport', ...args]); return landed; }
-    },
+    TELEPORT_LANDMARKS: { empire: 'esb' },
+    NYC_LANDMARKS: [landmark],
+    controllerManager: { teleportActiveTo: (...args) => { calls.push(['teleport', ...args]); return { x: 0, z: 0 }; } },
     touchControls: { reset: () => calls.push(['touch']) },
     gamepadControls: { reset: () => calls.push(['gamepad']) },
     cameraSystem: { resetForTeleport: () => calls.push(['camera']) },
     selectCamera: (...args) => calls.push(['selectCamera', ...args]),
+    closeMenu: () => calls.push(['close']),
+    showPlace: () => {},
+    byId: () => ({ focus() {} }),
     getLocationLabel: (x, z) => `${x}, ${z}`,
     allBlocks: [],
     NYCMapSystem: class {
-      constructor(options) { this.onTeleport = options.onTeleport; map = this; }
+      constructor({ onSelect }) { this.onSelect = onSelect; }
+      centerOn() {}
     },
     teleportButtons: Object.keys(TELEPORT_LOCATIONS).map((key) => ({
+      textContent: key,
       getAttribute: () => key,
       addEventListener: (_event, handler) => handlers.set(key, handler)
-    })),
-    closePopovers: () => {}
+    }))
   };
-  vm.runInNewContext(source.slice(start, end), environment);
+  const { map, teleportToPlace } = vm.runInNewContext(
+    `(() => {${source.slice(start, end)}; return { map: mapSystem, teleportToPlace }; })()`, environment);
+  const arrival = (x, z, heading) => [
+    ['teleport', x, z, heading], ['touch'], ['gamepad'], ['camera'], ['selectCamera', 'chase', true], ['close']
+  ];
   for (const [name, point] of Object.entries(TELEPORT_LOCATIONS)) {
     calls.length = 0;
     handlers.get(name)();
-    assert.deepEqual(calls, [
-      ['teleport', point.x, point.z, point.heading], ['touch'], ['gamepad'], ['camera'], ['selectCamera', 'chase', true]
-    ]);
-    assert.equal(map.waypoint.x, landed.x);
-    assert.equal(map.waypoint.z, landed.z);
+    assert.deepEqual(calls, [], 'picking a destination does not move the player');
+    assert.equal(map.waypoint.x, name === 'empire' ? landmark.x : point.x);
+    teleportToPlace();
+    assert.deepEqual(calls, arrival(point.x, point.z, point.heading));
+    assert.equal(map.waypoint, null);
   }
-  map.waypoint = { x: 100, z: 200, name: 'inside a building' };
-  map.onTeleport(100, 200);
-  assert.equal(map.waypoint.x, landed.x, 'map marker follows the safe position returned by the controller');
-  assert.equal(map.waypoint.z, landed.z);
-  assert.equal(map.waypoint.name, `${landed.x}, ${landed.z}`);
+  calls.length = 0;
+  map.onSelect({ x: 100, z: 200, landmark: null });
+  assert.equal(map.waypoint.name, '100, 200');
+  teleportToPlace();
+  assert.deepEqual(calls, arrival(100, 200, Math.PI));
+  calls.length = 0;
+  map.onSelect({ x: 10, z: 20, landmark });
+  teleportToPlace();
+  const { empire } = TELEPORT_LOCATIONS;
+  assert.deepEqual(calls, arrival(empire.x, empire.z, empire.heading), 'a landmark on the map arrives on its preset street');
 });

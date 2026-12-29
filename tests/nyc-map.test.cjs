@@ -98,11 +98,10 @@ function mapHarness() {
   const controls = eventTarget();
   const wrapper = { classList: classList() };
   const zoomIn = eventTarget(), zoomOut = eventTarget();
-  const hoverInfo = { textContent: '' };
   const elements = {
     'fullmap-canvas': canvas, 'fullmap-canvas-wrap': wrapper,
     'fullmap-modal': { classList: classList() },
-    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut, 'fullmap-hover-info': hoverInfo
+    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut
   };
   const document = {
     ...eventTarget(), hidden: false,
@@ -117,20 +116,18 @@ function mapHarness() {
     canvas.dispatch('lostpointercapture', { pointerId: id });
   };
   const config = {
-    ROADS: [], BLOCKS: [], NYC_LANDMARKS: [],
+    ROADS: [], BLOCKS: [], NYC_LANDMARKS: [{ id: 'tower', name: 'Tower', short: 'Tower', x: 1050, z: 2050 }],
     ISLAND_BOUNDS: { minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 },
-    getIslandBoundsAtZ: () => ({ westX: -10000, eastX: 10000 }),
-    getLocationLabel: (x, z) => `${x}, ${z}`,
-    isTypingInField: () => false
+    getIslandBoundsAtZ: () => ({ westX: -10000, eastX: 10000 })
   };
   const { NYCMapSystem } = loadModule(source, {
     globals: { window, document },
     imports: { './nyc-geodata.js': { GEO: { frame: {} } }, './city-config.js': config }
   });
-  const teleports = [], toggles = [];
+  const picks = [], toggles = [];
   const map = new NYCMapSystem({
     controllerManager: { getActiveEntity: () => ({ position: { x: 1000, z: 2000 } }) },
-    onTeleport: (x, z) => teleports.push([x, z]),
+    onSelect: ({ x, z, landmark }) => picks.push([x, z, landmark?.id ?? null]),
     onToggle: (open) => toggles.push(open)
   });
   // Exercise the real viewport/input state without drawing the map's geographic layers.
@@ -138,7 +135,7 @@ function mapHarness() {
   map.viewZoom = 1;
   map.toggleFullMap(true);
   return {
-    map, canvas, controls, wrapper, window, document, captured, teleports, toggles, zoomIn, zoomOut, hoverInfo,
+    map, canvas, controls, wrapper, window, document, captured, picks, toggles, zoomIn, zoomOut,
     pointer(target, type, id, x = 110, y = 120, pointerType = 'touch', button = 0) {
       const event = { pointerId: id, clientX: x, clientY: y, pointerType, button, preventDefault() {} };
       (captured.has(id) ? canvas : target).dispatch(type, event);
@@ -159,28 +156,27 @@ test('unrelated touches cannot move or release the map pan', () => {
   h.pointer(h.canvas, 'pointercancel', 3);
   assert.equal(h.map.viewCenterX, 1000);
   assert.equal(h.map.isPanning, true);
-  assert.equal(h.teleports.length, 0);
+  assert.equal(h.picks.length, 0);
 
   h.pointer(h.controls, 'pointermove', 1, 130);
   assert.equal(h.map.viewCenterX, 980);
   h.pointer(h.controls, 'pointerup', 1, 130);
   assert.equal(h.map.isPanning, false);
   assert.equal(h.wrapper.classList.contains('is-panning'), false);
-  assert.equal(h.teleports.length, 0);
+  assert.equal(h.picks.length, 0);
 });
 
-test('a normal map tap teleports once and releases capture', () => {
+test('a normal map tap picks the place once and releases capture', () => {
   const h = mapHarness();
   h.pointer(h.canvas, 'pointerdown', 1);
   h.pointer(h.canvas, 'pointerup', 1);
-  assert.deepEqual(h.teleports, [[1000, 2000]]);
-  assert.equal(h.map.waypoint.name, '1000, 2000');
+  assert.deepEqual(h.picks, [[1000, 2000, null]]);
   assert.equal(h.captured.size, 0);
   assert.equal(h.map.isPanning, false);
 });
 
 for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidden', 'close']) {
-  test(`${interruption} cancels a map tap without teleporting or leaving a drag active`, () => {
+  test(`${interruption} cancels a map tap without picking a place or leaving a drag active`, () => {
     const h = mapHarness();
     h.pointer(h.canvas, 'pointerdown', 1);
     if (interruption === 'blur') h.window.dispatch('blur');
@@ -191,7 +187,7 @@ for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidd
     else if (interruption === 'lostpointercapture') h.canvas.releasePointerCapture(1);
     else h.pointer(h.canvas, interruption, 1);
     h.pointer(h.canvas, 'pointerup', 1);
-    assert.equal(h.teleports.length, 0);
+    assert.equal(h.picks.length, 0);
     assert.equal(h.map.isPanning, false);
     assert.equal(h.captured.size, 0);
     assert.equal(h.wrapper.classList.contains('is-panning'), false);
@@ -201,25 +197,31 @@ for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidd
     }
     h.pointer(h.canvas, 'pointerdown', 2);
     h.pointer(h.canvas, 'pointerup', 2);
-    assert.equal(h.teleports.length, 1);
+    assert.equal(h.picks.length, 1);
   });
 }
 
-test('a pointer released outside the map or far from its start does not teleport', () => {
+test('a pointer released outside the map or far from its start picks nothing', () => {
   const h = mapHarness();
   h.pointer(h.canvas, 'pointerdown', 1, 205);
   h.pointer(h.controls, 'pointerup', 1, 215);
   h.pointer(h.canvas, 'pointerdown', 2, 110);
   h.pointer(h.canvas, 'pointerup', 2, 130);
-  assert.equal(h.teleports.length, 0);
+  assert.equal(h.picks.length, 0);
 });
 
-test('mouse hover and zoom buttons remain available without a pan', () => {
+test('a tap near a landmark picks the landmark, whatever the zoom', () => {
   const h = mapHarness();
-  h.pointer(h.canvas, 'pointermove', 1, 120, 130, 'mouse');
-  assert.equal(h.hoverInfo.textContent, '1010, 2010 · Click to teleport here');
-  h.pointer(h.canvas, 'pointermove', 2, 180, 130);
-  assert.equal(h.hoverInfo.textContent, '1010, 2010 · Click to teleport here', 'untracked touch does not update hover');
+  h.pointer(h.canvas, 'pointerdown', 1, 150, 160);
+  h.pointer(h.canvas, 'pointerup', 1, 150, 160);
+  h.map.viewZoom = 0.5;
+  h.pointer(h.canvas, 'pointerdown', 2, 145, 155);
+  h.pointer(h.canvas, 'pointerup', 2, 145, 155);
+  assert.deepEqual(h.picks, [[1050, 2050, 'tower'], [1050, 2050, 'tower']]);
+});
+
+test('zoom buttons remain available without a pan', () => {
+  const h = mapHarness();
   h.zoomIn.dispatch('click');
   assert.equal(h.map.viewZoom, 1.45);
   h.zoomOut.dispatch('click');

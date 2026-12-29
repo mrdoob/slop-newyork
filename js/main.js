@@ -11,7 +11,8 @@ import { ThirdPersonControllerManager } from './controllers.js';
 import { CameraSystem } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { createStreetLight } from './street-light.js';
-import { createHeightMap, setupDistantShadows, createScreenLight } from './city-light.js';
+import { createHeightMap, setupDistantShadows, createScreenLight, SCREEN_LIGHT_PARTS } from './city-light.js';
+import { collectScreens, createBillboardPlayer, channelLight, CHANNEL_COUNT } from './billboards.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromGBuffer } from './occlusion-culling.js';
 import { CityAudioSystem } from './audio-system.js';
@@ -37,7 +38,6 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
-  renderer.setPixelRatio(1.0);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
@@ -77,7 +77,9 @@ async function initApp() {
   const heightMap = createHeightMap(allColliders);
   const shade = setupDistantShadows(heightMap);
   const streetLight = createStreetLight(heightMap, shade);
-  createScreenLight(scene, heightMap);
+  const screens = collectScreens(scene);
+  const screenLight = createScreenLight(scene, heightMap, screens, CHANNEL_COUNT, channelLight);
+  const billboards = createBillboardPlayer(screens);
   loading.mark('cityLight');
 
   await loading.show('Placing trees, streetlights and street furniture...', 'streetDetails');
@@ -93,7 +95,7 @@ async function initApp() {
     ...allColliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)
   ], streetDetails.signalIntersections);
   loading.mark('traffic');
-  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
+  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.crunch);
   await loading.show('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   loading.mark('roadPaint');
@@ -170,11 +172,14 @@ async function initApp() {
   const { renderPipeline, colorGrade } = rendering;
   window.addEventListener('resize', () => {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
+    rendering.updateResolution();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
   const ui = createInterface({ controllerManager, cameraSystem, lightingSystem, colorGrade, audioSystem, allBlocks: cityBlocks.allBlocks });
   loading.mark('ui');
 
+  billboards.warmUp(renderer);
+  screenLight?.update(renderer, SCREEN_LIGHT_PARTS);
   await precompileShaders({ renderer, scene, camera, rendering, loading });
   loading.mark('compile');
   await loading.show('Preparing shadows and the first frame...', 'warmup');
@@ -215,6 +220,7 @@ async function initApp() {
     if (streetDetails.update) streetDetails.update(camera);
     lightingSystem.update(cameraSystem.currentPos);
     streetLight.update(renderer, cameraSystem.currentPos, lightingSystem.sunLight);
+    if (billboards.update(renderer, camera, elapsed)) screenLight?.update(renderer);
     colorGrade.update(dt);
     ui.update(rawDt);
     audioSystem.update(dt, elapsed, camera, lightingSystem.activePresetId === 'midnight');

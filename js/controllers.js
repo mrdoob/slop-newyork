@@ -7,7 +7,7 @@ import {
   blockAt,
   streetZ
 } from './city-config.js';
-import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
+import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
 import {
   BODY_SPECS,
   buildCarGeometry,
@@ -17,6 +17,13 @@ import {
   createCarWheelMaterial,
   createLoftedCarMaterial
 } from './cars.js';
+import {
+  buildBicycleFrameGeometry,
+  buildBicycleWheelGeometry,
+  buildBicycleCrankGeometry,
+  buildBicyclePedalGeometry,
+  createBicycleMaterial
+} from './bicycle.js';
 import {
   buildHelicopterBodyGeometry,
   buildHelicopterMainRotorGeometry,
@@ -30,6 +37,7 @@ import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight, headlightBeamScale } from './vehicle-lights.js';
 import { bryantParkLawn } from './landmarks.js';
 import { polygonContact } from './building-collision.js';
+import { resolveVehicleContact } from './vehicle-physics.js';
 
 // Player models, animation and movement for walking, driving, cycling and flying.
 
@@ -41,8 +49,24 @@ const CAR_DRIVE = {
   speed: 36, reverseSpeed: 10.5, acceleration: 4.5,
   powerSpeed: 14.5, // Above 52 km/h, engine power limits acceleration.
   rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9,
-  wheelbase: 2.76, grip: 9.5, cornering: 10.5 // Wheelbase (m), tire and steering acceleration limits (m/s²).
+  wheelbase: 2.76, mass: 1700, grip: 9.5, cornering: 10.5, // Wheelbase (m), tire and steering acceleration limits (m/s²).
+  lock: 0.6, // rad: how far the front wheels turn
+  // The angle between where a tire points and where it goes at which it grips most (rad), and what is left of its grip
+  // sliding well past that
+  slipPeak: 0.12, sliding: 0.82,
+  // Extra steering for the front tires' slip (rad), and how much more the rear tires grip than the front ones: past the
+  // limit road cars run wide rather than spin
+  steerSlip: 0.03, balance: 0.06,
+  loadShift: 0.2 // height of the center of mass over the wheelbase: how much weight braking moves onto the front wheels
 };
+
+// Share of its grip a tire turns into sideways force at slip angle `slip` (rad): rising to all of it at slipPeak,
+// then falling off as it slides
+function tireForce(slip) {
+  const x = Math.abs(slip) / CAR_DRIVE.slipPeak;
+  const f = (2 * x) / (1 + x * x);
+  return x > 1 ? Math.max(CAR_DRIVE.sliding, f) : f;
+}
 const BICYCLE_DRIVE = {
   speed: 19, reverseSpeed: 4.5, acceleration: 6.5,
   powerSpeed: 10.5, // Above 38 km/h, rider power limits acceleration.
@@ -383,7 +407,10 @@ class ThirdPersonControllerManager {
       ent.chassisPivot.rotation.x = ent.chassisPivot.rotation.z = 0;
       ent.chassisPivot.position.y = 0;
       ent.lastCollisionSpark = null;
-      for (const wheel of ent.wheels) if (wheel.isFront) wheel.steerPivot.rotation.y = 0;
+      for (const wheel of ent.wheels) {
+        if (wheel.isFront) wheel.steerPivot.rotation.y = 0;
+        wheel.ground = undefined; // (stands on the ground where it arrives)
+      }
       if (ent.carState) ent.carState.value.x = ent.carState.value.w = 0;
     } else if (this.activeMode === 'cyclist') {
       ent.leanAngle = ent.leanPivot.rotation.z = 0;
@@ -605,6 +632,7 @@ class ThirdPersonControllerManager {
       carState,
       headLights,
       wheels,
+      wheelBlur: taxiWheelMat.userData.wheelBlur,
       position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
       prevX: 3.6,
       prevZ: SPAWN_Z + 12,
@@ -636,20 +664,6 @@ class ThirdPersonControllerManager {
     const leanPivot = new THREE.Group();
     root.add(leanPivot);
 
-    const frameMat = createCarPaintMaterial(0x0078e8);
-    const tireMat = new THREE.MeshStandardNodeMaterial({
-      color: 0x181a1e,
-      roughness: 0.60
-    });
-    const chromeMat = new THREE.MeshStandardNodeMaterial({
-      color: 0xe0e8f0,
-      roughness: 0.16,
-      metalness: 0.78
-    });
-    const shortsMat = new THREE.MeshStandardNodeMaterial({
-      color: 0x1c2028,
-      roughness: 0.55
-    });
     const helmetMat = new THREE.MeshStandardNodeMaterial({
       color: 0xf4f7fb,
       emissive: 0x181c22,
@@ -657,61 +671,7 @@ class ThirdPersonControllerManager {
       metalness: 0.25
     });
 
-    const wheelTorusGeo = new THREE.TorusGeometry(0.35, 0.038, 12, 24);
-    wheelTorusGeo.rotateY(Math.PI * 0.5);
-    const rimTorusGeo = new THREE.TorusGeometry(0.31, 0.018, 8, 24);
-    rimTorusGeo.rotateY(Math.PI * 0.5);
-
-    const frontWheel = new THREE.Mesh(wheelTorusGeo, tireMat);
-    frontWheel.add(new THREE.Mesh(rimTorusGeo, chromeMat));
-    frontWheel.position.set(0, 0.38, 0.58);
-    leanPivot.add(frontWheel);
-
-    const rearWheel = new THREE.Mesh(wheelTorusGeo, tireMat);
-    rearWheel.add(new THREE.Mesh(rimTorusGeo, chromeMat));
-    rearWheel.position.set(0, 0.38, -0.58);
-    leanPivot.add(rearWheel);
-
-    // Rear red LED safety strobe on seatpost
-    const tailLed = new THREE.Mesh(
-      new THREE.SphereGeometry(0.032, 8, 8),
-      new THREE.MeshBasicNodeMaterial({ color: 0xff1e26 })
-    );
-    tailLed.position.set(0, 0.86, -0.32);
-    leanPivot.add(tailLed);
-
-    const topTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 10), frameMat);
-    topTube.rotation.x = Math.PI * 0.46;
-    topTube.position.set(0, 0.78, 0.04);
-    leanPivot.add(topTube);
-
-    const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.78, 10), frameMat);
-    downTube.rotation.x = Math.PI * 0.28;
-    downTube.position.set(0, 0.58, 0.16);
-    leanPivot.add(downTube);
-
-    const seatTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.64, 10), frameMat);
-    seatTube.rotation.x = -0.22;
-    seatTube.position.set(0, 0.66, -0.22);
-    leanPivot.add(seatTube);
-
-    const saddle = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.16, 8, 10), shortsMat);
-    saddle.rotation.x = Math.PI * 0.5;
-    saddle.scale.set(1.15, 1.0, 0.55);
-    saddle.position.set(0, 0.96, -0.28);
-    leanPivot.add(saddle);
-
-    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.016, 0.68, 10), chromeMat);
-    fork.rotation.x = -0.24;
-    fork.position.set(0, 0.68, 0.48);
-    leanPivot.add(fork);
-
-    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.48, 10), chromeMat);
-    handlebar.rotation.z = Math.PI * 0.5;
-    handlebar.position.set(0, 0.98, 0.40);
-    leanPivot.add(handlebar);
-
-    // Pedal cranks at the bottom bracket (they turn with the pedal phase, the pedals stay level)
+    // Where the rider sits, holds on & pedals
     const bikeFrame = {
       seat: new THREE.Vector3(0, 0.98, -0.28),
       bars: new THREE.Vector3(0, 0.98, 0.4),
@@ -719,22 +679,27 @@ class ThirdPersonControllerManager {
       bracket: new THREE.Vector3(0, 0.34, -0.145),
       crankLength: 0.17
     };
-    const crankPivot = new THREE.Group();
+    const bikeMat = createBicycleMaterial();
+    leanPivot.add(new THREE.Mesh(buildBicycleFrameGeometry(bikeFrame), bikeMat));
+
+    const wheelGeo = buildBicycleWheelGeometry();
+    const [frontWheel, rearWheel] = [0.58, -0.58].map((z) => {
+      const wheel = new THREE.Mesh(wheelGeo, bikeMat);
+      wheel.position.set(0, 0.38, z);
+      leanPivot.add(wheel);
+      return wheel;
+    });
+
+    // Cranks at the bottom bracket (they turn with the pedal phase, the pedals stay level)
+    const crankPivot = new THREE.Mesh(buildBicycleCrankGeometry(bikeFrame.crankLength), bikeMat);
     crankPivot.position.copy(bikeFrame.bracket);
-    const crankGeo = new THREE.BoxGeometry(0.016, bikeFrame.crankLength, 0.03).translate(0, -bikeFrame.crankLength / 2, 0);
-    const pedalGeo = new THREE.BoxGeometry(0.09, 0.018, 0.07);
-    const pedals = [];
-    for (const side of [1, -1]) {
-      const arm = new THREE.Group();
-      arm.rotation.x = side > 0 ? 0 : Math.PI;
-      const crank = new THREE.Mesh(crankGeo, chromeMat);
-      crank.position.x = side * 0.065;
-      const pedal = new THREE.Mesh(pedalGeo, tireMat);
-      pedal.position.set(side * 0.1, -bikeFrame.crankLength, 0);
-      arm.add(crank, pedal);
-      crankPivot.add(arm);
-      pedals.push(pedal);
-    }
+    const pedalGeo = buildBicyclePedalGeometry();
+    const pedals = [1, -1].map((side) => {
+      const pedal = new THREE.Mesh(pedalGeo, bikeMat);
+      pedal.position.set(side * 0.1, -side * bikeFrame.crankLength, 0);
+      crankPivot.add(pedal);
+      return pedal;
+    });
     leanPivot.add(crankPivot);
 
     // Skinned rider (see pedestrians.js), posed every frame with its hands on the grips and feet on the pedals; the
@@ -885,7 +850,7 @@ class ThirdPersonControllerManager {
     if (lawn && x > lawn.minX && x < lawn.maxX && z > lawn.minZ && z < lawn.maxZ) {
       return lawn.top;
     }
-    if (mode === 'person') {
+    if (mode !== 'helicopter') {
       return this.isPointOnSidewalk(x, z) ? ISLAND_BOUNDS.sidewalkHeight : 0.0;
     }
     return 0.0;
@@ -951,10 +916,10 @@ class ThirdPersonControllerManager {
       const maxShoreX = shore.eastX - 8.0;
       if (pos.x < minShoreX) {
         pos.x = minShoreX;
-        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
+        if (carEntity) this.hitWall(carEntity, pos, 1, 0);
       } else if (pos.x > maxShoreX) {
         pos.x = maxShoreX;
-        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
+        if (carEntity) this.hitWall(carEntity, pos, -1, 0);
       }
     }
 
@@ -982,36 +947,7 @@ class ThirdPersonControllerManager {
             nx, 0, nz, approachSpeed);
         }
 
-        if (carEntity) {
-          const totalVx = sinH * carEntity.speed + (carEntity.vx || 0);
-          const totalVz = cosH * carEntity.speed + (carEntity.vz || 0);
-          const vn = -(totalVx * nx + totalVz * nz);
-          if (vn > 0.5) {
-            const headOn = Math.abs(sinH * nx + cosH * nz);
-            const sideDot = cosH * nx - sinH * nz;
-            carEntity.vx = (carEntity.vx || 0) + nx * vn * 0.42;
-            carEntity.vz = (carEntity.vz || 0) + nz * vn * 0.42;
-            if (headOn > 0.72) {
-              carEntity.speed = -carEntity.speed * 0.25;
-            } else {
-              carEntity.speed *= (1.0 - 0.62 * headOn);
-              carEntity.angularVel = (carEntity.angularVel || 0) + sideDot * (sinH * nx + cosH * nz >= 0 ? -1 : 1) * Math.min(3.2, vn * 0.22);
-            }
-            carEntity.pitchVel = (carEntity.pitchVel || 0) + (sinH * nx + cosH * nz) * Math.min(14.0, vn) * 0.16;
-            carEntity.rollVel = (carEntity.rollVel || 0) - sideDot * Math.min(14.0, vn) * 0.22;
-            carEntity.heaveVel = (carEntity.heaveVel || 0) + Math.min(1.4, vn * 0.11);
-            if (vn > 2.2) {
-              carEntity.lastCollisionSpark = {
-                x: pos.x - nx * extX * 0.92,
-                y: 0.56,
-                z: pos.z - nz * extZ * 0.92,
-                nx,
-                nz,
-                speed: vn
-              };
-            }
-          }
-        }
+        if (carEntity) this.hitWall(carEntity, pos, nx, nz);
 
         // A push that carried it far from where the candidates were gathered (dropped inside a building): gather
         // them again around where it is now, carrying on in the same order
@@ -1025,6 +961,46 @@ class ThirdPersonControllerManager {
         }
       }
     }
+  }
+
+  // The car against something that doesn't move, its surface facing (nx, nz): it loses the speed it hits it with (all
+  // but a little rebound), scrapes along it, and turns about the corner it hits it with
+  hitWall(car, pos, nx, nz) {
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const a = this._wallBody ??= {}, b = this._wall ??= { mass: 0, vx: 0, vz: 0, angularVel: 0, halfW: 1, halfL: 1 };
+    const hit = this._wallHit ??= {};
+    // where it touches: the corner furthest into the wall or, flush against it, the middle of the side
+    let deepest = -Infinity;
+    for (let k = 0; k < 4; k++) {
+      const x = k & 1 ? 0.86 : -0.86, z = k & 2 ? 2.18 : -2.18;
+      deepest = Math.max(deepest, -((x * cos + z * sin) * nx + (z * cos - x * sin) * nz));
+    }
+    let cx = 0, cz = 0, total = 0;
+    for (let k = 0; k < 4; k++) {
+      const x = k & 1 ? 0.86 : -0.86, z = k & 2 ? 2.18 : -2.18;
+      const wx = x * cos + z * sin, wz = z * cos - x * sin;
+      const weight = Math.max(0, 1 - (deepest + wx * nx + wz * nz) / 0.08);
+      cx += wx * weight; cz += wz * weight; total += weight;
+    }
+    a.x = pos.x; a.z = pos.z;
+    a.mass = CAR_DRIVE.mass; a.halfW = 0.86; a.halfL = 2.18;
+    a.vx = sin * car.speed + (car.vx || 0);
+    a.vz = cos * car.speed + (car.vz || 0);
+    a.angularVel = car.angularVel || 0;
+    hit.x = b.x = pos.x + cx / total; hit.z = b.z = pos.z + cz / total;
+    hit.nx = nx; hit.nz = nz;
+    const speed = resolveVehicleContact(a, b, hit);
+    if (speed <= 0) return;
+    car.speed = a.vx * sin + a.vz * cos;
+    car.vx = a.vx - sin * car.speed;
+    car.vz = a.vz - cos * car.speed;
+    car.angularVel = a.angularVel;
+    if (speed < 0.5) return;
+    const kick = Math.min(14, hit.impulse / a.mass);
+    car.pitchVel = (car.pitchVel || 0) + (sin * nx + cos * nz) * kick * 0.16;
+    car.rollVel = (car.rollVel || 0) - (cos * nx - sin * nz) * kick * 0.22;
+    car.heaveVel = (car.heaveVel || 0) + Math.min(1.4, kick * 0.11);
+    if (speed > 2.2) car.lastCollisionSpark = { x: hit.x, y: pos.y + 0.56, z: hit.z, nx, nz, speed };
   }
 
   // Pose the skinned characters once every entity has moved: the pedestrian's rig walks (or runs, turns, jumps) it to
@@ -1256,54 +1232,94 @@ class ThirdPersonControllerManager {
     const prevZ = c.position.z;
     c.prevX = prevX;
     c.prevZ = prevZ;
+    // Handbrake: the rear wheels lock, and slide
+    const handbrake = +this.keys.up || 0;
+    if (handbrake > 0.5 && throttle * c.speed >= 0) throttle = 0;
+    const half = CAR_DRIVE.wheelbase / 2; // the center of mass is halfway between the axles
+    const { grip } = CAR_DRIVE;
+    let skid = 0;
     // Short steps keep grip, impacts and suspension consistent at different display rates.
     const steps = Math.ceil(dt * 120);
     const step = dt / steps;
     const steerResponse = 1 - Math.exp(-10 * step);
-    const yawResponse = 1 - Math.exp(-5 * step);
-    const tireResponse = 1 - Math.exp(-4 * step);
     for (let i = 0; i < steps; i++) {
       const sin = Math.sin(c.heading), cos = Math.cos(c.heading);
       const vx = sin * c.speed + c.vx, vz = cos * c.speed + c.vz;
-      const forward = vx * sin + vz * cos;
-      const sideways = vx * cos - vz * sin;
+      let forward = vx * sin + vz * cos;
+      let sideways = vx * cos - vz * sin; // to the left
+      let yaw = c.angularVel;
+      const rolling = Math.abs(forward);
       const speed = driveSpeed(forward, throttle, step, CAR_DRIVE);
-      const acceleration = (speed - forward) / step;
-      // Braking and cornering share tire grip; air resistance does not use it.
-      const tireAcceleration = acceleration + CAR_DRIVE.drag * forward * Math.abs(forward);
-      const grip = Math.sqrt(Math.max(0, CAR_DRIVE.grip ** 2 - tireAcceleration ** 2));
-      // A handbrake slide preserves steering while reducing lateral grip; fade it out at low speed.
-      const handbrake = forward * throttle < 0 ? Math.abs(throttle) * Math.min(1, Math.abs(forward) / 5) : 0;
-      const lateralGrip = grip * (1 - 0.7 * handbrake);
-      const steeringGrip = grip + (CAR_DRIVE.grip - grip) * handbrake;
+      let acceleration = (speed - forward) / step;
+      const drag = CAR_DRIVE.drag * forward * rolling; // (air resistance does not use the tires' grip)
+      const slowing = acceleration * forward < 0;
 
-      // Full lock at parking speeds, progressively less steering at road speeds.
+      // Steering: full lock at parking speeds, at road speeds as much as turns the car at the limit of its grip (the
+      // front tires' slip included). Sliding, the front wheels swing towards where the car is going, as the steering
+      // does by itself and as a driver catches a slide.
       const turn = CAR_DRIVE.wheelbase * CAR_DRIVE.cornering;
-      const maxSteer = Math.atan(turn / Math.max(speed * speed, turn / Math.tan(0.60)));
-      c.steerAngle += (steerInput * maxSteer - c.steerAngle) * steerResponse;
-      const yawLimit = steeringGrip / Math.max(2, Math.abs(speed));
-      const targetYaw = Math.max(-yawLimit, Math.min(yawLimit, speed * Math.tan(c.steerAngle) / CAR_DRIVE.wheelbase));
-      // Collision spin remains part of the yaw velocity; the tires gradually regain control.
-      const yawStep = steeringGrip * 0.65 * step;
-      c.angularVel += Math.max(-yawStep, Math.min(yawStep, (targetYaw - c.angularVel) * yawResponse));
-      c.heading += c.angularVel * step;
+      const maxSteer = Math.min(CAR_DRIVE.lock, Math.atan(turn / Math.max(rolling * rolling, 1)) + CAR_DRIVE.steerSlip * Math.min(1, rolling / 12));
+      const rearSlide = sideways - half * yaw;
+      const caught = forward > 3 ? 0.6 * Math.atan2(rearSlide, forward) : 0;
+      const targetSteer = Math.max(-CAR_DRIVE.lock, Math.min(CAR_DRIVE.lock, steerInput * maxSteer + caught));
+      c.steerAngle += (targetSteer - c.steerAngle) * steerResponse;
 
-      // Turning the chassis must not instantly rotate its momentum. Tires remove sideways slip
-      // with a bounded force; longitudinal momentum, including impacts, stays in speed.
+      // Braking (or driving off) and cornering share each axle's grip, which goes with the weight on it: braking shifts
+      // it forwards. ABS gives up some braking to keep the car steerable.
+      const pull = acceleration + drag;
+      const shift = Math.max(-0.3, Math.min(0.3, (CAR_DRIVE.loadShift * pull) / 9.81));
+      const cornering = Math.sqrt(Math.max(slowing ? (0.75 * grip) ** 2 : 0, grip * grip - pull * pull));
+      const rearGrip = cornering * (0.5 + shift) * (1 + CAR_DRIVE.balance);
+      // (stability control: the nose never pulls round harder than the lightened tail can follow)
+      const frontGrip = Math.min(cornering * (0.5 - shift) * (1 - CAR_DRIVE.balance), rearGrip * (1 - 2 * CAR_DRIVE.balance));
+
+      // Each axle pushes back against its sideways slide, by its slip angle; never more than stops it within the step,
+      // so at a crawl the wheels simply roll where they point. (An axle carries half the car, turning about the other.)
+      const steerSin = Math.sin(c.steerAngle), steerCos = Math.cos(c.steerAngle);
+      const frontSide = sideways + half * yaw;
+      const frontSlide = frontSide * steerCos - forward * steerSin;
+      const frontRoll = Math.abs(forward * steerCos + frontSide * steerSin);
+      const frontSlip = Math.atan2(Math.abs(frontSlide), frontRoll);
+      const rearSlip = Math.atan2(Math.abs(rearSlide), rolling);
+      const stop = 0.5 / step;
+      const front = -Math.sign(frontSlide) * Math.min(frontGrip * tireForce(frontSlip), Math.abs(frontSlide) * stop);
+      let rear = -Math.sign(rearSlide) * Math.min(rearGrip * tireForce(rearSlip), Math.abs(rearSlide) * stop) * (1 - handbrake);
+      if (handbrake > 0) {
+        // Locked wheels drag straight against their motion, whichever way they point
+        const moving = Math.hypot(forward, rearSlide);
+        const locked = handbrake * Math.min(CAR_DRIVE.sliding * grip * (0.5 + shift), moving * stop);
+        if (moving > 1e-6) {
+          rear -= (locked * rearSlide) / moving;
+          acceleration -= (locked * forward) / moving;
+        }
+      }
+      const used = Math.min(grip, Math.abs(front) + Math.abs(rear));
+      if (slowing) acceleration = Math.sign(acceleration) * Math.min(Math.abs(acceleration), Math.sqrt(grip * grip - used * used) + Math.abs(drag));
+      const sliding = (slip) => Math.min(1, Math.max(0, slip / CAR_DRIVE.slipPeak - 1));
+      skid = Math.max(skid, Math.max(sliding(frontSlip), sliding(rearSlip), handbrake) * Math.min(1, Math.hypot(forward, sideways) / 4));
+
+      const before = forward;
+      forward += (acceleration - front * steerSin) * step;
+      if (before * forward < 0 && !throttle) forward = 0;
+      sideways += (front * steerCos + rear) * step;
+      yaw += ((front * steerCos - rear) / half) * step;
+      c.angularVel = yaw;
+      c.heading += yaw * step;
+
+      // Turning the chassis does not turn its momentum: only the tires do.
+      const worldX = sin * forward + cos * sideways, worldZ = cos * forward - sin * sideways;
       const nextSin = Math.sin(c.heading), nextCos = Math.cos(c.heading);
-      const worldX = sin * speed + cos * sideways;
-      const worldZ = cos * speed - sin * sideways;
       c.speed = worldX * nextSin + worldZ * nextCos;
       const slip = worldX * nextCos - worldZ * nextSin;
-      const correction = Math.max(-lateralGrip * step, Math.min(lateralGrip * step, -slip * tireResponse));
-      c.vx = nextCos * (slip + correction);
-      c.vz = -nextSin * (slip + correction);
-      c.position.x += (nextSin * c.speed + c.vx) * step;
-      c.position.z += (nextCos * c.speed + c.vz) * step;
+      c.vx = nextCos * slip;
+      c.vz = -nextSin * slip;
+      c.position.x += worldX * step;
+      c.position.z += worldZ * step;
       this.resolveHorizontalCollision(c.position, 1.35, c);
+      const lift = this.rideGround(c, step);
 
-      const targetPitch = -Math.max(-1, Math.min(1, acceleration / CAR_DRIVE.acceleration)) * 0.026;
-      const targetRoll = Math.max(-0.09, Math.min(0.09, correction / step * 0.012));
+      const targetPitch = -Math.max(-1, Math.min(1, acceleration / CAR_DRIVE.acceleration)) * 0.026 - lift.pitch;
+      const targetRoll = Math.max(-0.09, Math.min(0.09, (front + rear) * 0.012)) + lift.roll;
       c.pitchVel += ((targetPitch - c.chassisPivot.rotation.x) * 68 - c.pitchVel * 11.2) * step;
       c.rollVel += ((targetRoll - c.chassisPivot.rotation.z) * 68 - c.rollVel * 11.2) * step;
       c.chassisPivot.rotation.x = Math.max(-0.22, Math.min(0.22, c.chassisPivot.rotation.x + c.pitchVel * step));
@@ -1311,7 +1327,7 @@ class ThirdPersonControllerManager {
       c.heaveVel += (-c.heaveY * 85 - c.heaveVel * 12) * step;
       c.heaveY = Math.max(-0.08, Math.min(0.14, c.heaveY + c.heaveVel * step));
     }
-    c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car');
+    c.skid = skid; // how much its tires slide (0 to 1)
     c.chassisPivot.position.y = c.heaveY;
 
     if (c.carState) {
@@ -1323,12 +1339,41 @@ class ThirdPersonControllerManager {
     const rawWheelStep = forwardDist / 0.35;
     const wheelStep = Math.sign(rawWheelStep) * Math.min(Math.abs(rawWheelStep), 0.48);
     c.wheelSpin = (c.wheelSpin + wheelStep) % (Math.PI * 2);
+    c.rearSpin = ((c.rearSpin ?? 0.55) + wheelStep * (1 - handbrake)) % (Math.PI * 2);
     for (const w of c.wheels) {
-      w.tire.rotation.x = c.wheelSpin + (w.isFront ? 0.0 : 0.55);
+      w.tire.rotation.x = w.isFront ? c.wheelSpin : c.rearSpin;
       if (w.isFront) {
         w.steerPivot.rotation.y = c.steerAngle;
       }
     }
+    if (c.wheelBlur) c.wheelBlur.value = Math.abs(wheelStep);
+  }
+
+  // The car's wheels follow the ground, each up and down curbs by itself (as fast as a tire rolls over an edge), and
+  // its body rides on them: returns how far they tilt it, nose up & left side up (rad). The body's springs take up
+  // the step: it rises after its wheels.
+  rideGround(c, step) {
+    const lift = this._lift ??= { pitch: 0, roll: 0 };
+    lift.pitch = lift.roll = 0;
+    if (!c.wheels.length) {
+      c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car');
+      return lift;
+    }
+    const sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+    const climb = Math.max(1.5, 1.2 * Math.abs(c.speed)) * step;
+    let mean = 0;
+    for (const w of c.wheels) {
+      const { x, z } = w.steerPivot.position;
+      const ground = this.getGroundHeight(c.position.x + x * cos + z * sin, c.position.z - x * sin + z * cos, 'car');
+      w.ground = w.ground === undefined ? ground : w.ground + Math.max(-climb, Math.min(climb, ground - w.ground));
+      mean += w.ground / c.wheels.length;
+      lift.pitch += (Math.sign(z) * w.ground) / (2 * CAR_DRIVE.wheelbase);
+      lift.roll += (Math.sign(x) * w.ground) / (4 * Math.abs(x));
+    }
+    for (const w of c.wheels) w.steerPivot.position.y = 0.35 + w.ground - mean;
+    c.heaveY = Math.max(-0.08, Math.min(0.14, c.heaveY - (mean - c.position.y)));
+    c.position.y = mean;
+    return lift;
   }
 
   updateCyclist(dt) {
@@ -1381,7 +1426,10 @@ class ThirdPersonControllerManager {
       if (b.speed > 0 && actualFwd < b.speed) b.speed = Math.max(0, actualFwd);
       else if (b.speed < 0 && actualFwd > b.speed) b.speed = Math.min(0, actualFwd);
     }
-    b.position.y = this.getGroundHeight(b.position.x, b.position.z, 'cyclist');
+    // (up and down curbs as fast as its wheels roll over them)
+    const rise = this.getGroundHeight(b.position.x, b.position.z, 'cyclist') - b.position.y;
+    const climb = Math.max(1.5, 0.8 * Math.abs(b.speed)) * dt;
+    b.position.y += Math.max(-climb, Math.min(climb, rise));
 
     const targetLean = -turnInput * Math.min(1.0, Math.abs(b.speed) / 9.0) * 0.34;
     b.leanAngle += (targetLean - b.leanAngle) * Math.min(1, dt * 9);

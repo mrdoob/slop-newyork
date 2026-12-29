@@ -45,6 +45,8 @@ import {
   createCurbMaterial,
   createWaterMaterial,
   createParkLawnMaterial,
+  createParkPathMaterial,
+  createWeatheredStoneMaterial,
   cityUniforms,
   createParkPavingMaterial,
   createIronFenceMaterial,
@@ -1440,11 +1442,7 @@ function buildCityGrid(scene) {
   // =========================================================================
   // 2. POLYGONAL MANHATTAN ISLAND SEAWALL BULKHEAD & ROADWAY ASPHALT DECK
   // =========================================================================
-  const seawallMat = new THREE.MeshStandardNodeMaterial({
-    color: 0x5c5a55,
-    roughness: 0.82,
-    metalness: 0.1
-  });
+  const seawallMat = createWeatheredStoneMaterial(0x6a6862, { roughness: 0.86 });
 
   // Slightly expanded perimeter polygon for the granite seawall & waterfront esplanade coping
   const seawallPolygon = MANHATTAN_COASTLINE.map((p) => ({
@@ -1549,7 +1547,7 @@ function buildCityGrid(scene) {
   //    Curb-height light-grey granite paver plazas in Broadway's roadbed with granite benches & planters, plus the
   //    shared street-furniture instancing of the plazas & small parks (instanced at the end of section 7B)
   const pavingMat = createParkPavingMaterial();
-  const graniteMat = new THREE.MeshStandardNodeMaterial({ color: 0x86837c, roughness: 0.8 }); // benches, planters, copings
+  const graniteMat = createWeatheredStoneMaterial(0x8c8982, { roughness: 0.8 }); // benches, planters, copings
   const benchMatrices = []; // NYC Parks "World's Fair" slatted benches
   const lampMatrices = []; // NYC Parks cast-iron lampposts with glass globes
   const treeSites = []; // { x, y, z, scale, species } park & plaza trees planted by street-details.js (section 7)
@@ -1731,27 +1729,11 @@ function buildCityGrid(scene) {
   //    the NYC Parks outline, OpenStreetMap's meadows, water bodies, loop drives & landmarks, the transverses from the
   //    street centreline)
   // =========================================================================
-  const cpWallMat = new THREE.MeshStandardNodeMaterial({
-    color: 0x6e6a63,
-    roughness: 0.78
-  });
-  const cpPathMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xb8afa0,
-    roughness: 0.74
-  });
-  const cpDriveMat = new THREE.MeshStandardNodeMaterial({
-    color: 0x2f333a,
-    roughness: 0.68
-  });
-  const schistRockMat = new THREE.MeshStandardNodeMaterial({
-    color: 0x4c4e52,
-    roughness: 0.86,
-    metalness: 0.12
-  });
-  const marbleArchMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xd2cbbd,
-    roughness: 0.62
-  });
+  const cpWallMat = createWeatheredStoneMaterial(0x6e6a63);
+  const cpPathMat = createParkPathMaterial(0xa39b8c);
+  const cpDriveMat = createParkPathMaterial(0x4b4c4e);
+  const schistRockMat = createWeatheredStoneMaterial(0x57585a, { roughness: 0.86 });
+  const marbleArchMat = createWeatheredStoneMaterial(0xc9c2b3, { roughness: 0.66 });
 
   const CPG = GEO.centralPark;
   const flatPts = (flat) => {
