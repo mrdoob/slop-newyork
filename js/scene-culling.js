@@ -143,7 +143,7 @@ function replaceWithChunks(mesh, cell) {
   parent.remove(mesh);
   chunks.forEach((chunk, k) => {
     parent.add(chunk);
-    // Shader precompile: every chunk shares the first chunk's pipeline (main.js).
+    // Shader precompile: every chunk shares the first chunk's pipeline (shader-warmup.js).
     if (k > 0) chunk.userData.sharesPipelineWith = chunks[0];
     chunk.updateMatrixWorld(true);
   });

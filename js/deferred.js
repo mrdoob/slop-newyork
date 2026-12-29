@@ -10,7 +10,7 @@ import { G_BUFFER_LAYER, FORWARD_LAYER, DEFERRED_LAYER } from './scene-culling.j
 // Deferred lighting: every light, shadow, environment and fog term is compiled once, not once per material.
 //   1. The G-buffer pass, with MSAA, draws every opaque surface within reach of GTAO and SSR for its normal & velocity, and all
 //      of the standard materials, which also write their albedo, roughness, metalness, occlusion and emission.
-//   2. GTAO and SSR read it (main.js).
+//   2. GTAO and SSR read it (rendering.js).
 //   3. The lighting pass lights it with one full-screen triangle.
 //      Where a pixel holds several surfaces, the MSAA resolve has averaged them. Those that the pixels around it hold too are
 //      subtracted again before it is lit, and it then gets the average of their light instead.
@@ -146,7 +146,7 @@ function fullScreenTriangle(material, layer) {
   return triangle;
 }
 
-/** Everything up to the lit scene. GTAO and SSR go in as the context of the lighting and scene passes (main.js). */
+/** Everything up to the lit scene. GTAO and SSR go in as the context of the lighting and scene passes (rendering.js). */
 function createDeferredPasses(scene, camera, samples, resolutionScale) {
   deferMaterials(scene);
 
@@ -344,7 +344,7 @@ function createDeferredPasses(scene, camera, samples, resolutionScale) {
     return vec4(color, 1);
   })(), null, null, { depthBuffer: false, resolutionScale });
 
-  // The scene pass starts from that picture. Not its RTT node: every material would set that up again (see main.js).
+  // The scene pass starts from that picture. Not its RTT node: every material would set that up again (see rendering.js).
   const background = new THREE.NodeMaterial();
   background.name = 'DeferredBackground';
   background.lights = false;

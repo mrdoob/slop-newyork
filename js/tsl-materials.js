@@ -80,7 +80,7 @@ const cityUniforms = {
   uSkyHorizonColor: uniform(new THREE.Color(0xebd1b5)),
   uInteriorGlow: uniform(0.78),
   uRoadWetness: uniform(0.38),
-  uMipBias: uniform(0) // for lettering: picks its mipmaps for the full resolution instead of the scene's lower one (main.js)
+  uMipBias: uniform(0) // for lettering: picks its mipmaps for the full resolution instead of the scene's lower one (rendering.js)
 };
 
 // The leaf helpers below with a layout (setLayout) are WGSL functions, built once per shader; without one, a Fn's body
@@ -262,7 +262,7 @@ const distantWindowLight = Fn(([grid, fw, probability, seed, lod]) => {
 });
 
 /**
- * Occlusion-Aware Urban Canyon Sky Visibility (aoNode)
+ * Occlusion-Aware Urban Canyon Sky Visibility, past the reach of street-light.js
  * Models how Manhattan street canyons occlude overhead sky irradiance near the street floor (y = 0..65m),
  * while opening up in Central Park and on upper tower shafts.
  */

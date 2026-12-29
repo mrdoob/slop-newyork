@@ -34,9 +34,9 @@ test('One World Trade Center arrives on Vesey Street facing the tower', () => {
 });
 
 test('preset and map teleports share arrival resets and mark the resolved landing point', () => {
-  const main = read('js/main.js');
-  const start = main.indexOf('  function teleportTo(');
-  const end = main.indexOf('  const openMapBtn', start);
+  const source = read('js/interface.js');
+  const start = source.indexOf('  function teleportTo(');
+  const end = source.indexOf('  const openMapBtn', start);
   const handlers = new Map();
   const calls = [];
   const landed = { x: -305.7, z: 5210 };
@@ -51,7 +51,7 @@ test('preset and map teleports share arrival resets and mark the resolved landin
     cameraSystem: { resetForTeleport: () => calls.push(['camera']) },
     selectCamera: (...args) => calls.push(['selectCamera', ...args]),
     getLocationLabel: (x, z) => `${x}, ${z}`,
-    cityBlocks: { allBlocks: [] },
+    allBlocks: [],
     NYCMapSystem: class {
       constructor(options) { this.onTeleport = options.onTeleport; map = this; }
     },
@@ -61,7 +61,7 @@ test('preset and map teleports share arrival resets and mark the resolved landin
     })),
     closePopovers: () => {}
   };
-  vm.runInNewContext(main.slice(start, end), environment);
+  vm.runInNewContext(source.slice(start, end), environment);
   for (const [name, point] of Object.entries(TELEPORT_LOCATIONS)) {
     calls.length = 0;
     handlers.get(name)();
