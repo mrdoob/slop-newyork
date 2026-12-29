@@ -6,6 +6,7 @@ import {
   vec3,
   vec4,
   attribute,
+  varying,
   texture,
   positionWorld,
   positionGeometry,
@@ -919,7 +920,8 @@ function createLandMaterial() {
  */
 function createBoroughBuildingMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0.0 });
-  const info = attribute('bInfo', 'vec4');
+  // Not interpolated, or rounding that differs from pixel to pixel would turn the hashes of the seed into noise
+  const info = varying(attribute('bInfo', 'vec4')).setInterpolation(THREE.InterpolationSamplingType.FLAT);
   const tint = attribute('bTint', 'vec4');
   const pG = positionGeometry;
   const nG = normalGeometry;
