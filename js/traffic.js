@@ -1435,7 +1435,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const heading = o === player ? player.heading : o.edge ? o.yaw : v.yaw;
     const l = o === player ? player.halfL : o.edge ? o.half : 0.9, w = o === player ? player.halfW : o.edge ? o.halfWidth : 0.9;
     const c = Math.abs(Math.cos(heading - v.yaw)), k = Math.abs(Math.sin(heading - v.yaw));
-    return Math.max(0, wayGap(v, o.x, o.z, l * c + w * k, w * c + l * k, 0.15));
+    return Math.max(0, wayGap(v, o.x, o.z, l * c + w * k, w * c + l * k, 0.25));
   }
 
   // The nearest thing standing in v's way that it could go round
@@ -1443,7 +1443,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     let found = null, near = 14;
     const consider = (o) => {
       const b = obstacleBox(v, o);
-      if (b.near > 0 && b.near - v.half < near && b.hi > -v.halfWidth - 0.3 && b.lo < v.halfWidth + 0.3) {
+      if (b.near > 0 && b.near - v.half < near && b.hi > v.dl - v.halfWidth - 0.3 && b.lo < v.dl + v.halfWidth + 0.3) {
         near = b.near - v.half;
         found = o;
       }
@@ -1475,8 +1475,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       const wide = w * c + l * k + 0.3, long = l * c + w * k;
       if (side + wide < lo || side - wide > hi) return false;
       const s = rx * v.tx + rz * v.tz, along = vx * v.tx + vz * v.tz;
-      // behind: far enough back to brake for it; ahead: gone, or not there before v is back in its lane
-      if (s < 0) return s + long > -v.half - 2 - 1.5 * Math.max(0, along);
+      // behind: standing, or far enough back to brake for it; ahead: gone, or not there before v is back in its lane
+      if (s < 0) return s + long > -v.half - (along > 0.5 ? 2 + 1.5 * along : 0);
       return s - long + Math.min(0, along) * time < far + v.half + 1 && along < PASS_SPEED;
     };
     for (const u of vehicles) {
@@ -1507,23 +1507,36 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const o = blocker(v);
     if (!o) return;
     const { near, far, lo, hi } = obstacleBox(v, o);
-    const right = hi + v.halfWidth + PASS_MARGIN, left = lo - v.halfWidth - PASS_MARGIN;
+    // (more room for someone on foot or on a bicycle)
+    const margin = v.halfWidth + PASS_MARGIN + ((o === player ? player.halfL < 1 : !o.edge) ? 0.4 : 0);
+    const right = hi + margin, left = lo - margin;
     const first = Math.abs(right - v.dl) < Math.abs(left - v.dl) ? right : left;
     let target = 0;
     for (const t of [first, first === right ? left : right]) {
+      if (v.nose * Math.sign(t - v.dl) < -0.25) continue; // (turned the other way already)
       if (Math.abs(t) > PASS_REACH || Math.abs(t) < 0.05 || !passClear(v, t, far, o)) continue;
       target = t;
       break;
     }
     if (!target) return;
-    if (near - v.half < 3.2 + (v.bus ? 3 : 0) && Math.abs(target - v.dl) > 0.8) {
-      if (roomBehind(v) > 2.5) v.backing = 2.2;
-      else v.wait = 0; // (looks again in a while)
+    const over = target - v.dl;
+    if (near - v.half < 3.2 + (v.bus ? 3 : 0) && Math.abs(over) > 0.8 && v.nose * Math.sign(over) < 0.25) {
+      // too close to swing out (unless already turned that way): back up, or have the one behind back up first
+      const back = roomBehind(v) > 1.6 ? v : behind(v);
+      if (back && back.speed < 0.3 && roomBehind(back) > 1.6) back.backing = 2.2;
+      v.wait = 0; // (looks again in a while)
       return;
     }
     v.pass = target;
     v.passed = o;
     v.passTime = 0;
+  }
+
+  // The vehicle behind v in its lane
+  function behind(v) {
+    let last = null;
+    for (const o of v.edge.occ[v.lane]) if (o.v !== v && !o.v.conn && o.s < v.s) last = o.v;
+    return last;
   }
 
   // How far v could back up in its lane
