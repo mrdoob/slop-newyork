@@ -4,8 +4,9 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
-const SHADOW_PROXY_LAYER = 3;
-const PRE_PASS_LAYER = 4;
+const G_BUFFER_LAYER = 4;
+const DEFERRED_LAYER = 5;
+const FORWARD_LAYER = 6;
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
@@ -53,22 +54,22 @@ class Mesh {
 const THREE = { Vector3, Box3, Mesh, BoxGeometry: class {}, MeshBasicNodeMaterial: class {} };
 
 function setup() {
-  const { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromPrePass } = loadModule(
+  const { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromGBuffer } = loadModule(
     readFileSync(join(__dirname, '../js/occlusion-culling.js'), 'utf8'),
-    { imports: { 'three/webgpu': THREE, './scene-culling.js': { SHADOW_PROXY_LAYER, PRE_PASS_LAYER } } }
+    { imports: { 'three/webgpu': THREE, './scene-culling.js': { G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER } } }
   );
   const mesh = new Mesh({ boundingBox: new Box3(new Vector3(100, 0, 100), new Vector3(110, 10, 110)) });
-  mesh.castShadow = true;
-  mesh.layers.enable(PRE_PASS_LAYER);
+  mesh.layers.enable(G_BUFFER_LAYER);
+  mesh.layers.enable(DEFERRED_LAYER);
   const queries = [];
   setupOcclusionCulling({ add: (o) => queries.push(o) }, [{ mesh, reach: 500 }]);
   const camera = { position: new Vector3(), direction: new Vector3(0, 0, 1), getWorldDirection(v) { return v.copy(this.direction); } };
-  const frame = (occluded, inView = true) => {
+  const frame = (occluded, inView = true, renders = 1) => {
     updateOcclusionCulling(camera);
-    hideOccludedFromPrePass();
-    if (inView && queries[0].visible) queries[0].onBeforeRender({ isOccluded: () => occluded });
+    hideOccludedFromGBuffer();
+    for (let i = 0; i < renders; i++) if (inView && queries[0].visible) queries[0].onBeforeRender({ isOccluded: () => occluded });
   };
-  const drawn = () => mesh.layers.isEnabled(0) && mesh.layers.isEnabled(PRE_PASS_LAYER);
+  const drawn = () => mesh.layers.isEnabled(G_BUFFER_LAYER) && mesh.layers.isEnabled(DEFERRED_LAYER);
   const hide = () => {
     for (let i = 0; i < 4; i++) frame(true);
     assert.equal(drawn(), false);
@@ -84,10 +85,12 @@ test('a group hides after a few occluded results in a row, and shows with the fi
   frame(true);
   assert.equal(drawn(), true, 'the results were not in a row');
   hide();
-  assert.equal(mesh.layers.isEnabled(SHADOW_PROXY_LAYER), true, 'it still casts its shadow');
+  assert.equal(mesh.layers.isEnabled(DEFERRED_LAYER), false);
+  assert.equal(mesh.layers.isEnabled(0), true, 'it still casts its shadow');
   frame(false);
   frame(false);
   assert.equal(drawn(), true);
+  assert.equal(mesh.layers.isEnabled(FORWARD_LAYER), false, 'only the pass that drew it before draws it again');
 });
 
 test('a hidden group shows when its box leaves the view, and on a camera cut', () => {
@@ -112,4 +115,17 @@ test('a group is not tested with the camera inside its box or beyond its cull di
   camera.position.x = 1000;
   frame(true);
   assert.equal(query.visible, false);
+});
+
+test('a frame that renders the G-buffer twice counts as one result', () => {
+  const { frame, drawn } = setup();
+  for (let i = 0; i < 3; i++) frame(true, true, 2);
+  assert.equal(drawn(), true);
+  frame(true);
+  assert.equal(drawn(), false);
+});
+
+test('the shader warm-up, before the first update, asks for no result', () => {
+  const { query } = setup();
+  query.onBeforeRender({ isOccluded: () => assert.fail('no pass has rendered yet') });
 });

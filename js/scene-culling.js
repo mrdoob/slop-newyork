@@ -10,13 +10,16 @@ import * as THREE from 'three/webgpu';
 //    a layer only the shadow cascade cameras render (they cull the cells outside the ~300 m the cascades cover); the
 //    originals stop casting. The stand-ins share one material per face side, so a cell costs one draw.
 // 3. Splits the remaining large batches into cells for view-frustum culling, keeping their full draw distance.
-// 4. Puts what the pre-pass draws on a layer of its own, which far static meshes leave (updateSceneCulling): at street
-//    level most of the meshes in view are too far away to show in the ambient occlusion or a reflection.
+// 4. Puts the opaque surfaces that GTAO and SSR see on a layer of their own, which far static meshes leave
+//    (updateSceneCulling): at street level most of the meshes in view are too far away to show in the ambient occlusion or a
+//    reflection. This spares the materials that stay forward a draw in the G-buffer; deferred ones are always in it.
 // It returns the static opaque meshes, for occlusion-culling.js.
 
 const SHADOW_PROXY_LAYER = 3;
-const PRE_PASS_LAYER = 4;
-const PRE_PASS_DISTANCE = 1000; // reflections fade out by 360 m, but one at a grazing angle looks further down the street
+const G_BUFFER_LAYER = 4; // what GTAO and SSR see
+const DEFERRED_LAYER = 5; // the meshes that the G-buffer pass draws at any distance, for the deferred lighting (deferred.js)
+const FORWARD_LAYER = 6; // the meshes that the scene pass draws. All of them stay on layer 0, which the shadow maps see.
+const EFFECTS_DISTANCE = 1000; // reflections fade out by 360 m, but one at a grazing angle looks further down the street
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport
 const CULL_PER_METRE = 1100;
 const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at street level
@@ -350,14 +353,14 @@ function setupSceneCulling(scene, roots, shadow = null) {
 
   state.culled = culled;
 
-  // 4. The pre-pass layer: opaque depth-writing objects in view (no lights, sky or transparents), less the far static meshes
-  const prePassExcluded = (o) => o.isLight || (o.material && !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false));
+  // 4. The effects' layer in the G-buffer: opaque depth-writing objects in view (no lights, sky or transparents), less the far static meshes
+  const excluded = (o) => o.isLight || (o.material && !Array.isArray(o.material) && (o.material.transparent || o.material.depthWrite === false));
   scene.traverse((o) => {
-    if (o.layers.isEnabled(0) && !prePassExcluded(o)) o.layers.enable(PRE_PASS_LAYER);
+    if (o.layers.isEnabled(0) && !excluded(o)) o.layers.enable(G_BUFFER_LAYER);
   });
   const reaches = new Map();
   for (const c of culled) reaches.set(c.mesh, c);
-  state.prePass = [];
+  state.effects = [];
   const occludable = [];
   for (const root of roots) {
     root.traverse((o) => {
@@ -365,21 +368,21 @@ function setupSceneCulling(scene, roots, shadow = null) {
       if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return; // refilled every frame
       const c = reaches.get(o);
       occludable.push({ mesh: o, reach: c ? Math.sqrt(c.maxDistSq) : Infinity });
-      if (c && c.d <= PRE_PASS_DISTANCE) return; // hidden before it would leave the pre-pass
+      if (c && c.d <= EFFECTS_DISTANCE) return; // hidden before it would leave the layer
       const bounds = o.isInstancedMesh ? o : o.geometry;
       if (!bounds.boundingSphere) bounds.computeBoundingSphere();
       const { center, radius } = bounds.boundingSphere.clone().applyMatrix4(o.matrixWorld);
-      const reach = PRE_PASS_DISTANCE + radius;
-      state.prePass.push({ mesh: o, x: center.x, y: center.y, z: center.z, maxDistSq: reach * reach });
+      const reach = EFFECTS_DISTANCE + radius;
+      state.effects.push({ mesh: o, x: center.x, y: center.y, z: center.z, maxDistSq: reach * reach });
     });
   }
   return occludable;
 }
 
-const state = { culled: [], prePass: [] };
+const state = { culled: [], effects: [] };
 
 // Per frame (after the warm-up frame, which must see everything): hide the chunks beyond their cull distance, and leave
-// the far static meshes out of the pre-pass
+// the far static meshes out of what GTAO and SSR see
 function updateSceneCulling(cameraPosition) {
   const { x, y, z } = cameraPosition;
   for (const c of state.culled) {
@@ -388,13 +391,13 @@ function updateSceneCulling(cameraPosition) {
     const dz = c.z - z;
     c.mesh.visible = dx * dx + dy * dy + dz * dz < c.maxDistSq;
   }
-  for (const c of state.prePass) {
+  for (const c of state.effects) {
     const dx = c.x - x;
     const dy = c.y - y;
     const dz = c.z - z;
-    if (dx * dx + dy * dy + dz * dz < c.maxDistSq) c.mesh.layers.enable(PRE_PASS_LAYER);
-    else c.mesh.layers.disable(PRE_PASS_LAYER);
+    if (dx * dx + dy * dy + dz * dz < c.maxDistSq) c.mesh.layers.enable(G_BUFFER_LAYER);
+    else c.mesh.layers.disable(G_BUFFER_LAYER);
   }
 }
 
-export { setupSceneCulling, updateSceneCulling, SHADOW_PROXY_LAYER, PRE_PASS_LAYER };
+export { setupSceneCulling, updateSceneCulling, SHADOW_PROXY_LAYER, G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER };

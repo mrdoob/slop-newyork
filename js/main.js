@@ -1,14 +1,15 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, pass, mrt, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
-  specularColorBlended, ambientOcclusion, velocity, velocityViewZ, packNormalToOctahedral, unpackOctahedralToNormal,
-  builtinAOContext, builtinIndirectSpecularContext, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
+  Fn, If, pass, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
+  specularColorBlended, ambientOcclusion, unpackOctahedralToNormal, builtinAOContext,
+  builtinIndirectSpecularContext, context, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { reprojectedBeauty } from 'three/addons/tsl/display/ReprojectedBeautyNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { createDeferredPasses } from './deferred.js';
 import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
@@ -25,8 +26,8 @@ import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
-import { setupSceneCulling, updateSceneCulling, PRE_PASS_LAYER } from './scene-culling.js';
-import { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromPrePass } from './occlusion-culling.js';
+import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
+import { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromGBuffer } from './occlusion-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
 // Application setup, shader warm-up and frame loop.
@@ -240,10 +241,11 @@ async function initApp() {
   scene.matrixWorldAutoUpdate = false;
   markInit('culling');
 
-  // 5. TSL RenderPipeline: pre-pass -> ambient occlusion & reflections -> scene -> FSR 1 upscaling -> bloom & filmic toning
-  //    The pre-pass draws what GTAO and SSR need before the scene is lit, so the materials themselves apply both: the
-  //    occlusion dims only their ambient light, and the reflections replace the part of their environment reflection
-  //    that is on screen, shaded by their own BRDF.
+  // 5. TSL RenderPipeline: G-buffer -> ambient occlusion & reflections -> deferred lighting -> scene (what stays forward) ->
+  //    FSR 1 upscaling -> bloom & filmic toning
+  //    GTAO and SSR run on the G-buffer, before anything is lit, so the lighting itself applies both: the occlusion dims
+  //    only the ambient light, and the reflections replace the part of the environment reflection that is on screen,
+  //    shaded by the surface's own BRDF.
   await showLoadingStage('Setting up visual effects, map and interface...', 'ui');
   // Everything up to the lit scene renders at 3/4 of the resolution (the scene with MSAA) and FidelityFX Super
   // Resolution 1 reconstructs the full resolution, which cuts the GPU frame time by about a third.
@@ -254,58 +256,31 @@ async function initApp() {
   const SSR_DISTANCE = 360;
   const SSR_ROUGHNESS = 0.75;
 
-  // Opaque surfaces within reach of the effects (scene-culling.js), without MSAA: transparent decals leave the surface underneath as it is
-  const prePass = pass(scene, cameraSystem.camera, { samples: 0 });
-  prePass.name = 'Pre-Pass';
-  prePass.transparent = false;
-  const prePassLighting = new THREE.Lighting();
-  prePassLighting.enabled = false;
-  prePass.lighting = prePassLighting;
-  const prePassLayers = new THREE.Layers();
-  prePassLayers.set(PRE_PASS_LAYER);
-  prePass.setLayers(prePassLayers);
-  prePass.setResolutionScale(RENDER_SCALE);
-  const reflective = metalness.greaterThan(0).and(roughness.lessThan(SSR_ROUGHNESS)).and(positionView.z.greaterThan(-SSR_DISTANCE)).select(1, 0);
-  const prePassMRT = mrt({
-    output: packNormalToOctahedral(normalView), // takes the colour attachment, so the pre-pass computes no lighting
-    velocity: vec4(velocity, velocityViewZ, reflective)
-  });
-  prePass.setMRT(prePassMRT);
-  const normalTexture = prePass.getTexture('output');
-  normalTexture.format = THREE.RGFormat;
-  normalTexture.minFilter = normalTexture.magFilter = THREE.NearestFilter; // octahedral normals can't be filtered across their folds
-  prePass.getTexture('velocity').format = THREE.RGBAFormat;
-
-  const prePassDepth = prePass.getTextureNode('depth');
-  const prePassNormal = sample((uv) => unpackOctahedralToNormal(prePass.getTextureNode().sample(uv).rg));
-
-  const scenePass = pass(scene, cameraSystem.camera);
-  scenePass.setResolutionScale(RENDER_SCALE);
-  // The multisampled colour and depth only need resolving, never storing: discarding them spares the GPU writing them to
-  // memory every frame (transient, memoryless attachments where the browser supports them).
-  scenePass.renderTarget.storeMultisampledColorBuffer = false;
-  scenePass.renderTarget.storeMultisampledDepthBuffer = false;
+  const { gBuffer, lightingPass, litScene, scenePass } = createDeferredPasses(scene, cameraSystem.camera, renderer.samples, RENDER_SCALE);
+  const gBufferDepth = gBuffer.getTextureNode('depth');
+  const gBufferNormal = sample((uv) => unpackOctahedralToNormal(gBuffer.getTextureNode('normal').sample(uv).rg));
+  const gBufferGloss = gBuffer.getTextureNode('gloss');
 
   // Ground Truth Ambient Occlusion: contact shading under cars and people and along the foot of every wall
-  const aoPass = ao(prePassDepth, prePassNormal, cameraSystem.camera);
+  const aoPass = ao(gBufferDepth, gBufferNormal, cameraSystem.camera);
   aoPass.resolutionScale = 0.5 * RENDER_SCALE; // half of the scene's resolution: no sharper at more, and the cost doubles
   aoPass.radius.value = 2.0;
   // Edge-aware filter for GTAO's per-pixel noise pattern (no TRAA to resolve it over time)
-  const occlusion = denoise(aoPass.getTextureNode(), { depth: prePassDepth, normal: prePassNormal, camera: cameraSystem.camera });
+  const occlusion = denoise(aoPass.getTextureNode(), { depth: gBufferDepth, normal: gBufferNormal, camera: cameraSystem.camera });
 
   // Reflections trace the lit scene of the previous frame, moved to where its surfaces are now. Towards the edges of the
   // screen, where they would end abruptly, they give way to the environment.
-  const history = reprojectedBeauty(scenePass, prePass);
+  const history = reprojectedBeauty(scenePass, gBuffer);
   const reflectedScene = sample((uv) => {
     // At the centre of a pixel, whose depth it checks last frame's against: off it, the walls along a street are so
     // steep in depth that the check fails and leaves holes. A thin edge that passes in part still counts in full.
-    const size = vec2(textureSize(prePassDepth)).toConst();
+    const size = vec2(textureSize(gBufferDepth)).toConst();
     const lit = history.sample(uv.mul(size).floor().add(0.5).div(size)).toVar();
     const edge = min(min(uv.x, uv.x.oneMinus()), min(uv.y, uv.y.oneMinus()));
     return vec4(lit.rgb, lit.a.mul(4).min(1).mul(smoothstep(0.0, 0.1, edge)));
   });
-  const ssrPass = ssr(reflectedScene, prePassDepth, prePassNormal, {
-    metalnessNode: prePass.getTextureNode('velocity').a, // only skips the pixels SSR doesn't reflect on
+  const ssrPass = ssr(reflectedScene, gBufferDepth, gBufferNormal, {
+    metalnessNode: gBufferGloss.r.greaterThan(1 - SSR_ROUGHNESS).select(gBufferGloss.g, 0), // only skips the pixels SSR doesn't reflect on
     camera: cameraSystem.camera,
     binaryRefine: true // refines the hits of the few coarse steps below, which keeps reflection edges precise
   });
@@ -347,16 +322,20 @@ async function initApp() {
     });
     return result;
   })();
-  scenePass.contextNode = builtinAOContext(
+  lightingPass.contextNode = builtinAOContext(
     texture(occlusion.getTexture(), screenUV).r,
     builtinIndirectSpecularContext(sceneReflections)
   );
+  scenePass.contextNode = context(lightingPass.contextNode, { invariant: true }); // on the G-buffer's very depth
 
   const colorGrade = createPostProcessing(renderer, fsr1(scenePass.getTextureNode()).getTextureNode());
-  // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first
+  // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first. The G-buffer goes
+  // before GTAO, which would have it clear to white.
   const outputNode = Fn(() => {
+    gBuffer.getTextureNode().toVar();
     occlusion.getTextureNode().toVar();
     ssrPass.getTextureNode().toVar();
+    litScene.toVar();
     return colorGrade.outputNode;
   })();
   const renderPipeline = new THREE.RenderPipeline(renderer, outputNode);
@@ -756,7 +735,12 @@ async function initApp() {
       job.push(o);
     });
 
-    const total = jobs.length * 2;
+    // Each pass compiles the objects on its layers
+    const passes = [gBuffer, lightingPass, scenePass].map((node) => ({
+      node,
+      jobs: jobs.map((job) => job.filter((object) => object.layers.test(node.getLayers()))).filter((job) => job.length > 0)
+    }));
+    const total = passes.reduce((sum, { jobs }) => sum + jobs.length, 0);
     await showLoadingStage(`Compiling scene shaders... 0 / ${total} batches`, 'compile', false);
     const compile = async (object) => {
       // Each compile starts in a task of its own: compileAsync() keeps one precompilation state on the renderer,
@@ -769,37 +753,36 @@ async function initApp() {
       }
     };
     let done = 0;
-    const compilePass = async (target, targetMRT, contextNode, lighting, skip) => {
-      const rendererContext = renderer.contextNode;
-      const rendererLighting = renderer.lighting;
-      renderer.setRenderTarget(target);
-      renderer.setMRT(targetMRT);
-      renderer.contextNode = contextNode || rendererContext;
-      if (lighting) renderer.lighting = lighting;
+    const { camera } = cameraSystem;
+    const cameraMask = camera.layers.mask;
+    const rendererContext = renderer.contextNode;
+    const rendererLighting = renderer.lighting;
+    // Compiling the lighting updates the pass it reads: a nested render of the scene, which would build shaders of its own
+    gBuffer.updateBefore = () => {};
+    for (const { node, jobs } of passes) {
+      renderer.setRenderTarget(node.renderTarget);
+      renderer.setMRT(node.getMRT());
+      renderer.contextNode = rendererContext; // which the pass's own extends. Pipelines are looked up by its identity.
+      renderer.contextNode = node._getContextNode(renderer);
+      renderer.lighting = node.lighting || rendererLighting;
+      camera.layers.mask = node.getLayers().mask;
       let next = 0;
       const worker = async () => {
         while (next < jobs.length) {
-          for (const object of jobs[next++]) if (!skip(object)) await compile(object);
+          for (const object of jobs[next++]) await compile(object);
           done++;
           if (loadingStatus) loadingStatus.textContent = `Compiling scene shaders... ${done} / ${total} batches`;
           setStageProgress(done / total);
         }
       };
       await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
-      renderer.lighting = rendererLighting;
-      renderer.contextNode = rendererContext;
-      renderer.setMRT(null);
-      renderer.setRenderTarget(null);
-    };
-    await compilePass(
-      prePass.renderTarget,
-      prePassMRT,
-      null,
-      prePassLighting,
-      (o) => !Array.isArray(o.material) && (o.material.transparent || (o.material.depthWrite === false && !o.userData.occlusionQuery))
-    );
-    // The pass's own context node: pipelines are looked up by its identity
-    await compilePass(scenePass.renderTarget, null, scenePass._getContextNode(renderer), null, (o) => o.userData.occlusionQuery);
+    }
+    delete gBuffer.updateBefore;
+    camera.layers.mask = cameraMask;
+    renderer.lighting = rendererLighting;
+    renderer.contextNode = rendererContext;
+    renderer.setMRT(null);
+    renderer.setRenderTarget(null);
     for (const o of culled) o.frustumCulled = true;
   }
 
@@ -852,12 +835,12 @@ async function initApp() {
     if (warmedUp) { // the warm-up frame draws every chunk
       updateOcclusionCulling(cameraSystem.camera);
       updateSceneCulling(cameraSystem.camera.position);
-      hideOccludedFromPrePass();
+      hideOccludedFromGBuffer();
     }
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
 
-    // Render frame via TSL RenderPipeline (pre-pass, GTAO, SSR, scene & bloom)
+    // Render frame via TSL RenderPipeline (G-buffer, GTAO, SSR, lighting, scene & bloom)
     if (!warmedUp) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
       // map passes): with frustum culling off, every visible material's pipelines compile now instead of stalling the

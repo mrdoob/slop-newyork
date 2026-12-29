@@ -176,7 +176,7 @@ const { buildRoadPaint, createRoadPaintChunkBuilder } = loadModule(roadPaintSrc,
   }
 });
 
-const { setupSceneCulling, updateSceneCulling, PRE_PASS_LAYER } = loadModule(sceneCullingSrc, {
+const { setupSceneCulling, updateSceneCulling, G_BUFFER_LAYER } = loadModule(sceneCullingSrc, {
   filename: 'scene-culling.js',
   imports: { 'three/webgpu': THREE }
 });
@@ -223,7 +223,7 @@ test('buildRoadPaint splits markings into spatial chunks that cull with distance
   assert.equal(c1.visible, true);
 });
 
-test('setupSceneCulling leaves far static opaque meshes, lights, sky and transparents out of the pre-pass', () => {
+test('setupSceneCulling leaves far static opaque meshes, lights, sky and transparents out of the G-buffer layer', () => {
   const scene = new THREE.Group();
   const root = new THREE.Group();
   scene.add(root);
@@ -238,16 +238,16 @@ test('setupSceneCulling leaves far static opaque meshes, lights, sky and transpa
   scene.add(decal);
   scene.add(light);
   setupSceneCulling(scene, [root], null);
-  assert.equal(sky.layers.isEnabled(PRE_PASS_LAYER), false, 'non-depth-writing meshes skip the pre-pass');
-  assert.equal(decal.layers.isEnabled(PRE_PASS_LAYER), false, 'transparent meshes skip the pre-pass');
-  assert.equal(light.layers.isEnabled(PRE_PASS_LAYER), false, 'lights skip the pre-pass');
+  assert.equal(sky.layers.isEnabled(G_BUFFER_LAYER), false, 'non-depth-writing meshes skip the G-buffer layer');
+  assert.equal(decal.layers.isEnabled(G_BUFFER_LAYER), false, 'transparent meshes skip the G-buffer layer');
+  assert.equal(light.layers.isEnabled(G_BUFFER_LAYER), false, 'lights skip the G-buffer layer');
   updateSceneCulling({ x: 1040, y: 0, z: 0 });
-  assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), true, 'its near side is within reach');
+  assert.equal(mesh.layers.isEnabled(G_BUFFER_LAYER), true, 'its near side is within reach');
   updateSceneCulling({ x: 1060, y: 0, z: 0 });
-  assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), false);
+  assert.equal(mesh.layers.isEnabled(G_BUFFER_LAYER), false);
   assert.equal(mesh.layers.isEnabled(0), true, 'the scene pass still draws it');
   updateSceneCulling({ x: 0, y: 0, z: 0 });
-  assert.equal(mesh.layers.isEnabled(PRE_PASS_LAYER), true);
+  assert.equal(mesh.layers.isEnabled(G_BUFFER_LAYER), true);
 });
 
 test('createRoadPaintChunkBuilder subdivides long strips across cells with continuous dash phase and ramp height', () => {

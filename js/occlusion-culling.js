@@ -1,19 +1,20 @@
 import * as THREE from 'three/webgpu';
-import { SHADOW_PROXY_LAYER, PRE_PASS_LAYER } from './scene-culling.js';
+import { G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER } from './scene-culling.js';
 
 // Occlusion culling for the static city: at street level the first row of buildings hides most of what is in view.
-// The static meshes are grouped by place and size, and the pre-pass (main.js) ends by drawing the bounding box of each
-// group in view with an occlusion query: a box without a single visible pixel hides its group from the pre-pass and the
-// scene pass. The boxes write no colour or depth. A query's result arrives a frame or more later, so:
+// The static meshes are grouped by place and size, and the G-buffer pass (deferred.js) ends by drawing the bounding box of
+// each group in view with an occlusion query: a box without a single visible pixel hides its group from the G-buffer and
+// scene passes. The boxes write no colour or depth. A query's result arrives a frame or more later, so:
 // - boxes are a little larger than what they hold, and a group is hidden only after a few results in a row;
 // - a group shows again with the first result that says so, whenever its box leaves the view, and on camera cuts.
-// Shadows are unaffected: the casters are also on the layer that only the shadow cameras render.
+// Shadows are unaffected: the shadow cameras render layer 0, which hidden meshes stay on.
 
 const CELL = 300; // m
 const MARGIN = 2; // m, on every side of a box
 const HIDE_AFTER = 3; // results in a row
 const CUT_DISTANCE = 15; // m the camera moves in a frame when it is not driven or flown there
 const CUT_COS = Math.cos(0.35);
+const DRAWN_LAYERS = (1 << G_BUFFER_LAYER) | (1 << DEFERRED_LAYER) | (1 << FORWARD_LAYER);
 
 const state = { groups: [], position: new THREE.Vector3(Infinity, 0, 0), direction: new THREE.Vector3(), frame: 0 };
 const _direction = new THREE.Vector3();
@@ -34,11 +35,10 @@ function setupOcclusionCulling(scene, meshes) {
     const z = Math.floor((_box.min.z + _box.max.z) / 2 / cell);
     const key = `${scale},${x},${z}`;
     let group = groups.get(key);
-    if (!group) groups.set(key, (group = { meshes: [], box: new THREE.Box3(), reach: 0, query: null, results: 0, seen: -1, hidden: false }));
-    group.meshes.push(mesh);
+    if (!group) groups.set(key, (group = { meshes: [], box: new THREE.Box3(), reach: 0, query: null, results: 0, seen: 0, hidden: false }));
+    group.meshes.push({ mesh, mask: 0 });
     group.box.union(_box);
     group.reach = Math.max(group.reach, reach);
-    if (mesh.castShadow) mesh.layers.enable(SHADOW_PROXY_LAYER);
   }
 
   const geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -52,13 +52,15 @@ function setupOcclusionCulling(scene, meshes) {
     group.box.getSize(query.scale);
     query.matrixAutoUpdate = false;
     query.updateMatrix();
-    query.layers.set(PRE_PASS_LAYER);
+    query.layers.set(G_BUFFER_LAYER);
     query.renderOrder = 1000; // after everything that can hide it
     query.occlusionTest = true;
     query.userData.occlusionQuery = true;
     if (first) query.userData.sharesPipelineWith = first;
     else first = query;
     query.onBeforeRender = (renderer) => {
+      // The shader warm-up comes before the first frame's update, and the G-buffer renders twice when its size changes
+      if (group.seen === state.frame) return;
       group.results = renderer.isOccluded(query) ? group.results + 1 : 0;
       group.seen = state.frame;
     };
@@ -70,16 +72,16 @@ function setupOcclusionCulling(scene, meshes) {
 
 function setHidden(group, hidden) {
   group.hidden = hidden;
-  for (const mesh of group.meshes) {
-    if (hidden) mesh.layers.disable(0);
-    else {
-      mesh.layers.enable(0);
-      mesh.layers.enable(PRE_PASS_LAYER);
-    }
+  for (const entry of group.meshes) {
+    const { layers } = entry.mesh;
+    if (hidden) {
+      entry.mask = layers.mask;
+      layers.mask &= ~DRAWN_LAYERS;
+    } else layers.mask = entry.mask;
   }
 }
 
-// Per frame, before updateSceneCulling(), which takes far meshes off the pre-pass layer
+// Per frame, before updateSceneCulling(), which moves far meshes on and off the G-buffer's layer
 function updateOcclusionCulling(camera) {
   const { position } = camera;
   camera.getWorldDirection(_direction);
@@ -97,10 +99,10 @@ function updateOcclusionCulling(camera) {
 }
 
 // Per frame, after updateSceneCulling()
-function hideOccludedFromPrePass() {
+function hideOccludedFromGBuffer() {
   for (const group of state.groups) {
-    if (group.hidden) for (const mesh of group.meshes) mesh.layers.disable(PRE_PASS_LAYER);
+    if (group.hidden) for (const { mesh } of group.meshes) mesh.layers.disable(G_BUFFER_LAYER);
   }
 }
 
-export { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromPrePass };
+export { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromGBuffer };
