@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, pass, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
+  Fn, If, pass, texture, sample, normalView, positionViewDirection, metalness, roughness,
   specularColorBlended, ambientOcclusion, unpackOctahedralToNormal, builtinAOContext,
   builtinIndirectSpecularContext, builtinIndirectDiffuseContext, context, rtt, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
@@ -27,6 +27,7 @@ import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { createStreetLight } from './street-light.js';
+import { createBuildingReflections } from './building-reflections.js';
 import { createHeightMap, setupDistantShadows, createScreenLight } from './city-light.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
@@ -147,7 +148,8 @@ async function initApp() {
   markInit('blocks');
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
   const heightMap = createHeightMap(allColliders);
-  const streetLight = createStreetLight(heightMap, setupDistantShadows(heightMap));
+  const shade = setupDistantShadows(heightMap);
+  const streetLight = createStreetLight(heightMap, shade);
   createScreenLight(scene, heightMap);
   markInit('cityLight');
 
@@ -305,19 +307,22 @@ async function initApp() {
   // Surfaces that aren't metallic are left out, so that the blur by roughness never bleeds onto matte neighbours, and the
   // sample and the lift are skipped where nothing reflects. That is decided per pixel, not when a material's shader is
   // built: three.js shares one shader between materials that differ only in the value of their roughness.
-  const blurredReflections = ssrPass.getBlurredTextureNode(roughness);
+  const blurredReflections = (rough) => {
+    const node = ssrPass.getBlurredTextureNode(rough);
+    return texture(node.value, screenUV).level(node.levelNode);
+  };
+  const reflections = createBuildingReflections({
+    camera: cameraSystem.camera, lighting: lightingSystem, map: heightMap, heights: streetLight.heights, shade,
+    depth: gBufferDepth, gloss: gBufferGloss, normals: gBuffer.getTextureNode('normal'),
+    ssr: { node: blurredReflections, distance: SSR_DISTANCE, roughness: SSR_ROUGHNESS }, resolutionScale: RENDER_SCALE
+  });
   const sceneReflections = Fn(() => {
-    const fade = metalness.greaterThan(0).select(
-      smoothstep(SSR_DISTANCE, SSR_DISTANCE / 2, positionView.z.negate())
-        .mul(smoothstep(SSR_ROUGHNESS, 0.55, roughness)),
-      0
-    ).toVar();
     const result = vec4(0).toVar();
-    If(fade.greaterThan(0), () => {
-      const hit = texture(blurredReflections.value, screenUV).level(blurredReflections.levelNode).toVar();
+    If(metalness.greaterThan(0), () => {
+      const hit = texture(reflections.value, screenUV).level(0).toVar();
       If(hit.a.greaterThan(0), () => {
         // The materials dim their reflections by how much of the surroundings hides the sky (the street canyon's aoNode &
-        // GTAO). What SSR found is those very surroundings, so it is lifted by as much beforehand: the specular occlusion of
+        // GTAO). What the rays found is those very surroundings, so it is lifted by as much beforehand: the specular occlusion of
         // PhysicalLightingModel.ambientOcclusion(), undone. Without it, puddles keep a quarter of their reflections.
         const facing = normalView.dot(positionViewDirection).clamp();
         const visible = ambientOcclusion.sub(facing.add(ambientOcclusion).pow(roughness.mul(-16).sub(1).exp2()).oneMinus()).clamp();
@@ -325,7 +330,7 @@ async function initApp() {
         const b = specularColorBlended.mul(-4.7951).add(0.6417);
         const c = specularColorBlended.mul(2.7552).add(0.6903);
         const multiBounce = max(vec3(visible), a.mul(visible).add(b).mul(visible).add(c).mul(visible));
-        result.assign(hit.mul(vec4(multiBounce.max(0.05).reciprocal(), 1)).mul(fade));
+        result.assign(hit.mul(vec4(multiBounce.max(0.05).reciprocal(), 1)));
       });
     });
     return result;
@@ -345,6 +350,7 @@ async function initApp() {
     gBuffer.getTextureNode().toVar();
     occlusion.getTextureNode().toVar();
     ssrPass.getTextureNode().toVar();
+    reflections.toVar();
     if (edges) edges.toVar();
     litScene.toVar();
     scenePass.getTextureNode().toVar(); // sets it up before the G-buffer first renders, which clears their shared depth through it
