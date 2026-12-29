@@ -24,7 +24,10 @@ import {
   dot,
   fwidth,
   select,
-  uniform
+  uniform,
+  mod,
+  time,
+  uv
 } from 'three/tsl';
 import { cityUniforms, filteredPulse } from './tsl-materials.js';
 import {
@@ -2396,7 +2399,8 @@ function registerLandmarkExclusions() {
   for (const b of OUTER_BRIDGES) addExclusionCapsule(b.a.x, b.a.z, b.b.x, b.b.z, b.width * 0.5 + 9);
 }
 
-// Canvas-lettered sign face (transparent background) for the waterfront signs
+// Canvas-lettered sign face (transparent background) for the waterfront signs: painted letters with neon tubes along
+// their edges
 function makeSignTexture(text, { font, color, glow, width = 1024, height = 256 }) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -2408,23 +2412,32 @@ function makeSignTexture(text, { font, color, glow, width = 1024, height = 256 }
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = glow;
-  ctx.lineWidth = height * 0.035;
-  ctx.strokeText(text, width / 2, height * 0.54);
-  ctx.fillStyle = color;
-  ctx.fillText(text, width / 2, height * 0.54);
+  ctx.translate(width / 2, height * 0.54);
+  const fit = Math.min(1, (width * 0.94) / ctx.measureText(text).width); // the fonts differ in width
+  ctx.scale(fit, 1);
+  ctx.lineWidth = height * 0.06;
+  ctx.strokeText(text, 0, 0);
+  ctx.fillStyle = glow;
+  ctx.fillText(text, 0, 0);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = height * 0.024;
+  ctx.strokeText(text, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
 }
 
-function createSignMaterial(tex, nightGlow) {
+// Every `period` seconds the sign goes out and lights up again, letter after letter
+function createSignMaterial(tex, nightGlow, period) {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0.0, side: THREE.DoubleSide });
   const t = texture(tex);
   mat.colorNode = t.rgb;
   mat.opacityNode = t.a;
   mat.alphaTest = 0.4;
-  mat.emissiveNode = t.rgb.mul(float(0.25).add(nightFactorNode().mul(nightGlow)));
+  const since = mod(time, period).sub(0.7).toConst();
+  const lit = step(uv().x, since.div(2.4)).mul(0.92).add(0.08);
+  mat.emissiveNode = t.rgb.mul(float(0.25).add(nightFactorNode().mul(nightGlow))).mul(lit);
   return mat;
 }
 
@@ -2461,7 +2474,7 @@ function buildBoroughLandmarks(parts, mats, list, group) {
   // --- Pepsi-Cola sign (Gantry Plaza State Park), facing Manhattan ---
   const P = LANDMARK_SITES.pepsi;
   const pepsiTex = makeSignTexture('Pepsi-Cola', { font: 'italic bold 190px "Snell Roundhand", "Brush Script MT", "Segoe Script", cursive', color: '#ff2a2a', glow: '#7a0505' });
-  const pepsiMat = createSignMaterial(pepsiTex, 4.0);
+  const pepsiMat = createSignMaterial(pepsiTex, 5.0, 19);
   const signW = 34;
   const signH = 9;
   const pg = new THREE.PlaneGeometry(1, 1);
@@ -2487,7 +2500,7 @@ function buildBoroughLandmarks(parts, mats, list, group) {
   list.push({ x: D.x - 2, y: 40, z: D.z - 10, w: 16, h: 10, d: 16, rot: 0, tint: [0.45, 0.25, 0.18], style: 2, seed: 23 });
   parts.add(mats.brick, new THREE.CylinderGeometry(1.8, 2.5, 64, 10), parts.matrixOf(D.x - 10, 32, D.z + 22, 1, 1, 1));
   const dominoTex = makeSignTexture('DOMINO SUGARS', { font: 'bold 150px "Futura", "Avenir Next Condensed", "Arial Narrow", sans-serif', color: '#ffc61a', glow: '#6b4a00' });
-  const dm = new THREE.Mesh(pg, createSignMaterial(dominoTex, 3.0));
+  const dm = new THREE.Mesh(pg, createSignMaterial(dominoTex, 4.0, 26));
   dm.position.set(D.x - 17.4, 45.5, D.z);
   dm.rotation.y = -Math.PI / 2;
   dm.scale.set(36, 9, 1);

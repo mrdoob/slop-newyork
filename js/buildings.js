@@ -31,7 +31,6 @@ import {
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createStorefrontMaterial,
-  createBillboardMaterial,
   filteredPulse
 } from './tsl-materials.js';
 import { GEO } from './nyc-geodata.js';
@@ -40,6 +39,7 @@ import { createBuildingFootprints } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
+import { BillboardBuilder, coverWall } from './billboards.js';
 import { flagRange } from './batching.js';
 
 // Surveyed footprints define buildings and collisions; architectural details stream around the player.
@@ -213,7 +213,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const materials = facades.map(([create, opts]) => create({ ...opts, footprintLocal: true }));
   const storeys = facades.map(([, opts]) => opts.floorHeight);
 
-  const broadwayBillboards = [];
+  const SCREENS_FROM = 7.5; // m, above the storefronts
 
   // Times Square's billboard-facing walls look onto Broadway and 7th Avenue between 42nd and 47th St.
   const TS = (() => {
@@ -408,81 +408,33 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     }
   }
 
-  // Times Square: tiers of billboards up every street wall that looks onto the bowtie (podiums and the tower
-  //     shafts set back above them alike), from above the storefront marquees to ~62 m, split into screens up to
-  //     ~26 m wide (the odd screen left out)
+  // Times Square: advertising screens up every street wall that looks onto the bowtie (podiums and the tower shafts set
+  // back above them alike), from above the storefront marquees to ~62 m (billboards.js)
   if (TS) {
-    const hash = (a, b) => Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
-    function addBillboards(cx, cz, nx, nz, length, base, top) {
-      if (length < 8 || top - base < 8) return;
-      const ax = -nz, az = nx;
-      const seen = [0.2, 0.5, 0.8].some((t) => [6, 12, 20, 30].some((d) => {
-        const u = (t - 0.5) * length;
-        return inBowtie(cx + nx * d + ax * u, cz + nz * d + az * u);
-      }));
-      if (!seen) return;
-      const n = Math.max(1, Math.ceil((length - 2) / 26));
-      const pw = (length - 2 - (n - 1) * 1.2) / n;
-      for (let i = 0; i < n; i++) {
-        const u = -length * 0.5 + 1 + i * (pw + 1.2) + pw * 0.5;
-        let y = base;
-        for (let tier = 0; y < top - 6; tier++) {
-          const h = Math.min(top - y, 8 + 8 * hash(u + tier, cx));
-          if (h < 6) break;
-          if (hash(cz + tier, u) > 0.12) {
-            broadwayBillboards.push({
-              x: cx + nx * 0.35 + ax * u,
-              y: y + h * 0.5,
-              z: cz + nz * 0.35 + az * u,
-              w: pw,
-              h,
-              rotY: Math.atan2(nx, nz),
-              variant: Math.floor(hash(cx + i, cz + tier) * 6)
-            });
-          }
-          y += h + 1.2;
-        }
-      }
-    }
+    const random = mulberry32(1904); // when Longacre Square became Times Square
+    const builder = new BillboardBuilder();
     for (const b of surveyedBuildings) {
       if (b.maxZ < TS.zN - 40 || b.minZ > TS.zS + 40 || Math.abs(b.cx - TS.x7) > 280) continue;
+      const top = Math.min(b.height + 0.22 - 2, 62);
       for (const { outer } of b.polygons) {
         for (let i = 0; i < outer.length; i++) {
           const a = outer[i], c = outer[(i + 1) % outer.length];
           const dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz);
-          if (length < 8) continue;
-          addBillboards((a.x + c.x) / 2, (a.z + c.z) / 2, dz / length, -dx / length,
-            length, 7.5, Math.min(b.height + 0.22 - 2, 62));
+          if (length < 8 || top < SCREENS_FROM + 8) continue;
+          const at = { x: (a.x + c.x) / 2, z: (a.z + c.z) / 2, nx: dz / length, nz: -dx / length };
+          const seen = [0.2, 0.5, 0.8].some((t) => [6, 12, 20, 30].some((d) => {
+            const u = (t - 0.5) * length;
+            return inBowtie(at.x + at.nx * d - at.nz * u, at.z + at.nz * d + at.nx * u);
+          }));
+          if (seen) coverWall(builder, at, length, SCREENS_FROM, top, random);
         }
       }
     }
+    group.add(builder.build('TimesSquare'));
   }
 
-  // ============================================================================
-  // STATIC BILLBOARDS
-  // ============================================================================
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const dummy = new THREE.Object3D();
-
-  // Billboards: one merged mesh per poster theme
-  {
-    const byVariant = new Map();
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    for (const bb of broadwayBillboards) {
-      const g = new THREE.PlaneGeometry(bb.w, bb.h);
-      g.applyMatrix4(m.compose(new THREE.Vector3(bb.x, bb.y, bb.z), q.setFromAxisAngle(up, bb.rotY), new THREE.Vector3(1, 1, 1)));
-      if (!byVariant.has(bb.variant)) byVariant.set(bb.variant, []);
-      byVariant.get(bb.variant).push(g);
-    }
-    for (const [variant, geos] of byVariant) {
-      const mesh = new THREE.Mesh(mergeGeometries(geos), createBillboardMaterial(variant));
-      mesh.name = `TimesSquareBillboards_${variant}`;
-      group.add(mesh);
-      for (const g of geos) g.dispose();
-    }
-  }
 
   // ============================================================================
   // STREAMED ARCHITECTURAL DETAILS
