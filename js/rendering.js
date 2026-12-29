@@ -132,8 +132,9 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
     const scale = renderScale(ratio);
     renderer.setPixelRatio(ratio);
     for (const node of [gBuffer, lightingPass, scenePass, edges, litScene, reflections, graded]) node?.setResolutionScale(scale);
-    aoPass.resolutionScale = 0.5 * scale; // half of the scene's resolution: no sharper at more, and the cost doubles
-    ssrPass.resolutionScale = scale; // the scene's own, which keeps reflections sharp (about 3 ms more than half of it on an M1)
+    // The effects take as many pixels per CSS pixel on every display. They are soft, so more of them hardly shows.
+    aoPass.resolutionScale = 0.375 / ratio;
+    ssrPass.resolutionScale = 0.75 / ratio;
     colorGrade.bloomPass.setResolutionScale(0.35 / ratio); // as wide a glow on every display
     cityUniforms.uMipBias.value = Math.log2(scale);
   }
