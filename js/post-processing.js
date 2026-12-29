@@ -14,7 +14,7 @@ import {
   vec2,
   vec3,
   vec4,
-  dot,
+  luminance,
   mix,
   min,
   max,
@@ -69,10 +69,10 @@ function createPostProcessing(renderer, sceneColor) {
     const sum = vec2(0).toVar();
     Loop(METER_ROWS * METER_COLUMNS, ({ i }) => {
       const at = vec2(float(i.mod(METER_COLUMNS)).add(0.5).div(METER_COLUMNS), float(i.div(METER_COLUMNS)).add(0.5).div(METER_ROWS)).toConst();
-      const luminance = dot(max(lastFrame.load(ivec2(at.mul(size))).rgb, vec3(0)), vec3(0.2126, 0.7152, 0.0722)).mul(exposure);
+      const brightness = luminance(max(lastFrame.load(ivec2(at.mul(size))).rgb, vec3(0))).mul(exposure);
       const weight = float(1).sub(length(at.sub(0.5)).mul(0.9)); // more in the middle
       // Lamps and the sky's glare count no more than a white wall does
-      sum.addAssign(vec2(log(luminance.clamp(0.002, 1)), 1).mul(weight));
+      sum.addAssign(vec2(log(brightness.clamp(0.002, 1)), 1).mul(weight));
     });
     const target = pow(key.div(exp(sum.x.div(sum.y))), ADAPTATION).clamp(MIN_ADAPTED, MAX_ADAPTED);
     const value = storage(adapted, 'float', 1).element(0);
@@ -92,7 +92,7 @@ function createPostProcessing(renderer, sceneColor) {
 
   const outputNode = Fn(() => {
     const color = exposed.add(bloomPass.rgb).toVar();
-    const luma = dot(color, vec3(0.2126, 0.7152, 0.0722)).toVar();
+    const luma = luminance(color).toVar();
 
     // Gentle cool shadow / warm highlight separation; multiply rather than lifting the black level.
     const shadows = mix(vec3(0.965, 1.005, 1.045), vec3(1), smoothstep(0.02, 0.60, luma));
@@ -101,7 +101,7 @@ function createPostProcessing(renderer, sceneColor) {
 
     // Contrast pivots around middle gray and scales RGB together, avoiding per-channel gamma shifts.
     color.mulAssign(pow(max(luma, 0.0001).div(0.18), contrast.sub(1.0)));
-    const gray = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    const gray = luminance(color);
     const chroma = max(max(color.r, color.g), color.b).sub(min(min(color.r, color.g), color.b));
     const vibrance = float(0.10).mul(float(1).sub(chroma.div(max(max(max(color.r, color.g), color.b), 0.0001))));
     color.assign(max(mix(vec3(gray), color, saturation.add(vibrance)), vec3(0)));
@@ -112,7 +112,7 @@ function createPostProcessing(renderer, sceneColor) {
     const vignette = float(1).sub(smoothstep(0.35, 1.0, radius).mul(0.12));
     // AgX pales bright colors, as film does: some of them, like the taxis' yellow & tail lights' red, is given back
     const toned = agxToneMapping(color.mul(vignette), float(1)).toConst();
-    const vivid = mix(vec3(dot(toned, vec3(0.2126, 0.7152, 0.0722))), toned, RICHNESS).clamp(0, 1);
+    const vivid = mix(vec3(luminance(toned)), toned, RICHNESS).clamp(0, 1);
     return renderOutput(vec4(vivid, 1.0), THREE.NoToneMapping, THREE.SRGBColorSpace);
   })();
 

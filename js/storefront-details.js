@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, step, smoothstep, mix, min, dot } from 'three/tsl';
+import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, step, smoothstep, mix, min, luminance } from 'three/tsl';
 import { cityUniforms, storefrontLabel, STOREFRONTS, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
 import { AWNING_PROJECTION } from './building-details.js';
 import { flagRange } from './batching.js';
@@ -54,7 +54,7 @@ function awningGeometry() {
 const nameRow = (a) => Math.floor(a.namePick * STOREFRONTS.length);
 
 // Letters stand out from the shop's colour: dark on light canvas, cream on dark
-const inkOn = (canvasColor) => mix(color(0xf6f0e2), color(0x1b1a19), step(0.32, dot(canvasColor, vec3(0.2126, 0.7152, 0.0722))));
+const inkOn = (canvasColor) => mix(color(0xf6f0e2), color(0x1b1a19), step(0.32, luminance(canvasColor)));
 
 // Canvas in the shop's colour or striped with cream, its name on the slope (seen from across the street) and the
 // valance (seen from the sidewalk); a third of the open shops' are backlit vinyl that glows at night.
