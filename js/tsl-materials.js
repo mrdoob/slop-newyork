@@ -43,6 +43,7 @@ import {
   step,
   smoothstep,
   dot,
+  cross,
   length,
   normalize,
   reflect,
@@ -77,7 +78,6 @@ const cityUniforms = {
   uSunColor: uniform(new THREE.Color(0xffca92)),
   uSkyTopColor: uniform(new THREE.Color(0x2c568c)),
   uSkyHorizonColor: uniform(new THREE.Color(0xebd1b5)),
-  uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()),
   uInteriorGlow: uniform(0.78),
   uRoadWetness: uniform(0.38),
   uMipBias: uniform(0) // for lettering: picks its mipmaps for the full resolution instead of the scene's lower one (main.js)
@@ -839,19 +839,10 @@ function storefront(wall, shop, y) {
         });
         const interior = mix(room.mul(light).mul(mix(0.35, 0.95, lit)), light, fixture.mul(lit));
         const interiorGlow = lit.mul(float(0.55).add(fixture.mul(2.2)));
-        // The glass lets less of the interior through at grazing angles. Its reflection of the street is a featureless
-        // blur (pavement below, the daylit facades across at eye level, the sky higher up), so the glass of dark shops
-        // is not black by day; any windows or rooflines in it would match none of the real buildings opposite. SSR adds
-        // the real street where it is on screen. Shop walls are vertical, so the reflected ray climbs as the view ray does.
-        const rise = view.y;
-        const daylight = float(1).sub(night);
-        const sky = mix(cityUniforms.uSkyHorizonColor, cityUniforms.uSkyTopColor, smoothstep(0.4, 0.9, rise));
-        const street = mix(color(0x45443f), color(0x5f5148), smoothstep(-0.25, 0.05, rise)).mul(daylight);
-        const reflected = mix(street, sky, smoothstep(0.45, 0.85, rise));
+        // The glass lets less of the interior through at grazing angles, where it mirrors the street
         glassColor.assign(interior.mul(float(1).sub(sheen)));
         // Shops are lit by day as well as by night, so their interiors still read through the glass by day
-        glassEmission.assign(interior.mul(interiorGlow).mul(float(1).sub(sheen)).mul(max(cityUniforms.uInteriorGlow, 0.62))
-          .add(reflected.mul(sheen).mul(0.9)));
+        glassEmission.assign(interior.mul(interiorGlow).mul(float(1).sub(sheen)).mul(max(cityUniforms.uInteriorGlow, 0.62)));
       });
 
       // The gate covers the glass (seen is zero under it)
@@ -910,10 +901,7 @@ function createBuildingEntrance(facade, trim, local, modern = false) {
       const choice = hash2D(vec2(boxSeed, floor(grid)));
       const paint = modern ? color(0x282d32) : mix(color(0x49372a), color(0x263d33), step(0.5, choice));
       const door = mix(mix(paint, paint.mul(0.62), panel), color(0x14191c), seam);
-      const view = normalize(cameraPosition.sub(positionWorld));
-      const fresnel = pow(float(1).sub(abs(dot(view, facadeWorldNormal))).clamp(0, 1), 2);
-      const glassColor = mix(color(0x23302c), cityUniforms.uSkyHorizonColor, fresnel.mul(0.5).add(0.10));
-      const doorColor = mix(mix(door, glassColor, glazing), color(0xa6a69b), handle);
+      const doorColor = mix(mix(door, color(0x23302c), glazing), color(0xa6a69b), handle);
       result.assign(mix(mix(trim.mul(0.85), color(0x101515), recess), doorColor, leaf));
     });
     return result;
@@ -995,46 +983,13 @@ function createCurtainWallMaterial(opts = {}) {
   mat.colorNode = Fn(() => {
     const louverStripes = sin(vCoord.mul(22.0)).mul(0.5).add(0.5);
 
-    // Per-Pane Thermal/Wind Glass Warble & Pillow Distortion
-    const paneRandX = hash2D(cellId.add(vec2(uSeed, 3.7))).sub(0.5);
-    const paneRandY = hash2D(cellId.add(vec2(11.3, uSeed))).sub(0.5);
-    const pillowBowX = cellUV.x.sub(0.5).mul(0.11).add(paneRandX.mul(0.09));
-    const pillowBowY = cellUV.y.sub(0.55).mul(0.11).add(paneRandY.mul(0.09));
-
-    const sunDir = normalize(cityUniforms.uSkySunDir);
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const nPane = normalize(normalWorldGeometry.add(vec3(pillowBowX, pillowBowY, pillowBowX.negate())));
-    const reflectDir = reflect(viewDir.negate(), nPane);
-
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, nPane))), 0.0, 1.0), 2.1);
-    const reflectElev = clamp(reflectDir.y.mul(0.65).add(0.38), 0.0, 1.0);
-
-    // Reflected neighboring Manhattan skyscrapers silhouette, its edge & window grid filtered by their screen footprint
-    const refAzimuth = uCoord.mul(0.045).add(reflectDir.x.mul(3.8)).add(reflectDir.z.mul(3.8));
-    const neighborTowerH = hash2D(vec2(floor(refAzimuth.mul(2.4)), uSeed)).mul(0.46).add(0.16);
-    const elevAA = fwidth(reflectElev).add(0.004);
-    const inReflectedTower = smoothstep(neighborTowerH.add(elevAA), neighborTowerH.sub(elevAA), reflectElev);
-    const refCols = refAzimuth.mul(15.0);
-    const refRows = reflectElev.mul(30.0);
-    const refWinGrid = filteredPulse(fract(refCols), 0.32, 1.0, fwidth(refCols))
-      .mul(filteredPulse(fract(refRows), 0.32, 1.0, fwidth(refRows)));
-    const reflectedBuildingCol = mix(
-      color(0x0c1420),
-      color(0xffd494),
-      refWinGrid.mul(0.42).mul(cityUniforms.uInteriorGlow)
-    );
-
-    const skyReflect = mix(cityUniforms.uSkyHorizonColor, cityUniforms.uSkyTopColor, clamp(reflectElev.mul(1.4), 0.0, 1.0));
-    const envReflection = mix(skyReflect, reflectedBuildingCol, inReflectedTower.mul(0.62));
-    const sunSpec = pow(max(dot(reflectDir, sunDir), 0.0), 48.0).mul(1.25);
-
     // Interior mapping behind the upper-floor glazing.
     const pooledDirt = float(1.0).sub(smoothstep(spandrelRatio, spandrelRatio + 0.22, cellUV.y)).mul(0.32);
     const grime = float(0.56).add(pooledDirt).clamp(0.0, 0.92);
     const glazedBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), cGlass, grime);
 
-    const glassColor = mix(glazedBase, envReflection, fresnel.mul(uReflectivity).add(0.18))
-      .add(cityUniforms.uSunColor.mul(sunSpec));
+    // The metallic coating of solar control glass, which mirrors more than bare glass does
+    const glassColor = glazedBase.add(color(0xb4c4cc).mul(uReflectivity).mul(0.3));
 
     const spandrelDark = cFrame.mul(0.52);
     const frameBase = mix(cFrame, spandrelDark, filteredPulse(cellUV.y, 0.0, spandrelRatio, fw.y));
@@ -1073,7 +1028,13 @@ function createCurtainWallMaterial(opts = {}) {
       .mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
     const mullionRelief = float(1.0).sub(inPane).mul(0.014).add(coping.mul(0.01));
 
-    return bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade));
+    // No pane is quite flat, nor in line with the next: what they mirror bends and breaks from one to the next
+    const tilt = vec2(hash2D(cellId.add(vec2(uSeed, 3.7))), hash2D(cellId.add(vec2(11.3, uSeed)))).sub(0.5).mul(0.012)
+      .add(cellUV.sub(0.5).mul(vec2(0.014, 0.01))).mul(inPane).mul(float(1.0).sub(isRoof))
+      .mul(float(1.0).sub(smoothstep(0.15, 0.6, max(fw.x, fw.y))));
+    const along = normalize(cross(vec3(0, 1, 0), normalWorldGeometry).add(vec3(1e-5, 0, 0)));
+    const bend = cameraViewMatrix.transformDirection(along).mul(tilt.x).add(cameraViewMatrix.transformDirection(vec3(0, 1, 0)).mul(tilt.y));
+    return normalize(bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade)).add(bend));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -1329,12 +1290,10 @@ function createPreWarBuildingMaterial(opts = {}) {
     // Grimy soda-lime glazing film (SkyscraperGenerator.js line 1688): baseline haze so panes read as glass, not open holes
     const upperGrime = float(0.52).add(sootDirt.mul(0.35)).add(pooledDirt).clamp(0.0, 0.90);
 
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorldGeometry))), 0.0, 1.0), 2.0);
     const recessShade = float(1.0).sub(max(lintelShadow, jambShadow));
 
     const upperGlassBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), cGlass, upperGrime);
-    const glassCol = mix(upperGlassBase, cityUniforms.uSkyHorizonColor, fresnel.mul(0.52).add(0.08)).mul(recessShade);
+    const glassCol = upperGlassBase.mul(recessShade);
 
     const frameCol = masonryTint.mul(0.46).mul(recessShade);
     const roofNoise = noise2D(positionWorld.xz.mul(0.35));
@@ -1520,10 +1479,7 @@ function createChryslerCrownMaterial() {
     const innerGlass = mask.y;
     const radialSeam = mask.z;
 
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorld))), 0.0, 1.0), 1.6);
-    const skyReflect = mix(cityUniforms.uSkyHorizonColor, color(0xffffff), 0.60);
-    const steelSurface = mix(mix(cSteel, cSeam, radialSeam.mul(0.55)), skyReflect, fresnel.mul(0.68));
+    const steelSurface = mix(cSteel, cSeam, radialSeam.mul(0.55));
 
     const glowAmt = clamp(cityUniforms.uInteriorGlow.mul(0.85).add(0.28), 0.28, 1.0);
     const glassCol = mix(cWindowGlass, cGoldGlow, glowAmt.mul(0.78));
@@ -1553,25 +1509,10 @@ function createChryslerCrownMaterial() {
   return mat;
 }
 
-// Vehicle paint with Fresnel reflections and a sharp sun highlight.
+// Glossy vehicle paint
 function createCarPaintMaterial(baseHex = 0xffc218) {
   if (_carPaintCache.has(baseHex)) return _carPaintCache.get(baseHex);
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.56,
-    roughness: 0.11
-  });
-
-  const cBase = color(baseHex);
-
-  mat.colorNode = Fn(() => {
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const sunDir = normalize(cityUniforms.uSkySunDir);
-    const reflectDir = reflect(viewDir.negate(), normalWorld);
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorld))), 0.0, 1.0), 2.2);
-    const envCol = mix(cityUniforms.uSkyHorizonColor, color(0xffffff), clamp(reflectDir.y.mul(0.55).add(0.5), 0.0, 1.0));
-    const clearcoatSpec = pow(max(dot(reflectDir, sunDir), 0.0), 36.0).mul(0.55);
-    return mix(cBase, envCol, fresnel.mul(0.48)).add(cityUniforms.uSunColor.mul(clearcoatSpec));
-  })();
+  const mat = new THREE.MeshStandardNodeMaterial({ color: baseHex, metalness: 0.4, roughness: 0.11 });
 
   _carPaintCache.set(baseHex, mat);
   return mat;
