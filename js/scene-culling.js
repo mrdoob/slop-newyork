@@ -9,7 +9,8 @@ import * as THREE from 'three/webgpu';
 // 2. Gives the big static shadow casters (facade boxes, piers, viaducts...) position-only stand-ins cut into cells, on
 //    a layer only the shadow cascade cameras render (they cull the cells outside the ~300 m the cascades cover); the
 //    originals stop casting. The stand-ins share one material per face side, so a cell costs one draw.
-// 3. Splits the remaining large batches into cells for view-frustum culling, keeping their full draw distance.
+// 3. Splits the remaining large batches, instanced or merged (sidewalks, curbs, piers), into cells for view-frustum culling,
+//    keeping their full draw distance.
 // 4. Puts the opaque surfaces that GTAO and SSR see on a layer of their own, which far static meshes leave
 //    (updateSceneCulling): at street level most of the meshes in view are too far away to show in the ambient occlusion or a
 //    reflection. This spares the materials that stay forward a draw in the G-buffer; deferred ones are always in it.
@@ -26,6 +27,9 @@ const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at stree
 const CULL_MAX = 2000; // beyond this the props are kept at any distance
 const PROXY_CELL = 500; // the far cascade spans ~400 m at street level: a cascade sees a few cells
 const STATIC_CELL = 1000;
+const MERGED_RADIUS = 1200; // merged meshes that reach further are split
+const MERGED_SPAN = 8000; // ...into larger cells beyond this radius: the shores across the rivers reach tens of km
+const MERGED_TRIANGLES = 4000; // ...if they have more triangles than this
 
 const _m = new THREE.Matrix4();
 const _wm = new THREE.Matrix4();
@@ -139,7 +143,7 @@ function proxyableMaterial(mat) {
 
 function replaceWithChunks(mesh, cell) {
   const parent = mesh.parent;
-  const chunks = chunkInstancedMesh(mesh, cell);
+  const chunks = mesh.isInstancedMesh ? chunkInstancedMesh(mesh, cell) : splitMergedMesh(mesh, cell);
   parent.remove(mesh);
   chunks.forEach((chunk, k) => {
     parent.add(chunk);
@@ -148,6 +152,37 @@ function replaceWithChunks(mesh, cell) {
     chunk.updateMatrixWorld(true);
   });
   return chunks;
+}
+
+// One mesh per `cell` x `cell` m square of the triangles' centres, sharing the source's vertices and material (so the same
+// shader pipeline), each with an index of its own
+function splitMergedMesh(mesh, cell) {
+  const { attributes, index } = mesh.geometry;
+  const { position } = attributes;
+  const vertex = (i) => (index ? index.getX(i) : i);
+  const count = index ? index.count : position.count;
+  const cells = new Map();
+  for (let t = 0; t < count; t += 3) {
+    const a = vertex(t), b = vertex(t + 1), c = vertex(t + 2);
+    const x = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
+    const z = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3;
+    const key = Math.floor(x / cell) + ',' + Math.floor(z / cell);
+    let ids = cells.get(key);
+    if (!ids) cells.set(key, (ids = []));
+    ids.push(a, b, c);
+  }
+  return Array.from(cells, ([key, ids]) => {
+    const geo = new THREE.BufferGeometry();
+    for (const name in attributes) geo.setAttribute(name, attributes[name]);
+    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ids), 1));
+    geo.boundingBox = new THREE.Box3();
+    for (const i of ids) geo.boundingBox.expandByPoint(_a.fromBufferAttribute(position, i));
+    geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const part = new THREE.Mesh(geo, mesh.material);
+    copyObjectState(part, mesh);
+    part.userData.occlusionGroup = `merged,${cell},${key}`; // the parts in a cell share an occlusion query (occlusion-culling.js)
+    return part;
+  });
 }
 
 /**
@@ -349,6 +384,19 @@ function setupSceneCulling(scene, roots, shadow = null) {
   // These large objects stay visible at any distance and need no per-frame distance checks.
   for (const mesh of largeMeshes) {
     if (!mesh.castShadow) replaceWithChunks(mesh, STATIC_CELL);
+  }
+  const mergedMeshes = [];
+  for (const root of roots) {
+    root.traverse((o) => {
+      if (!isStaticMesh(o) || o.isInstancedMesh || o.castShadow || o.userData.cullDistance > 0) return;
+      if (Array.isArray(o.material) || o.material.transparent || triangleCount(o.geometry) < MERGED_TRIANGLES) return;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      if (o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() > MERGED_RADIUS) mergedMeshes.push(o);
+    });
+  }
+  for (const mesh of mergedMeshes) {
+    const radius = mesh.geometry.boundingSphere.radius * mesh.matrixWorld.getMaxScaleOnAxis();
+    replaceWithChunks(mesh, STATIC_CELL * 2 ** Math.max(0, Math.ceil(Math.log2(radius / MERGED_SPAN))));
   }
 
   state.culled = culled;
