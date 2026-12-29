@@ -168,11 +168,18 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   const tabs = [...menu.querySelectorAll('.menu-tabs [data-tab]')];
   let menuOpen = false;
 
+  // The map covers the city, so the game waits behind it. The other tabs show the city, which goes on.
+  const isPaused = () => menuOpen && menu.dataset.tab === 'map';
+  function pauseForMap() {
+    mapSystem.toggleFullMap(isPaused());
+    audioSystem.setPaused(isPaused());
+  }
+
   function showTab(name) {
     menu.dataset.tab = name;
     for (const tab of tabs) tab.setAttribute('aria-current', String(tab.dataset.tab === name));
     for (const pane of panes) pane.hidden = pane.dataset.pane !== name;
-    mapSystem.toggleFullMap(menuOpen && name === 'map');
+    pauseForMap();
     showPlace();
     const pane = panes.find((p) => !p.hidden);
     (pane.querySelector('.active') || pane.querySelector('button:not([hidden])'))?.focus({ preventScroll: true });
@@ -202,7 +209,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     menu.classList.add('hidden');
     document.body.classList.remove('menu-open');
     if (menu.contains(document.activeElement)) document.activeElement.blur();
-    mapSystem.toggleFullMap(false);
+    pauseForMap();
     controllerManager.resetInput();
     touchControls.setEnabled(true);
     gamepadControls.setEnabled(true);
@@ -441,7 +448,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   selectCamera('chase', true);
   selectTime('golden', true);
 
-  return { gamepadControls, update };
+  return { gamepadControls, isPaused, update };
 }
 
 export { createInterface };
