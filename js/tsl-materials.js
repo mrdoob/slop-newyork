@@ -878,7 +878,10 @@ function storefront(wall, shop, y) {
 // alone, so the facade shaders above them never carry the storefront's code.
 function createStorefrontMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial();
-  const shop = storefront(attribute('shopWall', 'vec3'), attribute('shop', 'vec4'), positionWorld.y);
+  // Not interpolated: although a quad's corners agree on its shop, GPUs may round interpolated values differently from pixel
+  // to pixel, which the hashes of the seed would turn into noise
+  const keeper = varying(attribute('shop', 'vec4')).setInterpolation(THREE.InterpolationSamplingType.FLAT);
+  const shop = storefront(attribute('shopWall', 'vec3'), keeper, positionWorld.y);
   mat.colorNode = shop.element(0);
   mat.emissiveNode = shop.element(1);
   mat.roughnessNode = shop.element(2).x;
