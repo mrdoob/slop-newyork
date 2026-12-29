@@ -33,6 +33,7 @@ import {
 const FONT = '"Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const MIN_ZOOM = 0.015; // full map, pixels per metre: the whole harbour, Staten Island to the Bronx
 const MAX_ZOOM = 3.0; // single lots
+const GROUND_OPACITY = 0.55; // the city, still running, shows through the ground but not through the names & marks
 
 // Map palette (in step with css/style.css): light streets between near-black blocks, muted parks & water, a taxi-yellow
 // route and white landmarks & player
@@ -906,6 +907,7 @@ class NYCMapSystem {
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.fullCanvas.width, this.fullCanvas.height);
     ctx.drawImage(this.fullStatic, 0, 0);
     v.screen(ctx);
     const toX = (wx) => v.toX(wx);
@@ -951,6 +953,11 @@ class NYCMapSystem {
 
     // 2. The ground: boroughs, islands, Manhattan's blocks, parks, footprints, highways & bridges
     this.drawWorld(ctx, v);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = `rgba(0, 0, 0, ${GROUND_OPACITY})`;
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.globalCompositeOperation = 'source-over';
 
     v.screen(ctx);
     const toX = (wx) => v.toX(wx);
