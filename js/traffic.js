@@ -2571,7 +2571,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 // in a lane never changes and every car's leader is simply the next one (cyclically: cars dip below the deck at the
 // end of a lane as if into an underpass and come back up at its start; West St and the FDR's lanes are joined through
 // the Battery Park Underpass, lane points well below ground). Cars queue behind the player standing or
-// driving in their lane, and crash into one they can't stop for. Within HWY_NEAR_LOD m of the camera they use the full model with wheels and cast shadows,
+// driving in their lane. Within HWY_NEAR_LOD m of the camera they use the full model with wheels and cast shadows,
 // up to HWY_MID_LOD m a wheel-less body, further out a coarse ~250-triangle lofted proxy; beyond HWY_FAR_CULL m (or well behind
 // the camera) they aren't drawn.
 const HWY_DRIVER = { a: 1.6, b: 2.8, T: 1.3, s0: 3.0 };
