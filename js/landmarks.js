@@ -125,7 +125,20 @@ function buildLandmarks(scene) {
   // OpenStreetMap outline's grid-aligned box): scaled up to its real height (as wide as the real outline allows, about
   // the model's centre) and moved so its centre stands on the outline's centre. Its colliders follow.
   // -------------------------------------------------------------------------------------------------------------------
-  function fitToSite(objs, site, c0, { height, horizontal, stretch = false, offset = [0, 0] } = {}) {
+  function tiersOf(objs) {
+    const tiers = [];
+    for (const o of objs) {
+      o.updateMatrixWorld(true);
+      o.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        const { min, max } = new THREE.Box3().setFromObject(mesh);
+        // Without the railings, fins & spires
+        if (Math.min(max.x - min.x, max.z - min.z) > 8) tiers.push({ minX: min.x, maxX: max.x, minZ: min.z, maxZ: max.z, maxY: max.y });
+      });
+    }
+    return tiers;
+  }
+  function fitToSite(objs, site, c0, { height, horizontal, stretch = false, setbacks = false, offset = [0, 0] } = {}) {
     if (!site) return;
     const box = new THREE.Box3();
     for (const o of objs) {
@@ -164,6 +177,8 @@ function buildLandmarks(scene) {
       k.maxZ = Math.max(z0, z1);
       k.maxY *= sy;
     }
+    // The collider is one box around it all. The light needs to know where the tower steps back (see createHeightMap)
+    if (setbacks) colliders[c0].tiers = tiersOf(objs);
   }
   const site = (name) => LANDMARK_SITES[name];
   // A site spanning several real outlines (Grand Central + the MetLife Building over it)
@@ -303,7 +318,7 @@ function buildLandmarks(scene) {
       maxZ: b.cz + 25,
       maxY: 245
     });
-    fitToSite([esb], site('Empire State Building'), c0, { height: 443 });
+    fitToSite([esb], site('Empire State Building'), c0, { height: 443, setbacks: true });
   }
 
   // =========================================================================
@@ -392,7 +407,7 @@ function buildLandmarks(scene) {
       maxZ: b.cz + 28,
       maxY: 225
     });
-    fitToSite([chrysler], site('Chrysler Building'), c0, { height: 319 });
+    fitToSite([chrysler], site('Chrysler Building'), c0, { height: 319, setbacks: true });
   }
 
   // =========================================================================
@@ -450,7 +465,7 @@ function buildLandmarks(scene) {
       maxY: 260
     });
 
-    fitToSite([vanderbilt], site('One Vanderbilt'), c0, { height: 427 });
+    fitToSite([vanderbilt], site('One Vanderbilt'), c0, { height: 427, setbacks: true });
   }
 
   // =========================================================================
@@ -789,7 +804,7 @@ function buildLandmarks(scene) {
       maxZ: b.cz + 28,
       maxY: 212
     });
-    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259 });
+    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259, setbacks: true });
   }
 
   // =========================================================================

@@ -26,6 +26,13 @@ test('the height map holds the tallest building, open courtyards and nothing tha
   assert.equal(map.at(1e6, 0), 0);
 });
 
+test('a tower that steps back is as tall as its tiers, not as its collider', () => {
+  const box = { minX: 0, maxX: 80, minZ: 0, maxZ: 80, maxY: 100 };
+  const map = createHeightMap([{ ...box, tiers: [{ ...box, maxY: 30 }, { minX: 20, maxX: 60, minZ: 20, maxZ: 60, maxY: 100 }] }]);
+  assert.equal(map.at(6, 40), 30);
+  assert.equal(map.at(40, 40), 100);
+});
+
 test('a building shades the ground away from the sun, up to the height that the sun clears', () => {
   const map = createHeightMap([tower]);
   const shadeFrom = (sun) => {
