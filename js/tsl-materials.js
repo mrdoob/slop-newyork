@@ -969,7 +969,6 @@ function createCurtainWallMaterial(opts = {}) {
   const uReflectivity = uniform(reflectivity);
   const uSeed = uniform(seed);
 
-
   // The facade cell and the apartment behind each pane are built once and shared by every output below, so the
   // shader carries a single copy of them (and evaluates the interior mapping once per pixel)
   const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, 0, footprintLocal);
@@ -1151,7 +1150,6 @@ function createPreWarBuildingMaterial(opts = {}) {
   const halfWinX = (1.0 - windowRatioX) * 0.5;
   const halfWinY = (1.0 - windowRatioY) * 0.5;
 
-
   // The facade cell, the window opening and the apartment behind it are built once and shared by every output below,
   // so the shader carries a single copy of them (and evaluates the interior mapping once per pixel)
   const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, cornerPier, footprintLocal);
@@ -1266,7 +1264,6 @@ function createPreWarBuildingMaterial(opts = {}) {
     const isSillUnderShadow = filteredPulse(cellUV.y, effHalfY.sub(0.075), effHalfY.sub(0.032), fw.y).mul(sillSpan);
 
     const corniceShadow = smoothstep(0.76, 0.86, cornicePhase).mul(0.32).mul(front);
-
 
     // Faded advertisements on broad party walls. Lettering is evaluated only within the painted panel.
     const signW = max(min(wallW.sub(3.0), 18.0), 0.1);
@@ -1753,7 +1750,6 @@ function createParkPavingMaterial() {
     roughness: 0.86
   });
 
-
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
     const wz = positionWorld.z;
@@ -1811,7 +1807,6 @@ function createParkWallMaterial() {
     metalness: 0.0,
     roughness: 0.9
   });
-
 
   const wallField = (wp, n) => {
     const u = wp.x.mul(abs(n.z)).add(wp.z.mul(abs(n.x)));
@@ -1984,7 +1979,6 @@ function createTreeGrateMaterial() {
     metalness: 0.45,
     roughness: 0.68
   });
-
 
   mat.colorNode = Fn(() => {
     const r = length(positionLocal.xz);
@@ -2297,7 +2291,6 @@ function createRoadSurfaceMaterial() {
   const viewDir = normalize(cameraPosition.sub(positionWorld));
   const waterFresnel = pow(float(1.0).sub(clamp(viewDir.y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
 
-
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
     const wz = positionWorld.z;
@@ -2586,7 +2579,6 @@ function createSidewalkMaterial() {
   const hasCrack = step(0.875, hash2D(flagId.add(vec2(41.7, 9.2)))).mul(float(1.0).sub(replaced));
   const crack = lineAA(crackDist, 0.0012).mul(hasCrack).mul(smoothstep(0.004, 0.02, edgeDist));
 
-
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
     const wz = positionWorld.z;
@@ -2671,7 +2663,6 @@ function createCurbMaterial() {
     metalness: 0.06,
     roughness: 0.72
   });
-
 
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
