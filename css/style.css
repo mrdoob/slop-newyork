@@ -592,7 +592,7 @@ body.menu-open #hud-fps { visibility: hidden; }
 .map-controls button:hover { color: var(--taxi); }
 
 /* ------------------------------------------------------------------------------------------------------------------
-   Touch: the stick & buttons take the bottom corners, so the street goes under the compass and the speed between them
+   Touch: the stick & buttons take the bottom corners, so the street goes under the compass
    ------------------------------------------------------------------------------------------------------------------ */
 #touch-controls {
   position: fixed;
@@ -675,11 +675,8 @@ body.touch-enabled .location {
   text-align: center;
 }
 
-body.touch-enabled .readout {
-  right: auto;
-  left: 50%;
-  transform: translateX(-50%);
-}
+/* The climb buttons sit above the readout */
+body[data-mode='helicopter'] .touch-actions { padding-bottom: 5rem; }
 
 body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
 
@@ -695,13 +692,9 @@ body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
 
 @media (max-width: 620px) {
   .menu-tabs { font-size: 17px; gap: 1.1rem; max-width: calc(100vw - var(--edge) - 60px); }
-  /* Clear of the joystick, above the climb buttons */
-  body.touch-enabled .readout {
-    left: auto;
-    right: var(--right);
-    bottom: calc(var(--bottom) + 112px);
-    transform: none;
-  }
+  /* Altitude over speed, clear of the joystick */
+  body.touch-enabled .readout { flex-direction: column; align-items: flex-end; gap: 1rem; }
+  body[data-mode='helicopter'] .touch-actions { padding-bottom: 10rem; }
   .place-list { display: none; }
   .menu-pane:not(.menu-map) { flex-direction: column; flex-wrap: nowrap; }
   .menu-vehicle .choice { width: auto; padding: 0.4rem 0; }
