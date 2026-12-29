@@ -216,16 +216,19 @@ test('long roads are available near their ends and spawn only in the local secti
 // the player moves. Closed loop: the production react() deciding, steer() turning the car down a straight road (and
 // back onto it), the car braking or speeding up as it decided, and the player keeping on or swerving
 const avoidConsts = ['CAR_DRIVER', 'AVOID_NOTICE', 'AVOID_MARGIN', 'AVOID_HOLD', 'AVOID_STEP', 'AVOID_REACH', 'AVOID_SWITCH',
-  'AVOID_TURN', 'AVOID_BRAKE', 'SPIN_FRICTION'].map((name) => source.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0])
-  .concat(['bendA', 'bendB', 'at', 'danger', 'course'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
+  'AVOID_TURN', 'AVOID_BRAKE', 'SPIN_FRICTION', 'PASS_SPEED', 'PASS_REACH', 'PASS_MARGIN'].map((name) => source.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0])
+  .concat(['bendA', 'bendB', 'at', 'danger', 'course', 'block', 'standing', 'wayPoint'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
 assert.ok(avoidConsts.every(Boolean), 'dodging constants are present');
 
 function dodgeHarness({ road = (x) => Math.abs(x) <= 6.65, others = [] } = {}) {
   const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, connector() {}, curvePoint() {},
-    network: { isRoadClear: (x, z) => road(x, z) } };
+    network: { isRoadClear: (x, z) => road(x, z) }, pedestrianSystem: { fallen: [] }, LOOKAHEAD: 70, phaseOf: () => 'green',
+    ahead: () => null };
+  context.moving = (o) => o === context.player ? !context.standing() : false;
   vm.runInNewContext(avoidConsts.join('\n').replace(/^\s*const /gm, 'var '), context);
   for (const name of ['react', 'calm', 'predictPlayer', 'assess', 'spread', 'dodge', 'clearTo', 'steer', 'previewPoint', 'lanePoint',
-    'pathPoint', 'locate']) context[name] = trafficFunction(name, context);
+    'pathPoint', 'locate', 'measure', 'obstacleBox', 'queued', 'blocker', 'passClear', 'roomBehind', 'goRound', 'wayGap', 'obstacleGap'])
+    context[name] = trafficFunction(name, context);
   context.player = { active: true, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0, halfW: 0.86, halfL: 2.18 };
   // a car heading +z (its right is -x) down the middle of the road at 12 m/s
   const edge = { sx: 0, sz: 0, dx: 0, dz: 1, rx: -1, rz: 0, len: 5000, lanes: [0] };
@@ -426,7 +429,9 @@ test('a standing car does not turn, however far it is off its line', () => {
 
 test('drivers stop short of someone lying in their way, not of someone off to the side', () => {
   const fallen = [];
-  const fallenGap = trafficFunction('fallenGap', { pedestrianSystem: { fallen }, LOOKAHEAD: 70, Math });
+  const context = { pedestrianSystem: { fallen }, LOOKAHEAD: 70, Math };
+  context.wayGap = trafficFunction('wayGap', context);
+  const fallenGap = trafficFunction('fallenGap', context);
   const car = { x: 0, z: 0, yaw: 0, half: 2.25, halfWidth: 0.9 };
   assert.equal(fallenGap(car), Infinity, 'nobody down');
   fallen.push({ x: 0.5, z: 20 });
@@ -436,4 +441,80 @@ test('drivers stop short of someone lying in their way, not of someone off to th
   assert.equal(fallenGap(car), Infinity);
   fallen[0].x = 0; fallen[0].z = -10; // behind it
   assert.equal(fallenGap(car), Infinity);
+});
+
+// A driver behind a player who just stands there, at a crawl down a straight road
+function passHarness(options, z = 10) {
+  const h = dodgeHarness(options);
+  const { context, car } = h;
+  Object.assign(context.player, { x: 0, z, vx: 0, vz: 0, heading: 0 });
+  car.edge.occ = [[]];
+  car.edge.to = { signal: false };
+  Object.assign(car, { speed: 0, wait: 0, pace: 0.5, pass: 0, passed: null, passTime: 0, backing: 0, drift: 0, s: 5000 / 2 });
+  car.edge.sz = -2500;
+  context.locate(car);
+  car.pAhead = z;
+  h.drive = (seconds) => {
+    let closest = Infinity;
+    for (let k = 0; k < seconds * 60; k++) {
+      car.wait = car.speed < 0.5 ? car.wait + 1 / 60 : 0;
+      context.goRound(car, 1 / 60);
+      const gap = car.pass ? context.obstacleGap(car) : context.wayGap(car, 0, z, 2.18, 0.86, 0.4);
+      car.speed = gap > (car.pass ? 0.6 : 5.5) ? 2 : 0;
+      car.s += car.speed * Math.cos(car.nose - car.drift) / 60;
+      context.steer(car, 1 / 60);
+      context.locate(car);
+      closest = Math.min(closest, boxGap(car, context.player));
+    }
+    return closest;
+  };
+  return h;
+}
+
+test('a driver waits a moment behind a stopped player, pulls out round it and returns to its lane', () => {
+  const { car, drive } = passHarness();
+  drive(1.5);
+  assert.equal(car.pass, 0, 'waits first');
+  const closest = drive(16);
+  assert.ok(closest > 0.1, `clear of the player (${closest.toFixed(2)} m)`);
+  assert.ok(car.z > 16, 'got past');
+  assert.equal(car.pass, 0);
+  assert.ok(Math.abs(car.dl) < 0.1, 'back in its lane');
+});
+
+test('a driver stays behind a stopped player with no room beside it, or someone coming', () => {
+  const narrow = passHarness({ road: (x) => Math.abs(x) <= 2 });
+  narrow.drive(10);
+  assert.ok(narrow.car.z < 3 && narrow.car.pass === 0, 'no room');
+  const coming = (x) => ({ x, z: 40, yaw: Math.PI, yawOffset: 0, speed: 8, vx: 0, vz: 0, half: 2.25, halfWidth: 0.86, shaken: 0, edge: {} });
+  const { context, car } = passHarness({ others: [coming(-2.5), coming(2.5)] });
+  car.wait = 10;
+  context.goRound(car, 1 / 60);
+  assert.equal(car.pass, 0, 'lets oncoming traffic by first');
+});
+
+test('a player waiting at a red light is not overtaken', () => {
+  const { context, car } = passHarness();
+  Object.assign(car.edge, { to: { signal: true }, len: 2520 });
+  context.phaseOf = () => 'red';
+  car.wait = 10;
+  context.goRound(car, 1 / 60);
+  assert.equal(car.pass, 0);
+  context.phaseOf = () => 'green';
+  context.goRound(car, 1 / 60);
+  assert.notEqual(car.pass, 0, 'but is once the light is green');
+});
+
+test('turning drivers watch the road they turn into, not the one straight ahead', () => {
+  // a left turn (towards +x) of 10 m radius
+  const context = { LOOKAHEAD: 70, wayPoint: {}, previewPoint(v, c, out) {
+    const a = Math.min(Math.PI / 2, Math.max(0, c) / 10), over = Math.max(0, c - 5 * Math.PI);
+    return Object.assign(out, { x: 10 - 10 * Math.cos(a) + over, z: 10 * Math.sin(a), dx: Math.sin(a), dz: Math.cos(a) });
+  } };
+  const wayGap = trafficFunction('wayGap', context);
+  const car = { x: 0, z: 0, yaw: 0, half: 2.25, halfWidth: 0.86, conn: {}, cs: 0, move: { turn: 'L' } };
+  assert.ok(wayGap(car, 13, 10, 0.3, 0.3) < 18, 'someone on the way out');
+  assert.equal(wayGap(car, 0, 18, 0.3, 0.3), Infinity, 'someone straight ahead');
+  car.move.turn = 'S';
+  assert.ok(wayGap(car, 0, 18, 0.3, 0.3) < 18, 'who is in the way of a driver going straight on');
 });

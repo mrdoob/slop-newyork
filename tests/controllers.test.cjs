@@ -6,6 +6,7 @@ const { loadModule } = require('./helpers/module.cjs');
 
 const source = readFileSync(join(__dirname, '../js/controllers.js'), 'utf8');
 const polygonCollision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const vehiclePhysics = loadModule(readFileSync(join(__dirname, '../js/vehicle-physics.js'), 'utf8'));
 
 function eventTarget() {
   const listeners = new Map();
@@ -39,7 +40,8 @@ function keyboardHarness(nyc = {}) {
       './pedestrians.js': {},
       './vehicle-lights.js': {},
       './landmarks.js': {},
-      './building-collision.js': polygonCollision
+      './building-collision.js': polygonCollision,
+      './vehicle-physics.js': vehiclePhysics
     }
   });
   // Exercise the production event handlers without constructing the scene's 3D models.
@@ -250,7 +252,7 @@ test('car steering follows speed and reverses direction when backing up', () => 
   assert.ok(fast.car.steerAngle < slow.car.steerAngle / 3, 'reduce steering lock at speed');
   assert.ok(Math.abs(fast.car.angularVel * fast.car.speed) < 9.5, 'high-speed turning stays within road-tire grip');
   assert.ok(reverse.car.heading < 0, 'the same steering input turns the opposite way in reverse');
-  assert.ok(Math.abs(reverse.car.heading + slow.car.heading) < 0.05, 'forward and reverse steering remain symmetric');
+  assert.ok(Math.abs(reverse.car.heading + slow.car.heading) < 0.2, 'forward and reverse steering turn about as much');
   assert.equal(stopped.car.heading, 0, 'steering alone cannot rotate a stationary car');
   assert.equal(stopped.car.speed, 0);
 });
@@ -298,25 +300,76 @@ test('releasing car steering settles smoothly and suspension leans outward', () 
   assert.ok(Math.abs(sim.car.steerAngle) < 0.001);
 });
 
-test('braking while turning initiates a slide that recovers on release', () => {
+// How far the rear tires slip sideways: the car turns about its rear axle, so its centre moves sideways without any slide
+const rearSlip = (car) => Math.atan2(Math.abs(car.vx * Math.cos(car.heading) - car.vz * Math.sin(car.heading) - 1.38 * car.angularVel),
+  Math.abs(car.speed));
+
+test('the handbrake slides the rear out, the brakes do not, and grip returns on release', () => {
   for (const speed of [15, 25]) {
     for (const turn of ['left', 'right']) {
-      const braking = carDynamicsHarness({ speed });
-      const coasting = carDynamicsHarness({ speed });
-      braking.controller.keys.backward = true;
-      for (const sim of [braking, coasting]) {
+      const [handbraking, braking, coasting] = ['up', 'backward', null].map((key) => {
+        const sim = carDynamicsHarness({ speed });
+        if (key) sim.controller.keys[key] = true;
         sim.controller.keys[turn] = true;
         sim.advance(0.75);
+        return sim;
+      });
+      assert.ok(rearSlip(handbraking.car) > 0.3, 'locked rear wheels slide out');
+      assert.ok(handbraking.car.skid > 0.9 && coasting.car.skid < 0.2, 'skid tells sliding tires from gripping ones');
+      assert.ok(rearSlip(braking.car) < 0.15, 'braking in a turn keeps the tail in line');
+      assert.ok(Math.sign(braking.car.heading) === (turn === 'left' ? 1 : -1), 'and still steers');
+      for (const sim of [handbraking, braking]) {
+        assert.ok(Math.hypot(...carVelocity(sim.car)) < speed, 'the slide cannot add momentum');
+        for (const key of ['up', 'backward', turn]) sim.controller.keys[key] = false;
+        sim.advance(4);
+        assert.ok(rearSlip(sim.car) < 0.02, 'grip returns after releasing the brake');
       }
-      const slip = (car) => Math.atan2(Math.hypot(car.vx, car.vz), Math.abs(car.speed));
-      assert.ok(slip(braking.car) > slip(coasting.car) * 1.5, 'the handbrake lets the rear slide out');
-      assert.ok(Math.hypot(...carVelocity(braking.car)) < speed, 'the slide cannot add momentum');
-      braking.controller.keys.backward = false;
-      braking.controller.keys[turn] = false;
-      braking.advance(2);
-      assert.ok(Math.hypot(braking.car.vx, braking.car.vz) < 0.1, 'grip returns smoothly after releasing the brake');
     }
   }
+});
+
+test('the car turns about its rear axle at a crawl', () => {
+  const sim = carDynamicsHarness({ speed: 2 });
+  sim.controller.keys.left = true;
+  sim.controller.keys.forward = 0.1;
+  sim.advance(1);
+  assert.ok(sim.car.heading > 0.3);
+  assert.ok(rearSlip(sim.car) < 0.01, 'the rear wheels roll without slipping sideways');
+});
+
+test('a car hitting a wall stops, or scrapes along it turning about the corner that hit', () => {
+  const { controller } = carDynamicsHarness();
+  const hit = (heading, speed) => {
+    const car = { heading, speed, vx: 0, vz: 0, angularVel: 0 };
+    controller.hitWall(car, { x: 0, y: 0, z: 0 }, 0, -1); // a wall ahead of +z
+    return car;
+  };
+  const square = hit(0, 12);
+  assert.ok(square.speed <= 0 && square.speed > -1.5, `hardly a rebound (${square.speed})`);
+  assert.ok(Math.abs(square.angularVel) < 1e-9, 'flush against it, no spin');
+  const glancing = hit(1.3, 12);
+  assert.ok(glancing.speed > 9, 'a scrape keeps most of the speed');
+  assert.ok(glancing.angularVel > 0, 'and turns the nose along the wall');
+  const away = hit(Math.PI, 12);
+  assert.equal(away.speed, 12, 'driving away from it is free');
+});
+
+test('the wheels climb a curb and the body follows on its springs', () => {
+  const sim = carDynamicsHarness({ speed: 6 });
+  sim.car.wheels = [-1, 1].flatMap((x) => [1, -1].map((z) => ({ isFront: z > 0, tire: { rotation: { x: 0 } },
+    steerPivot: { position: { x: 0.76 * x, y: 0.35, z: 1.38 * z }, rotation: { y: 0 } } })));
+  sim.controller.getGroundHeight = (x, z) => z > 3 ? 0.22 : 0;
+  sim.controller.keys.forward = 0.3;
+  let noseUp = 0, step = 0, last = 0;
+  for (let i = 0; i < 90; i++) {
+    sim.controller.updateCar(1 / 60);
+    noseUp = Math.min(noseUp, sim.car.chassisPivot.rotation.x);
+    step = Math.max(step, sim.car.position.y - last);
+    last = sim.car.position.y;
+  }
+  assert.ok(noseUp < -0.04, `the nose rises first (${noseUp})`);
+  assert.ok(step < 0.15, `no jump up onto the sidewalk (${step})`);
+  assert.ok(Math.abs(sim.car.position.y - 0.22) < 1e-6, 'ends up standing on it');
 });
 
 test('sustained car turns produce bounded slip that recovers with countersteering', () => {
@@ -327,11 +380,10 @@ test('sustained car turns produce bounded slip that recovers with countersteerin
     let peakSlip = 0;
     for (let i = 0; i < 900; i++) {
       sim.controller.updateCar(1 / 60);
-      const slip = Math.atan2(Math.hypot(sim.car.vx, sim.car.vz), Math.abs(sim.car.speed));
-      peakSlip = Math.max(peakSlip, slip);
+      peakSlip = Math.max(peakSlip, rearSlip(sim.car));
       assert.ok(sim.car.speed > 4, 'holding a turn does not spin the car to a stop');
     }
-    assert.ok(peakSlip > 0.08 && peakSlip < 0.27, 'hard turns allow a modest slide without a growing spin');
+    assert.ok(peakSlip > 0.03 && peakSlip < 0.12, 'hard turns stay within what the tires grip at');
 
     sim.controller.keys.left = false;
     sim.controller.keys.right = true;
@@ -410,7 +462,7 @@ function teleportHarness(mode, colliders = [], shore = () => ({ westX: -500, eas
     verticalVel: 5, vx: 3, vz: -4, angularVel: 2, steerAngle: 0.4,
     pitchVel: 3, rollVel: 4, heaveY: 0.1, heaveVel: 2, chassisPivot: pivot(),
     lastCollisionSpark: { speed: 5 }, carState: { value: { x: 1, w: 1 } }, wheelSpin: 1,
-    wheels: [{ isFront: true, steerPivot: { rotation: { y: 0.4 } }, tire: { rotation: { x: 0 } } }],
+    wheels: [{ isFront: true, steerPivot: { position: position(0.76, 0.35, 1.38), rotation: { y: 0.4 } }, tire: { rotation: { x: 0 } } }],
     leanAngle: 0.3, leanPivot: pivot(), pedalPhase: 0.7,
     frontWheel: { rotation: { x: 0 } }, rearWheel: { rotation: { x: 0 } },
     crankPivot: { rotation: { x: 0 } }, pedals: [],
