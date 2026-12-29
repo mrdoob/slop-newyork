@@ -76,7 +76,9 @@ function createPostProcessing(renderer, sceneColor) {
     });
     const target = pow(key.div(exp(sum.x.div(sum.y))), ADAPTATION).clamp(MIN_ADAPTED, MAX_ADAPTED);
     const value = storage(adapted, 'float', 1).element(0);
-    value.assign(mix(value, target, adaptation));
+    const next = mix(value, target, adaptation).toConst();
+    // A broken pixel (NaN) must not stay in it for good
+    value.assign(next.greaterThan(MIN_ADAPTED / 2).and(next.lessThan(MAX_ADAPTED * 2)).select(next, 1));
   })().compute(1);
   const exposed = max(sceneColor.rgb, vec3(0)).mul(exposure).mul(storage(adapted, 'float', 1).toReadOnly().element(0)).mul(balance);
 
