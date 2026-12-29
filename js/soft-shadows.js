@@ -7,8 +7,8 @@ import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js';
 
 // The sun is a disc, not a point: a shadow is crisp next to what casts it and blurs with the distance to it, so that of a
 // lamp post stays sharp at its foot while that of a tower blocks away has a soft edge. The shadow map is searched around
-// each pixel for what is in the way first, and then filtered as wide as its distance calls for. Pixels with nothing in
-// the way, or everything, are done after the search.
+// each pixel for what is in the way first, and then filtered as wide as its distance calls for. Pixels deep in
+// the shade are done after the search, and those with nothing in the way take the fewest samples.
 
 const SOFTNESS = 0.009; // m of blur, to either side, for each m to the caster. Twice that of the sun's disc in clear air.
 const MAX_RADIUS = 1.2; // m
