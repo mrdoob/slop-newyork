@@ -349,6 +349,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
+      './bicycle.js': {},
       './pedestrians.js': {},
       './vehicle-lights.js': {},
       './landmarks.js': {},

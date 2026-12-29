@@ -17,6 +17,7 @@ import {
   pow,
   dot,
   abs,
+  sign,
   fract,
   floor,
   min,
@@ -33,7 +34,7 @@ import {
   cross,
   normalize,
   select,
-  normalView,
+  normalViewGeometry,
   positionView,
   positionViewDirection,
   uniform,
@@ -704,7 +705,7 @@ function bodyStations(spec, detail) {
     add(spec.zRear + tailLen * (1 - u));
   }
   const archR = spec.wheelRadius + spec.archGap;
-  const k = detail ? 8 : 4;
+  const k = detail ? 12 : 4;
   for (const axle of [spec.wheelZ, -spec.wheelZ]) {
     for (let i = 0; i <= k; i++) add(axle + archR * Math.cos((i / k) * Math.PI));
     if (!cab) {
@@ -1021,7 +1022,7 @@ function buildCarSidePatch(spec, side, z0, z1, y0, y1, offset = 0.003, nz = 10, 
   return g;
 }
 
-const WHEEL_SEGMENTS = 18;
+const WHEEL_SEGMENTS = 28;
 
 /**
  * Builds a single wheel assembly centered at the origin (for steerable/spinning player wheels) or translated to
@@ -1038,8 +1039,9 @@ function buildWheelParts(spec, side, translateToAxle = false, z = 0) {
   const tyre = new THREE.LatheGeometry([
     new THREE.Vector2(bead, -width * 0.42),
     new THREE.Vector2(r * 0.86, -width * 0.5),
-    new THREE.Vector2(r, -width * 0.33),
-    new THREE.Vector2(r, width * 0.33),
+    new THREE.Vector2(r, -width * 0.36),
+    new THREE.Vector2(r, width * 0.36),
+    new THREE.Vector2(r * 0.965, width * 0.45),
     new THREE.Vector2(r * 0.86, width * 0.5),
     new THREE.Vector2(bead, width * 0.42)
   ], WHEEL_SEGMENTS);
@@ -1354,6 +1356,42 @@ function objectViewRay({ dVx, dVy, dOx, dOy }) {
   return normalize(dOx.mul(dot(ray, cross(dVy, cV))).add(dOy.mul(dot(ray, cross(cV, dVx)))).add(cO.mul(dot(ray, cV))).mul(k));
 }
 
+/**
+ * The view-space normal of a surface with relief: `height` metres above the mesh, which its screen derivatives turn into
+ * slopes (so it has to vary over a few pixels), and `slope`, the gradient of whatever else rises from it in object space
+ * (exact at any size). Take it in uniform control flow, with the derivatives of viewRayDerivatives().
+ */
+function reliefNormal({ dVx, dVy, dOx, dOy }, height, slope = null) {
+  const n = normalViewGeometry;
+  const r1 = cross(dVy, n);
+  const r2 = cross(n, dVx);
+  const det = dot(dVx, r1);
+  let gradient = r1.mul(dFdx(height)).add(r2.mul(dFdy(height))).mul(sign(det)).div(max(abs(det), 1e-12));
+  if (slope) {
+    // object to view space, the other way round than in objectViewRay()
+    const cO = cross(dOx, dOy);
+    const toView = dVx.mul(dot(slope, cross(dOy, cO))).add(dVy.mul(dot(slope, cross(cO, dOx)))).add(cross(dVx, dVy).mul(dot(slope, cO)));
+    gradient = gradient.add(toView.div(max(dot(cO, cO), 1e-30)));
+  }
+  const steep = gradient.toVar();
+  // no steeper than about 40 degrees: a step narrower than a pixel would turn its normal right over
+  return normalize(n.sub(steep.mul(min(float(1.0), float(0.8).div(max(length(steep), 1e-6))))));
+}
+
+// How rough & metallic the materials of a vehicle are. Paint, glass & lenses are clear coats: they mirror the street in white, faintly
+// head-on and strongly towards grazing angles. (Their trace of metalness is what has reflections traced for them at all, see
+// deferred.js.)
+const COAT = 0.004;
+const FINISH = {
+  gloss: [0.09, COAT], // black trim, lenses
+  chrome: [0.14, 1.0],
+  satin: [0.36, 0.7], // brushed or painted metal
+  plastic: [0.58, 0.0],
+  rubber: [0.82, 0.0],
+  plate: [0.42, 0.0]
+};
+const CHROME = 0xc6cace;
+
 // Daylight seen through a vehicle's far windows along `d` (object space, +y up): the street below the horizon, the
 // hazy sky above it
 function throughGlass(d) {
@@ -1418,13 +1456,13 @@ function cabinInterior(spec, o, d, hash) {
   const light = step(0.5, hash).mul(step(hash, 0.75)); // the beige cabins have a light headliner
   const headliner = mix(vec3(0.05), vec3(0.3, 0.29, 0.27), light.mul(0.6).add(0.4));
   const shell = mix(mix(trim.mul(0.5).add(0.012), headliner, step(0.0, d.y).mul(isUp)), vec3(0.015), float(1.0).sub(step(0.0, d.y)).mul(isUp));
-  // The roof shades the cabin: everything inside is lit far less than the glass (0.42), daylight through it less so
-  const col = vec3(mix(shell.mul(0.42), outside.mul(0.85), seeThrough)).toVar();
+  // The roof shades the cabin: everything inside is lit far less than the glass (0.3), daylight through it less so
+  const col = vec3(mix(shell.mul(0.3), outside.mul(0.55), seeThrough)).toVar();
 
   const hit = (t, c) => {
     const nearer = step(t, tBest);
     tBest.assign(mix(tBest, t, nearer));
-    col.assign(mix(col, c.mul(0.42), nearer));
+    col.assign(mix(col, c.mul(0.3), nearer));
   };
   // Dashboard top under the windshield (its face below is hidden behind it from outside)
   {
@@ -1498,6 +1536,12 @@ function carStyleCode({ livery = 0, metallic = 0, trim = 0, wheel = 0, seed = 0 
   return (livery & 7) + ((metallic & 1) << 3) + ((trim & 3) << 4) + ((wheel & 3) << 6) + ((seed & 255) << 8);
 }
 
+// The style code of a wheel that turns by `angle` radians a frame: in steps, so that a car at a steady speed uploads nothing
+const WHEEL_BLUR_STEP = 0.06;
+function wheelStyleCode(style, angle) {
+  return style + Math.min(8, Math.round(Math.abs(angle) / WHEEL_BLUR_STEP)) * 65536;
+}
+
 // The same style code with a per-car seed (0..255) in its top bits
 function withCarSeed(style, seed) {
   return (style & 255) + ((seed & 255) << 8);
@@ -1511,54 +1555,89 @@ let _taxiTopperTexture;
 // Made-up model names, lettered in chrome on the trunk lids & liftgates
 const BADGE_WORDS = ['MERIDIAN', 'HYBRID'];
 
-// Shared procedural alloy rim, spoke, brake-rotor & tyre rubber evaluation used by both `createLoftedCarMaterial`
+// Shared procedural alloy rim, spoke, brake disc & tyre rubber evaluation used by both `createLoftedCarMaterial`
 // (for highway cars & >90 m proxies) and `createCarWheelMaterial` (for <90 m 3D spinning wheels), keeping near/far
 // wheel appearance identical across the LOD boundary.
-function evalAlloyColor(wheelVec, rNorm, fwRing, fwSpoke, isPolice, isBlackout, wheelCode) {
-  const one = float(1.0);
-  const fadeMed = (w) => smoothstep(0.042, 0.012, w);
+// How much of the spoke band the metal covers at a point of the wheel's face, for each of the wheel styles
+function wheelSpokes(wheelVec, rNorm, isPolice, wheelCode) {
   const wAngle = atan(wheelVec.y, wheelVec.x);
-  const inSpokeZone = smoothstep(0.14, 0.18, rNorm).mul(smoothstep(0.63, 0.59, rNorm));
-  const wSel1 = step(abs(wheelCode.sub(1.0)), 0.25);
-  const wSel2 = step(abs(wheelCode.sub(2.0)), 0.25);
-  const spokeVal = float(0.0).toVar();
+  const spokes = float(0.0).toVar();
   If(isPolice.greaterThan(0.5), () => {
-    const steelHoles = smoothstep(0.048, 0.028, abs(rNorm.sub(0.44))).mul(smoothstep(0.2, 0.5, cos(wAngle.mul(10.0))));
-    spokeVal.assign(one.sub(steelHoles));
-  }).ElseIf(wSel2.greaterThan(0.5), () => {
+    spokes.assign(float(1.0).sub(smoothstep(0.048, 0.028, abs(rNorm.sub(0.44))).mul(smoothstep(0.2, 0.5, cos(wAngle.mul(10.0))))));
+  }).ElseIf(abs(wheelCode.sub(2.0)).lessThan(0.25), () => {
     const fork = mix(float(0.62), float(0.22), smoothstep(0.34, 0.56, rNorm));
-    spokeVal.assign(smoothstep(0.26, 0.1, abs(cos(wAngle.mul(7.0)).sub(fork))));
-  }).ElseIf(wSel1.greaterThan(0.5), () => {
-    spokeVal.assign(smoothstep(0.32, 0.62, cos(wAngle.mul(10.0).add(rNorm.mul(2.2)))));
+    spokes.assign(smoothstep(0.26, 0.1, abs(cos(wAngle.mul(7.0)).sub(fork))));
+  }).ElseIf(abs(wheelCode.sub(1.0)).lessThan(0.25), () => {
+    spokes.assign(smoothstep(0.32, 0.62, cos(wAngle.mul(10.0).add(rNorm.mul(2.2)))));
   }).Else(() => {
     const c5 = abs(cos(wAngle.mul(5.0)));
-    spokeVal.assign(smoothstep(0.54, 0.68, c5).mul(one.sub(smoothstep(0.86, 0.94, c5).mul(smoothstep(0.24, 0.34, rNorm)))));
+    spokes.assign(smoothstep(0.54, 0.68, c5).mul(float(1.0).sub(smoothstep(0.86, 0.94, c5).mul(smoothstep(0.24, 0.34, rNorm)))));
   });
-  const spokes = mix(float(0.55), spokeVal, fadeMed(fwSpoke)).mul(inSpokeZone);
-  const rimRing = smoothstep(0.59, 0.62, rNorm).mul(smoothstep(0.695, 0.675, rNorm));
+  return spokes;
+}
+
+/**
+ * The wheel's face: spokes, rim & hub, and between the spokes the brake disc and the barrel of the rim behind them.
+ * `parallax` is how far a point 1 m behind the face is seen displaced across it (vec2, 0 from afar), `blur` how far the
+ * wheel turns while a frame lasts (radians). Returns the nodes { color, rough, metal, height }.
+ */
+function evalWheelFace({ wheelVec, wheelRadius, fwRing, fwSpoke, isPolice, isBlackout, wheelCode, parallax = null, blur = null }) {
+  const one = float(1.0);
+  const fadeMed = (w) => smoothstep(0.042, 0.012, w);
+  const rNorm = length(wheelVec).div(wheelRadius).toVar();
+  const fwTurn = blur ? fwSpoke.add(blur.mul(rNorm).mul(wheelRadius * 0.5)) : fwSpoke;
+  const sharp = fadeMed(fwTurn).toVar();
+  const spokeBand = (r) => smoothstep(0.14, 0.18, r).mul(smoothstep(0.63, 0.59, r));
+  const spokes = mix(float(0.55), wheelSpokes(wheelVec, rNorm, isPolice, wheelCode), sharp).mul(spokeBand(rNorm)).toVar();
+  const rimRing = smoothstep(0.59, 0.62, rNorm);
   const centerHub = smoothstep(0.2, 0.16, rNorm);
   const lugHoles = smoothstep(0.145, 0.115, rNorm)
     .mul(smoothstep(0.08, 0.105, rNorm))
-    .mul(smoothstep(0.4, 0.7, cos(wAngle.mul(5.0))))
-    .mul(fadeMed(max(fwRing, fwSpoke)));
+    .mul(smoothstep(0.4, 0.7, cos(atan(wheelVec.y, wheelVec.x).mul(5.0))))
+    .mul(fadeMed(max(fwRing, fwTurn)));
   const centerCap = smoothstep(0.075, 0.055, rNorm).mul(one.sub(isPolice));
-  const alloyMetal = clamp(max(spokes, max(rimRing, centerHub)).sub(max(lugHoles.mul(0.85), centerCap.mul(0.75))), 0.0, 1.0);
-  const brakeDisc = smoothstep(0.2, 0.24, rNorm).mul(smoothstep(0.5, 0.46, rNorm)).mul(one.sub(alloyMetal));
-  const brakeCaliper = brakeDisc.mul(smoothstep(0.15, 0.25, wheelVec.x)).mul(smoothstep(0.05, 0.15, wheelVec.y));
-  const wheelFinish = mix(
-    mix(color(0xd8e0e8), color(0x4a5058), max(isBlackout, step(abs(wheelCode.sub(3.0)), 0.25))),
+  const alloy = clamp(max(spokes, max(rimRing, centerHub)).sub(lugHoles.mul(0.85)), 0.0, 1.0).toVar();
+  const finish = mix(
+    mix(color(0xc4cad0), color(0x3c4147), max(isBlackout, step(abs(wheelCode.sub(3.0)), 0.25))),
     color(0x181b1f),
     isPolice.mul(one.sub(centerHub))
   );
-  const rotorCol = mix(mix(color(0x0c0f13), color(0x3e444b), brakeDisc), color(0x8a1c20), brakeCaliper);
-  return mix(rotorCol, wheelFinish, alloyMetal);
+  // Behind the face: the sides of the spokes, then the brake disc 6 cm in, or the barrel where the line of sight meets that first
+  const behind = vec3(0.004).toVar();
+  const discMetal = float(0.0).toVar();
+  If(alloy.lessThan(0.99), () => {
+    const at = parallax ? wheelVec.add(parallax.mul(0.06)) : wheelVec;
+    const r = length(at).div(wheelRadius).toVar();
+    const disc = smoothstep(0.2, 0.22, r).mul(smoothstep(0.52, 0.5, r));
+    const barrel = smoothstep(0.58, 0.66, r);
+    // (concentric scoring, and the shadow of the face round its edge)
+    const discCol = mix(color(0x15171a), color(0x5e6368), disc).mul(smoothstep(0.6, 0.3, r).mul(0.5).add(0.5));
+    behind.assign(mix(discCol, finish.mul(0.16), barrel));
+    discMetal.assign(max(disc, barrel).mul(0.7));
+    if (parallax) {
+      const side = wheelVec.add(parallax.mul(0.022));
+      const rSide = length(side).div(wheelRadius);
+      const wall = max(wheelSpokes(side, rSide, isPolice, wheelCode).mul(spokeBand(rSide)).sub(spokes), 0.0).mul(sharp);
+      behind.assign(mix(behind, finish.mul(0.3), wall));
+      discMetal.assign(mix(discMetal, 0.7, wall));
+    }
+  });
+  const metal = mix(float(0.9), float(0.2), isPolice);
+  return {
+    color: mix(mix(behind, finish, alloy), color(0x1a1c1f), centerCap.mul(0.85)),
+    rough: mix(float(0.42), mix(float(0.27), float(0.5), isPolice), alloy),
+    metal: mix(discMetal, metal, alloy).mul(one.sub(centerCap.mul(0.9))),
+    // the spokes' crowns, the lip round the rim & the domed cap
+    height: spokes.mul(smoothstep(0.012, 0.005, fwSpoke)).mul(0.004).add(smoothstep(0.62, 0.655, rNorm).mul(smoothstep(0.01, 0.004, fwRing)).mul(0.006)).add(smoothstep(0.17, 0.1, rNorm).mul(0.005))
+  };
 }
 
-function evalTyreColor(rNorm, fwRing) {
-  const sidewallRib = smoothstep(0.018, 0.004, abs(rNorm.sub(0.8))).mul(0.06).mul(smoothstep(0.018, 0.005, fwRing));
-  const tyreShade = smoothstep(0.88, 0.96, rNorm).mul(-0.14).add(0.92).add(sidewallRib);
-  return color(0x17191c).mul(tyreShade);
+function evalTyre(rNorm, fwRing) {
+  const ribs = band3(rNorm, [0.735, 0.8, 0.86]).mul(smoothstep(0.018, 0.005, fwRing));
+  const shade = smoothstep(0.88, 0.96, rNorm).mul(-0.14).add(0.92).add(ribs.mul(0.08));
+  return { color: color(0x1b1c1e).mul(shade), height: ribs.mul(0.0025) };
 }
+const band3 = (r, at) => at.map((c) => smoothstep(0.018, 0.004, abs(r.sub(c)))).reduce((a, b) => max(a, b));
 
 /**
  * Lightweight TSL material for 3D steerable/spinning car wheels (`buildSteerableWheelGeo`).
@@ -1571,18 +1650,22 @@ function createCarWheelMaterial({ instanced = false, style = 0, wheelRadius = BO
     return _carWheelMaterialCache.get(cacheKey);
   }
 
+  const blurUniform = instanced ? null : uniform(0);
+  let blur = blurUniform;
   let isPolice, isBlackout, wheelCode;
   if (instanced) {
     const wCode = attribute('wheelStyle', 'float');
     const vWheel = varying(
       vertexStage(
-        vec3(
+        vec4(
           step(abs(floor(fract(wCode.div(8.0)).mul(8.0).add(0.5)).sub(1.0)), 0.25),
           step(abs(floor(fract(floor(wCode.div(16.0).add(0.01)).mul(0.25)).mul(4.0).add(0.5)).sub(2.0)), 0.25),
-          floor(fract(floor(wCode.div(64.0).add(0.01)).mul(0.25)).mul(4.0).add(0.5))
+          floor(fract(floor(wCode.div(64.0).add(0.01)).mul(0.25)).mul(4.0).add(0.5)),
+          floor(wCode.div(65536.0).add(1e-4)).mul(WHEEL_BLUR_STEP)
         )
       )
     );
+    blur = vWheel.w;
     isPolice = vWheel.x;
     isBlackout = vWheel.y;
     wheelCode = vWheel.z;
@@ -1597,30 +1680,44 @@ function createCarWheelMaterial({ instanced = false, style = 0, wheelRadius = BO
   const partId = attribute('partId', 'float');
   const isAlloy = step(abs(partId.sub(CAR_PARTS.ALLOY)), 0.25);
   const isTyre = step(abs(partId.sub(CAR_PARTS.TYRE)), 0.25);
-  const invR = float(1 / wheelRadius);
 
-  const colorFn = Fn(() => {
+  const WheelSurface = struct({ color: 'vec3', roughness: 'float', metalness: 'float', normal: 'vec3' }, 'WheelSurface');
+  const surface = Fn(() => {
     const outCol = vec3(color(0x181b1f)).toVar();
+    const rough = float(0.78).toVar();
+    const metal = float(0.0).toVar();
+    const height = float(0.0).toVar();
     const wheelVec = vec2(p.z, p.y);
     const wheelDist = length(wheelVec);
-    const rNorm = wheelDist.mul(invR);
+    const rNorm = wheelDist.div(wheelRadius);
     const fwZY = max(vec2(fwidth(p.z), fwidth(p.y)), vec2(0.0005)).toVar();
     const wheelDir = wheelVec.div(max(wheelDist, 0.0001));
     const fwRing = abs(wheelDir.x).mul(fwZY.x).add(abs(wheelDir.y).mul(fwZY.y));
     const fwSpoke = abs(wheelDir.y).mul(fwZY.x).add(abs(wheelDir.x).mul(fwZY.y));
+    const derivatives = viewRayDerivatives(p);
 
     If(isAlloy.greaterThan(0.5), () => {
-      outCol.assign(evalAlloyColor(wheelVec, rNorm, fwRing, fwSpoke, isPolice, isBlackout, wheelCode));
+      const ray = objectViewRay(derivatives);
+      const parallax = vec2(ray.z, ray.y).div(max(abs(ray.x), 0.25));
+      const face = evalWheelFace({ wheelVec, wheelRadius, fwRing, fwSpoke, isPolice, isBlackout, wheelCode, parallax, blur });
+      outCol.assign(face.color);
+      rough.assign(face.rough);
+      metal.assign(face.metal);
+      height.assign(face.height);
     }).ElseIf(isTyre.greaterThan(0.5), () => {
-      outCol.assign(evalTyreColor(rNorm, fwRing));
+      const tyre = evalTyre(rNorm, fwRing);
+      outCol.assign(tyre.color);
+      height.assign(tyre.height);
     });
-    return outCol;
-  });
+    return WheelSurface(outCol, rough, metal, reliefNormal(derivatives, height));
+  })();
 
   const mat = new THREE.MeshStandardNodeMaterial();
-  mat.colorNode = colorFn();
-  mat.roughnessNode = mix(float(0.78), mix(float(0.22), float(0.52), isPolice), isAlloy);
-  mat.metalnessNode = mix(float(0.04), mix(float(0.84), float(0.22), isPolice), isAlloy);
+  mat.colorNode = surface.get('color');
+  mat.roughnessNode = surface.get('roughness');
+  mat.metalnessNode = surface.get('metalness');
+  mat.normalNode = surface.get('normal');
+  if (blurUniform) mat.userData.wheelBlur = blurUniform;
 
   _carWheelMaterialCache.set(cacheKey, mat);
   return mat;
@@ -1830,7 +1927,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const ax = abs(p.x);
   const isSide = smoothstep(0.45, 0.7, abs(n.x));
   const belt = mix(float(bd.y), float(bc.y), clamp(p.z.sub(cab.deck).div(cab.cowl - cab.deck), 0.0, 1.0));
-  const ndv = clamp(dot(normalView, positionViewDirection), 0.0, 1.0);
+  const ndv = clamp(dot(normalViewGeometry, positionViewDirection), 0.0, 1.0);
   const fresnel = pow(one.sub(ndv), 3.2);
 
   // Per-axis screen footprint of the object-space position, taken outside the branches (derivatives need uniform
@@ -1884,8 +1981,9 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const isTyreRubber = isTyre.sub(proxyAlloy);
 
   const paintLuma = dot(paint, vec3(0.299, 0.587, 0.114));
-  const whiteComp = mix(float(0.98), float(0.84), smoothstep(0.60, 0.92, paintLuma));
-  const paintFlop = mix(one, ndv.mul(0.22).add(0.82), isMetallic);
+  const whiteComp = mix(float(0.8), float(0.62), smoothstep(0.35, 0.92, paintLuma)); // (no paint is as white as 0xffffff)
+  // (the flakes of a metallic paint lie flat: bright seen head-on, dark towards grazing angles)
+  const paintFlop = mix(one, ndv.mul(ndv).mul(0.6).add(0.5), isMetallic);
   const basePaint = paint.mul(whiteComp).mul(paintFlop);
   const archLip = smoothstep(archR + 0.05, archR - 0.005, wheelDist).mul(smoothstep(0.6, 0.9, ax));
   const ao = smoothstep(0.22, 0.66, p.y).mul(0.2).add(0.8).mul(one.sub(archLip.mul(0.55)));
@@ -1977,11 +2075,12 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     };
   };
   const LED_INSET = 0.0085;
+  const LAMP_DEPTH = 0.03; // of the projectors behind the lens
   // Headlamp: a housing round a clear lens with projector buckets, the running-light signature (an LED line inside the
   // top edge, turning down the inner end for 'hook' & 'clamp', the outer end for 'l'; 'clamp' also closes along the
   // bottom of its inner part; 'under' runs along the bottom edge instead, 'none' has none) and the amber turn signal &
   // side marker round the corner
-  const headLampMasks = () => {
+  const headLampMasks = (parallax) => {
     const lamp = spec.front.lamp;
     const L = lampFrame(lamp, true);
     const housing = cov(L.d, L.w).mul(L.facing);
@@ -1996,6 +2095,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     let bucket = float(0.0);
     let projLens = float(0.0);
     let radial = float(1.0);
+    let near = float(1.0); // to the nearest projector, in units of the lamp's height
     const [u0, b0, t0] = lamp.inner;
     const [u1, b1, t1] = lamp.outer;
     const fr = L.fu.add(fwY).mul(0.5);
@@ -2003,15 +2103,16 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const bk = lerp(b0, b1, tk);
       const hk = lerp(t0, t1, tk) - bk;
       // projectors: a small lens in a bucket; reflector lamps (bowls): a wide chrome parabola round the bulb
-      const dist = length(vec2(L.u.sub(lerp(u0, u1, tk)).mul(lamp.bowls ? 0.6 : 1.0), p.y.sub(bk + hk * (lamp.bowls ? 0.5 : 0.42))));
+      const dist = length(vec2(L.u.add(parallax.x.mul(LAMP_DEPTH)).sub(lerp(u0, u1, tk)).mul(lamp.bowls ? 0.6 : 1.0), p.y.add(parallax.y.mul(LAMP_DEPTH)).sub(bk + hk * (lamp.bowls ? 0.5 : 0.42))));
       const rk = lamp.bowls ? hk * 0.46 : Math.min(hk * 0.36, 0.034);
       bucket = max(bucket, cov(dist.sub(rk), fr));
       projLens = max(projLens, cov(dist.sub(rk * (lamp.bowls ? 0.8 : 0.6)), fr));
       if (lamp.bowls) radial = min(radial, dist.div(rk));
+      near = min(near, dist.div(hk));
     }
     // amber at the outer end round the corner, or (turn: 'inner') at the inner end with a side marker round the corner
     const turn = (lamp.turn === 'inner' ? max(smoothstep(0.2, 0.17, L.t), smoothstep(0.93, 0.95, L.t)) : smoothstep(0.86, 0.9, L.t)).mul(lens);
-    return { housing, lens, v: L.v, drl: drl.mul(lens).mul(float(1.0).sub(turn)), bucket: bucket.mul(lens), projLens: projLens.mul(lens), radial, turn };
+    return { d: L.d, housing, lens, near, v: L.v, drl: drl.mul(lens).mul(float(1.0).sub(turn)), bucket: bucket.mul(lens), projLens: projLens.mul(lens), radial, turn };
   };
   // Tail lamp: a red lens in a dark housing with its LED signature ('c': lines inside the top & bottom edges joined at
   // the outer end, 'outline': a loop inside the outline, 'stack': bars across the tail section), the white reverse lamp
@@ -2046,17 +2147,13 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       turn = smoothstep(0.11, 0.13, L.t).mul(smoothstep(0.36, 0.34, L.t)).mul(step(L.v, 0.5));
       if (lamp.led === 'outline') {
         led = band(L.d.add(LED_INSET), 0.0045, L.w);
-      } else if (lamp.led === 'blade') {
-        // two light guides along the lamp, across its outer part
-        const h = (lamp.inner[2] - lamp.inner[1] + lamp.outer[2] - lamp.outer[1]) / 2;
-        led = max(band(L.v.sub(0.66).mul(h), 0.0045, fwY), band(L.v.sub(0.4).mul(h), 0.0045, fwY)).mul(smoothstep(0.17, 0.21, L.t));
       } else {
         led = max(max(band(L.dTop.add(LED_INSET), 0.0042, fwY), band(L.dBot.add(LED_INSET), 0.0042, fwY)), band(L.dOut.add(LED_INSET), 0.0045, L.fu));
       }
     }
     const amber = lamp.turn === 'amber' ? turn : float(0.0);
     return {
-      housing, lens, v: L.v, t: L.t, u: L.u, fu: L.fu, facing: L.facing,
+      d: L.d, housing, lens, v: L.v, t: L.t, u: L.u, fu: L.fu, facing: L.facing,
       led: led.mul(lens).mul(float(1.0).sub(max(reverse, amber))),
       reverse: reverse.mul(lens),
       turn: turn.mul(lens),
@@ -2099,12 +2196,30 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         .mul(smoothstep(-0.05, -0.2, n.z));
 
   // ---- Fascias -------------------------------------------------------------------------------------------------
-  // Chrome mirrors its surroundings: the dark street below the horizon and the bright sky above, so its colour follows
-  // which way it faces (sharper than the paint's reflections, which the material's roughness blurs)
-  const chrome = () => mix(color(0x2f343a), color(0xe9eef3), smoothstep(-0.35, 0.45, n.y.add(n.z.mul(0.0)))).mul(1.05);
+  // What a fascia is made of, layer upon layer: `on` = { color, rough, metal, height } variables, see surfaceFn
+  const lay = (on, mask, col, [rough, metal] = FINISH.plastic) => {
+    on.color.assign(mix(on.color, col, mask));
+    on.rough.assign(mix(on.rough, rough, mask));
+    on.metal.assign(mix(on.metal, metal, mask));
+  };
+  const shade = (on, amount) => on.color.assign(on.color.mul(one.sub(amount)));
+  const chrome = () => color(CHROME);
+  const fwFace = max(fwX, fwY);
+  // Relief `width` wide goes flat before it gets too small for screen derivatives
+  const fadeRelief = (width) => smoothstep(width * 0.4, width * 0.15, fwFace);
   // Grille frames & bars, bumpers & garnishes: chrome on chrome-trimmed cars, gloss black on blacked-out ones, dark
   // grey plastic otherwise
-  const trimFinish = () => mix(mix(color(0x2a2e33), chrome(), hasChrome), color(0x111316), isBlackout);
+  const trimColor = () => mix(mix(color(0x2a2e33), chrome(), hasChrome), color(0x111316), isBlackout);
+  const trimFinish = () => [
+    mix(mix(float(FINISH.plastic[0]), float(FINISH.chrome[0]), hasChrome), float(FINISH.gloss[0]), isBlackout),
+    mix(hasChrome, float(COAT), isBlackout)
+  ];
+  // Sinks (depth < 0: raises) what lies inside an outline `d` by `depth`, its edge sloping over `width`; a recess is shaded too
+  const sink = (on, d, depth, width, facing) => {
+    const inside = smoothstep(0.0, -width, d).mul(facing);
+    on.height.subAssign(inside.mul(depth).mul(fadeRelief(width)));
+    if (depth > 0) shade(on, inside.mul(smoothstep(-width * 5.0, -width, d)).mul(0.45));
+  };
   // A symmetric outline from its right half ([|x|, y] points, counter-clockwise); the edge along the centreline is moved
   // far out so it never shapes the outline
   const outline = (points, round) => {
@@ -2116,16 +2231,18 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     return mix(float(0.68), wave.mul(0.38).add(0.52), fadeFine(max(fwX, fwY)));
   };
   const slats = (freq) => mix(float(0.72), smoothstep(0.3, 0.6, fract(p.y.mul(freq))).mul(0.4).add(0.5), fadeFine(fwY));
-  const plateOn = (bCol, plateCol, y, recessed, facing) => {
+  const plateOn = (on, plateCol, y, recessed, facing) => {
     const edge = rrectEdge(vec2(p.x, p.y.sub(y)), vec2(0.155, 0.057), 0.008, fwXY);
-    bCol.assign(mix(bCol, color(0x1e2227), cov(edge.d.sub(recessed ? 0.02 : 0.012), edge.w).mul(facing)));
-    bCol.assign(mix(bCol, plateCol, cov(edge.d, edge.w).mul(facing)));
+    lay(on, cov(edge.d.sub(recessed ? 0.02 : 0.012), edge.w).mul(facing), color(0x1e2227));
+    lay(on, cov(edge.d, edge.w).mul(facing), plateCol, FINISH.plate);
   };
 
-  const fasciaFront = (bCol, plateCol) => {
+  const fasciaFront = (on, plateCol, parallax) => {
+    const bCol = on.color;
     const F = spec.front;
     const face = smoothstep(0.12, 0.38, n.z).mul(smoothstep(0.85, 0.6, n.y));
-    const trim = trimFinish();
+    const trim = trimColor();
+    const trimmed = trimFinish();
     // Hood shut line across the face, above the lamps
     bCol.assign(bCol.mul(one.sub(band(p.y.sub(F.hood), 0.0035, fwY).mul(face).mul(0.5))));
     // A separate bumper (trucks), wrapping round the corners, with its top edge shadowed
@@ -2134,17 +2251,19 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const corner = smoothstep(spec.zFront - 0.42, spec.zFront - 0.36, p.z).mul(smoothstep(0.85, 0.6, n.y));
       const bumper = cov(float(bb).sub(p.y), fwY).mul(cov(p.y.sub(bt), fwY)).mul(corner);
       const bumperCol = mix(color(0x2e3237).mul(smoothstep(bb, bt, p.y).mul(0.18).add(0.86)), chrome(), hasChrome);
-      bCol.assign(mix(bCol, bumperCol, bumper));
+      lay(on, bumper, bumperCol, [mix(float(0.5), FINISH.chrome[0], hasChrome), hasChrome]);
+      sink(on, abs(p.y.sub((bb + bt) / 2)).sub((bt - bb) / 2), -0.016, 0.07, corner);
       bCol.assign(bCol.mul(one.sub(band(p.y.sub(bt), 0.004, fwY).mul(corner).mul(0.55))));
     }
     // Lower intake (between the fog pods) and the skid plate below it
     if (F.intake) {
       const e = outline(F.intake.outline, F.intake.round);
-      bCol.assign(mix(bCol, color(0x0f1216).mul(slats(34.0)), cov(e.d, e.w).mul(face)));
+      lay(on, cov(e.d, e.w).mul(face), color(0x0f1216).mul(slats(34.0)));
+      sink(on, e.d, 0.025, 0.02, face);
     }
     if (F.skid) {
       const e = outline(F.skid, 0.02);
-      bCol.assign(mix(bCol, color(0x8e959c).mul(smoothstep(F.skid[0][1], F.skid[2][1], p.y).mul(0.25).add(0.85)), cov(e.d, e.w).mul(face)));
+      lay(on, cov(e.d, e.w).mul(face), color(0x8e959c), FINISH.satin);
     }
     // The grille: an outline filled with mesh or slats, a frame round it, bars across, a badge
     {
@@ -2152,12 +2271,18 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const e = outline(G.outline, G.round);
       const inside = cov(e.d, e.w).mul(face);
       const fill = G.mesh === 'bars' ? slats(26.0) : honeycomb();
-      bCol.assign(mix(bCol, color(0x0e1114).mul(fill), inside));
-      if (G.frame) bCol.assign(mix(bCol, G.blackFrame ? color(0x111316) : trim, max(cov(e.d.sub(G.frame), e.w).mul(face).sub(inside), 0.0)));
+      lay(on, inside, color(0x0e1114).mul(fill), [0.4, 0.0]);
+      sink(on, e.d, 0.025, 0.022, face);
+      if (G.frame) {
+        lay(on, max(cov(e.d.sub(G.frame), e.w).mul(face).sub(inside), 0.0), G.blackFrame ? color(0x111316) : trim, G.blackFrame ? FINISH.gloss : trimmed);
+        // its bright section is round
+        on.height.addAssign(smoothstep(G.frame, 0.0, abs(e.d.sub(G.frame * 0.5)).mul(2.0)).mul(face).mul(fadeRelief(G.frame)).mul(G.frame * 0.3));
+      }
       if (G.bars) {
         let bars = float(0.0);
         for (const yb of G.bars) bars = max(bars, band(p.y.sub(yb), 0.016, fwY));
-        bCol.assign(mix(bCol, trim, bars.mul(inside)));
+        lay(on, bars.mul(inside), trim, trimmed);
+        for (const yb of G.bars) on.height.addAssign(smoothstep(0.02, 0.0, abs(p.y.sub(yb))).mul(inside).mul(fadeRelief(0.03)).mul(0.012));
       }
       const top = G.outline[G.outline.length - 1][1];
       const bottom = G.outline[0][1];
@@ -2167,10 +2292,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         const [ew, eh] = G.emblem;
         const r = length(vec2(p.x.div(ew), p.y.sub(badgeY).div(eh)));
         const rw = fwX.div(ew).add(fwY.div(eh)).mul(0.5);
-        bCol.assign(mix(mix(bCol, chrome(), cov(r.sub(1.0), rw).mul(inside)), color(0x1a1d21), cov(r.sub(0.78), rw).mul(inside)));
+        lay(on, cov(r.sub(1.0), rw).mul(inside), chrome(), FINISH.chrome);
+        lay(on, cov(r.sub(0.78), rw).mul(inside), color(0x1a1d21), FINISH.gloss);
       } else {
         const badge = rrect(vec2(p.x, p.y.sub(badgeY)), vec2(0.034, 0.016), 0.012, fwXY).mul(inside);
-        bCol.assign(mix(bCol, color(0xd4dbe2), badge));
+        lay(on, badge, chrome(), FINISH.chrome);
       }
     }
     // Fog lamp pods, tow hooks, the black lip below
@@ -2179,19 +2305,20 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const pod = rrect(vec2(ax.sub(fx), p.y.sub(fy)), vec2(fw, fh), Math.min(fw, fh) * 0.8, fwXY).mul(face);
       const fogR = Math.min(fw, fh) * 0.62;
       const fog = cov(length(vec2(ax.sub(fx + fw - fogR - 0.012), p.y.sub(fy))).sub(fogR), fwX.add(fwY).mul(0.5)).mul(pod);
-      bCol.assign(mix(mix(bCol, color(0x111417), pod), color(0xc9d1d8), fog));
+      lay(on, pod, color(0x111417));
+      lay(on, fog, color(0xc9d1d8), FINISH.gloss);
     }
     if (F.hooks) {
       const [hx, hy] = F.hooks;
-      bCol.assign(mix(bCol, color(0xa8161c), rrect(vec2(ax.sub(hx), p.y.sub(hy)), vec2(0.03, 0.024), 0.01, fwXY).mul(face)));
+      lay(on, rrect(vec2(ax.sub(hx), p.y.sub(hy)), vec2(0.03, 0.024), 0.01, fwXY).mul(face), color(0xa8161c));
     }
-    if (F.lip) bCol.assign(mix(bCol, color(0x121418), cov(p.y.sub(F.lip), fwY).mul(smoothstep(0.85, 0.6, n.y))));
+    if (F.lip) lay(on, cov(p.y.sub(F.lip), fwY).mul(smoothstep(0.85, 0.6, n.y)), color(0x121418));
     // A crease along the top of the bumper
     if (F.crease) {
       bCol.assign(bCol.mul(one.add(band(p.y.sub(F.crease - 0.006), 0.003, fwY).mul(0.12)).sub(band(p.y.sub(F.crease), 0.004, fwY).mul(0.22)).mul(face).add(one.sub(face))));
     }
     // Headlamps
-    const H = headLampMasks();
+    const H = headLampMasks(parallax);
     const { housing, lens, v, drl, bucket, projLens, radial, turn } = H;
     // Behind the clear lens, silver reflectors catching the sky (darker towards the bottom), or a smoked housing on
     // blacked-out trims; each projector sits in a chrome bezel round a dark bucket, each reflector bowl is bright
@@ -2207,27 +2334,32 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const bezel = mix(color(0x9aa4ae), color(0x14171b), smoothstep(0.55, 0.85, bucket));
       lampCol = mix(mix(mix(interior, bezel, min(bucket.mul(1.6), 1.0)), color(0xeef4ff), projLens), color(0xffffff), drl);
     }
-    bCol.assign(mix(bCol, color(0x121519), housing));
-    bCol.assign(mix(bCol, mix(lampCol, color(0xc4782a), turn), lens));
-    plateOn(bCol, plateCol, plateF, false, face);
+    lay(on, housing, color(0x121519), FINISH.gloss);
+    // the clear lens over the reflectors: they share a pixel, which mirrors the street as both
+    lay(on, lens, mix(lampCol, color(0xc4782a), turn), [0.12, one.sub(max(turn, projLens)).mul(0.5).add(COAT)]);
+    sink(on, H.d, -0.012, 0.03, housing);
+    plateOn(on, plateCol, plateF, false, face);
     return H;
   };
 
-  const fasciaRear = (bCol, plateCol, badgeInk) => {
+  const fasciaRear = (on, plateCol, badgeInk) => {
+    const bCol = on.color;
     const R = spec.rear;
     const back = smoothstep(0.12, 0.38, n.z.negate()).mul(smoothstep(0.85, 0.6, n.y));
     const [lidW, lidBottom] = R.lid;
     const TL = tailLampMasks();
     const lidRev = R.reverse ? lidReverse() : null;
     // Shut lines: barn doors, or the trunk lid / liftgate / tailgate outline
-    const platePocket = R.bumper || R.applique ? float(0.0) : rrect(vec2(p.x, p.y.sub(plateR + 0.01)), vec2(0.24, 0.105), 0.03, fwXY).mul(back);
+    const pocket = rrectEdge(vec2(p.x, p.y.sub(plateR + 0.01)), vec2(0.24, 0.105), 0.03, fwXY);
+    const hasPocket = !R.bumper && !R.applique;
+    const platePocket = hasPocket ? cov(pocket.d, pocket.w).mul(back) : float(0.0);
     if (spec.barnDoors) {
       const barnSide = ax.sub(lidW);
       const barnBottom = float(trunkBot).sub(p.y);
       const barnOutline = band(max(barnSide, barnBottom), 0.0035, maxEdgeW(barnBottom, barnSide, fwY, fwX));
       const barnSplit = band(p.x, 0.0045, fwX).mul(cov(barnBottom, fwY));
       bCol.assign(bCol.mul(one.sub(max(barnOutline, barnSplit).mul(back).mul(0.56))));
-      bCol.assign(mix(bCol, color(0x14171b), rrect(vec2(p.x.add(0.072), p.y.sub(1.04)), vec2(0.013, 0.056), 0.005, fwXY).mul(back)));
+      lay(on, rrect(vec2(p.x.add(0.072), p.y.sub(1.04)), vec2(0.013, 0.056), 0.005, fwXY).mul(back), color(0x14171b));
     } else {
       const side = ax.sub(lidW);
       const bottom = float(lidBottom).sub(p.y);
@@ -2235,7 +2367,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       bCol.assign(bCol.mul(one.sub(seam.mul(0.56))));
     }
     // The plate's pocket on a trunk lid or liftgate
-    bCol.assign(mix(bCol, bCol.mul(smoothstep(plateR - 0.09, plateR + 0.115, p.y).mul(-0.25).add(0.9)), platePocket));
+    if (hasPocket) sink(on, pocket.d, 0.02, 0.03, back);
     // A crease across the bumper: shadow under a highlight
     if (R.crease) {
       for (const yc of [].concat(R.crease)) {
@@ -2243,23 +2375,23 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         bCol.assign(bCol.mul(one.add(band(p.y.sub(yc + 0.007), 0.003, fwY).mul(0.14)).sub(groove).mul(back).add(one.sub(back))));
       }
     }
-    // A chrome strip across the tail under the lamps, carrying on round the corners as far as they do: convex, so it
-    // mirrors the street along its bottom & the sky along its top; a dark gap to the bumper below it
+    // A chrome strip across the tail under the lamps, carrying on round the corners as far as they do; a dark gap to the
+    // bumper below it
     if (R.chromeStrip) {
       const [sb, st] = R.chromeStrip;
       const strip = cov(float(sb).sub(p.y), fwY).mul(cov(p.y.sub(st), fwY)).mul(cov(TL.u.sub(R.lamp.outer[0]), TL.fu)).mul(TL.facing);
-      const g = p.y.sub(sb).div(st - sb);
-      const stripCol = mix(mix(color(0x2a2f35), color(0x8d969f), smoothstep(0.0, 0.4, g)), color(0xf1f5f9), smoothstep(0.45, 0.62, g));
-      bCol.assign(mix(bCol, stripCol, strip));
+      lay(on, strip, chrome(), FINISH.chrome);
+      // (rounded, by its analytic slope: too thin for screen derivatives)
+      const half = (st - sb) / 2;
+      on.slope.y.assign(mix(on.slope.y, clamp(p.y.sub(sb + half).div(half), -1.0, 1.0).mul(-0.5).mul(min(float(half * 2).div(max(fwY, 1e-5)), 1.0)), strip));
       bCol.assign(bCol.mul(one.sub(band(p.y.sub(sb - 0.004), 0.0025, fwY).mul(cov(TL.u.sub(R.lamp.outer[0]), TL.fu)).mul(TL.facing).mul(0.45))));
     }
     // The gloss-black panel across the trunk lid between the lamps, and the reverse lamps in it either side of the
     // plate: clear, fluted lenses over chrome
     if (R.applique) {
       const e = outline(R.applique, 0.008);
-      const ab = R.applique[0][1];
-      const at = R.applique[2][1];
-      bCol.assign(mix(bCol, mix(color(0x1b1e22), color(0x3d4248), smoothstep(ab, at, p.y)), cov(e.d, e.w).mul(back)));
+      lay(on, cov(e.d, e.w).mul(back), color(0x101215), FINISH.gloss);
+      sink(on, e.d, 0.012, 0.02, back);
     }
     if (R.reverse) {
       const e = lidRev;
@@ -2267,7 +2399,8 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const yt = R.reverse[2][1];
       const flutes = mix(float(0.88), smoothstep(0.1, 0.9, fract(p.y.mul(90.0))).mul(0.3).add(0.75), fadeFine(fwY.mul(4.0)));
       const lensCol = mix(color(0x8c96a0), color(0xeef3f8), smoothstep(yb, yt, p.y)).mul(flutes);
-      bCol.assign(mix(mix(bCol, color(0xc4ccd4), cov(e.d.sub(0.004), e.w).mul(back)), lensCol, cov(e.d, e.w).mul(back)));
+      lay(on, cov(e.d.sub(0.004), e.w).mul(back), chrome(), FINISH.chrome);
+      lay(on, cov(e.d, e.w).mul(back), lensCol, [0.12, 0.4]);
     }
     // Centre emblem: a chrome oval ring round a dark field; chrome lettering on the lid
     if (R.emblem) {
@@ -2276,9 +2409,10 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const ew2 = fwX.div(ew).add(fwY.div(eh)).mul(0.5);
       const ring = cov(e.sub(1.0), ew2).mul(back);
       const field = cov(e.sub(0.76), ew2).mul(back);
-      bCol.assign(mix(mix(bCol, chrome(), ring), color(0x1a1d21), field));
+      lay(on, ring, chrome(), FINISH.chrome);
+      lay(on, field, color(0x1a1d21), FINISH.gloss);
     }
-    bCol.assign(mix(bCol, chrome(), badgeInk.mul(back)));
+    lay(on, badgeInk.mul(back), chrome(), FINISH.chrome);
     // The amber trouble light on the trunk lid: a dome on a chrome base, lit from above
     if (R.beacon) {
       const [bx, by, br] = R.beacon;
@@ -2286,10 +2420,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const fw = fwX.add(fwY).mul(0.5);
       const glint = smoothstep(br * 0.45, 0.0, length(vec2(p.x.sub(bx - br * 0.25), p.y.sub(by + br * 0.4))));
       const dome = mix(mix(color(0x9c3c06), color(0xff9a24), smoothstep(br, br * 0.2, d)).mul(one.sub(band(d.sub(br * 0.55), 0.002, fw).mul(0.3))), color(0xffe2b0), glint);
-      bCol.assign(mix(mix(bCol, chrome(), cov(d.sub(br - 0.0), fw).mul(back)), dome, cov(d.sub(br - 0.004), fw).mul(back)));
+      lay(on, cov(d.sub(br), fw).mul(back), chrome(), FINISH.chrome);
+      lay(on, cov(d.sub(br - 0.004), fw).mul(back), dome, FINISH.gloss);
     }
     // Tailgate: handle, stamped name; the step bumper below with its rubber step & the plate
-    if (R.handle) bCol.assign(mix(bCol, color(0x14171b), rrect(vec2(p.x, p.y.sub(R.handle)), vec2(0.09, 0.017), 0.006, fwXY).mul(back)));
+    if (R.handle) lay(on, rrect(vec2(p.x, p.y.sub(R.handle)), vec2(0.09, 0.017), 0.006, fwXY).mul(back), color(0x14171b));
     if (R.lettering) {
       const [ly, lw, lh] = R.lettering;
       // block letters with their counters, pressed into the panel: shadowed along their tops, lit along their bottoms
@@ -2303,32 +2438,27 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const [bb, bt] = R.bumper;
       const corner = smoothstep(spec.zRear + 0.42, spec.zRear + 0.36, p.z).mul(smoothstep(0.85, 0.6, n.y));
       const bumper = cov(float(bb).sub(p.y), fwY).mul(cov(p.y.sub(bt), fwY)).mul(corner);
-      bCol.assign(mix(bCol, mix(color(0x2e3237).mul(smoothstep(bb, bt, p.y).mul(0.18).add(0.86)), chrome(), hasChrome), bumper));
+      lay(on, bumper, mix(color(0x2e3237), chrome(), hasChrome), [mix(float(0.5), FINISH.chrome[0], hasChrome), hasChrome]);
+      sink(on, abs(p.y.sub((bb + bt) / 2)).sub((bt - bb) / 2), -0.016, 0.07, corner);
       bCol.assign(bCol.mul(one.sub(band(p.y.sub(bt), 0.004, fwY).mul(corner).mul(0.55))));
       const stepPad = band(p.y.sub(bt - 0.02), 0.018, fwY).mul(band(p.x, 0.3, fwX)).mul(corner);
-      bCol.assign(mix(bCol, color(0x16181b), stepPad));
+      lay(on, stepPad, color(0x16181b), FINISH.rubber);
     }
     // Diffuser & exhausts, skid plate, reflectors
-    if (R.diffuser) bCol.assign(mix(bCol, color(0x14171b), cov(p.y.sub(R.diffuser), fwY).mul(back)));
+    if (R.diffuser) lay(on, cov(p.y.sub(R.diffuser), fwY).mul(back), color(0x14171b));
     if (R.exhaust) {
       const [ex, ey, ew = 0.052, eh = 0.018] = R.exhaust;
       const exhaust = rrectEdge(vec2(ax.sub(ex), p.y.sub(ey)), vec2(ew, eh), Math.min(ew, eh) * 0.6, fwXY);
-      bCol.assign(mix(mix(bCol, color(0x828a92), cov(exhaust.d, exhaust.w).mul(back)), color(0x060709), cov(exhaust.d.add(0.006), exhaust.w).mul(back)));
+      lay(on, cov(exhaust.d, exhaust.w).mul(back), color(0xa0a4a8), FINISH.satin);
+      lay(on, cov(exhaust.d.add(0.006), exhaust.w).mul(back), color(0x060709));
     }
     if (R.skid) {
       const e = outline(R.skid, 0.02);
-      bCol.assign(mix(bCol, color(0x8e959c).mul(smoothstep(R.skid[0][1], R.skid[2][1], p.y).mul(0.25).add(0.85)), cov(e.d, e.w).mul(back)));
+      lay(on, cov(e.d, e.w).mul(back), color(0x8e959c), FINISH.satin);
     }
     if (R.reflector) {
       const [rx, ry, rw, rh] = R.reflector;
-      bCol.assign(mix(bCol, color(0x8a0c14), rrect(vec2(ax.sub(rx), p.y.sub(ry)), vec2(rw, rh), Math.min(rw, rh) * 0.6, fwXY).mul(back)));
-    }
-    if (R.sensors) {
-      const [sy, xs] = R.sensors;
-      for (const sx of xs) {
-        const dist = length(vec2(ax.sub(sx), p.y.sub(sy)));
-        bCol.assign(bCol.mul(one.sub(band(dist.sub(0.011), 0.0025, fwX.add(fwY).mul(0.5)).mul(back).mul(0.35))));
-      }
+      lay(on, rrect(vec2(ax.sub(rx), p.y.sub(ry)), vec2(rw, rh), Math.min(rw, rh) * 0.6, fwXY).mul(back), color(0x8a0c14), FINISH.gloss);
     }
     // Tail lamps: a glossy red lens over chrome reflectors (brighter through its middle), its LEDs, the white reverse
     // lamp; the trunk lid's shut line runs through the lamps where they cross onto the lid
@@ -2338,16 +2468,16 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       : mix(color(0x7a0c15), color(0xb01c27), smoothstep(0.0, 0.5, v).mul(smoothstep(1.0, 0.55, v)).mul(0.7).add(v.mul(0.3)));
     const amberCol = R.lamp.led === 'ribs' ? mix(color(0xb4500a), color(0xf08a1c), smoothstep(0.0, 0.17, v)) : color(0xd77016);
     const tailCol = mix(mix(mix(ruby, color(0xff3a44), led), amberCol, amber), color(0xe2e9ef), reverse);
-    bCol.assign(mix(bCol, color(0x1a0a0e), housing));
-    bCol.assign(mix(bCol, tailCol, lens));
+    lay(on, housing, color(0x1a0a0e), FINISH.gloss);
+    lay(on, lens, tailCol, FINISH.gloss);
+    sink(on, TL.d, -0.012, 0.03, housing);
+    if (R.lamp.led === 'ribs') on.height.addAssign(ribs.mul(lens).mul(fadeRelief(0.05)).mul(0.003));
     if (!spec.barnDoors && !R.bumper && !R.applique) bCol.assign(bCol.mul(one.sub(band(ax.sub(lidW), 0.003, fwX).mul(housing).mul(0.6))));
-    plateOn(bCol, plateCol, plateR, !R.bumper, back);
+    plateOn(on, plateCol, plateR, !R.bumper, back);
     return { ...TL, lidRev };
   };
 
-  // ---- Roughness & metalness (glossy clearcoat with tight sun highlight & strong SSR/IBL reflection) ---------------
-  const paintRough = mix(float(0.11), float(0.16), isMetallic);
-  const paintMetal = mix(float(0.32), float(0.42), isMetallic).add(fresnel.mul(0.14));
+  const PAINT_ROUGH = 0.075;
 
   // ---- Emissive: the lamps, the taxi's topper & the high brake light -----------------------------------------------
   const brake = state.x;
@@ -2355,15 +2485,21 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const nightHeadlamp = smoothstep(0.60, 1.15, cityUniforms.uInteriorGlow);
   // Low beams through the projector lenses (a little of the lens around them), running lights; both dim on the side
   // that is signalling, where the amber marker blinks
-  const headlampGlow = ({ lens, drl, projLens, turn }) => {
-    const beams = projLens.mul(nightHeadlamp.mul(1.35).add(1.45)).add(lens.mul(nightHeadlamp.mul(0.035).add(0.01)));
+  const headlampGlow = ({ lens, drl, projLens, turn, near }) => {
+    // (at night the reflectors round the projectors light up too)
+    const halo = smoothstep(1.3, 0.2, near);
+    const beams = projLens.mul(nightHeadlamp.mul(2.6).add(1.2)).add(lens.mul(nightHeadlamp.mul(halo.mul(halo).mul(0.55).add(0.06)).add(0.01)));
     const running = drl.mul(nightHeadlamp.mul(0.75).add(1.65));
     const headlamps = color(0xfff8ec).mul(beams.add(running)).mul(one.sub(drl.mul(blink)));
     return headlamps.add(color(0xff9812).mul(max(turn, drl.mul(0.75)).mul(blink).mul(2.4)));
   };
-  const tailLampGlow = ({ lens, led, reverse, turn, amber, lidRev }) => {
+  const tailLampGlow = ({ lens, led, reverse, turn, amber, lidRev, t, v, ribs }) => {
     const redArea = lens.mul(one.sub(max(reverse, amber)));
-    const redLens = spec.rear.lamp.led === 'ribs' ? redArea.mul(0.8) : max(redArea.mul(0.55), led);
+    // a bulb behind stepped optics lights them brightest round itself; LEDs draw their line over a dimmer lens
+    const bulb = length(vec2(t.sub(0.52).mul(1.5), v.sub(0.58)));
+    const redLens = spec.rear.lamp.led === 'ribs'
+      ? redArea.mul(smoothstep(0.75, 0.05, bulb).mul(1.0).add(0.22)).mul(ribs.mul(0.5).add(0.6))
+      : max(redArea.mul(smoothstep(0.75, 0.0, bulb).mul(0.3).add(0.2)), led.mul(1.4));
     const tail = color(0xff0c16).mul(redLens.mul(brake.mul(2.3).add(nightHeadlamp.mul(0.55)).add(0.24)));
     // Turn signals: an amber section, or the red lamp's own section brightening
     const turnCol = spec.rear.lamp.turn === 'amber' ? color(0xff9812) : color(0xff1a10);
@@ -2377,12 +2513,16 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
 
   // ---- The surface: per-part If branches, so each fragment only evaluates its own part's masks, each once for its
   // colour, roughness, metalness & emissive ---------------------------------------------------------------------------
-  const CarSurface = struct({ color: 'vec3', roughness: 'float', metalness: 'float', emissive: 'vec3' }, 'CarSurface');
+  const CarSurface = struct({ color: 'vec3', roughness: 'float', metalness: 'float', emissive: 'vec3', normal: 'vec3' }, 'CarSurface');
   const surfaceFn = Fn(() => {
     const outCol = vec3(color(0x181b1f)).toVar();
     const rough = float(0.78).toVar();
-    const metal = float(0.04).toVar();
+    const metal = float(0.0).toVar();
     const emit = vec3(0.0).toVar();
+    const height = float(0.0).toVar(); // relief (m), see reliefNormal
+    const slope = vec3(0.0).toVar();
+    // (taken here for the view ray into the cabin & the lamps: derivatives need uniform control flow)
+    const rayDerivatives = viewRayDerivatives(p);
 
     // Sample plate texture outside If() so hardware mipmaps + anisotropy filter cleanly without derivative issues
     // Passenger plates (0-2) by paint, T plates on for-hire black cars (3), medallion plates on yellow cabs (4)
@@ -2418,18 +2558,44 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
 
     If(isBody.greaterThan(0.5), () => {
       const bCol = vec3(basePaint.mul(ao)).toVar();
+      const bRough = float(PAINT_ROUGH).toVar();
+      const bMetal = float(COAT).toVar();
+      const on = { color: bCol, rough: bRough, metal: bMetal, height, slope };
       if (spec.cladding > 0) {
         const clad = max(smoothstep(spec.cladding + 0.01, spec.cladding - 0.01, p.y), smoothstep(archR + 0.068, archR + 0.052, wheelDist));
-        bCol.assign(mix(bCol, color(0x1d2024), clad));
+        lay(on, clad, color(0x1d2024));
+        height.addAssign(clad.mul(0.006));
       }
       if (spec.bedCover) {
         const bedTop = cov(p.z.sub(cab.deck - 0.01), fwZ).mul(cov(float(spec.zRear + 0.08).sub(p.z), fwZ)).mul(smoothstep(0.68, 0.85, n.y)).mul(cov(ax.sub(0.88), fwX));
-        bCol.assign(mix(bCol, color(0x16191d), bedTop));
+        lay(on, bedTop, color(0x16191d));
       }
       const grime = smoothstep(sillY + 0.16, sillY - 0.01, p.y).mul(0.2);
       bCol.assign(mix(bCol, color(0x2d2b28), grime));
       const dirt = dirtMask().mul(dirtAmount);
       bCol.assign(mix(bCol, color(0x6a6357).mul(ao), dirt.mul(0.6)));
+      bRough.addAssign(dirt.mul(0.5));
+
+      // Pressed into the panels: a crease along the shoulder & one low on the doors that rises towards the tail, each lit
+      // above and shaded below, the lips round the wheel arches, a pair of creases along the hood
+      {
+        // slope across a crease: `steep` right beside it, easing off over `reach`, filtered over the pixel's footprint w
+        const crease = (d, steep, reach, w) => clamp(d.div(w), -1.0, 1.0).mul(max(float(1.0).sub(abs(d).div(reach)), 0.0))
+          .mul(-steep).mul(min(float(1.0), float(reach).div(w)));
+        const between = (a, b) => mix(float(b), float(a), clamp(p.z.add(spec.wheelZ).div(2 * spec.wheelZ), 0.0, 1.0));
+        const { yS: shoulderF } = L.body(spec.wheelZ + archR);
+        const { yS: shoulderR } = L.body(-spec.wheelZ - archR);
+        const onSide = isSide.mul(smoothstep(spec.zFront - 0.25, spec.zFront - 0.6, p.z)).mul(smoothstep(spec.zRear + 0.25, spec.zRear + 0.6, p.z));
+        const offArches = smoothstep(archR + 0.05, archR + 0.22, wheelDist);
+        slope.y.assign(crease(p.y.sub(between(shoulderF + 0.03, shoulderR + 0.05)), 0.17, 0.07, fwY)
+          .add(crease(p.y.sub(between(sillY + 0.17, sillY + 0.25)), 0.2, 0.06, fwY).mul(offArches)).mul(onSide));
+        // (an arch's lip falls off radially, 11 mm over 5 cm; the slope is analytic as well, and gone once it is a pixel wide)
+        const lip = max(float(1.0).sub(abs(wheelDist.sub(archR + 0.032)).div(0.025)), 0.0).mul(smoothstep(0.03, 0.01, fwRing)).mul(isSide).mul(-0.4);
+        slope.z.addAssign(wheelDir.x.mul(lip));
+        slope.y.addAssign(wheelDir.y.mul(lip));
+        const hood = smoothstep(0.75, 0.9, n.y).mul(smoothstep(cab.cowl, cab.cowl + 0.15, p.z));
+        slope.x.assign(crease(ax.sub(p.z.sub(cab.cowl).mul(-0.09).add(bc.x * 0.66)), 0.1, 0.09, fwX).mul(hood).mul(sign(p.x)));
+      }
 
       // Side doors, handles & liveries (evaluated only on side-facing body fragments)
       If(isSide.greaterThan(0.05), () => {
@@ -2474,28 +2640,31 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
           .mul(one.sub(handleBar))
           .mul(onDoors);
         bCol.assign(bCol.mul(one.sub(seams.mul(onDoors).mul(0.58))).mul(one.sub(handlePocket.mul(0.68))));
-        bCol.assign(mix(bCol, mix(bCol.mul(1.12), color(0xd8dfe6), hasChrome.mul(0.75)), handleBar));
+        lay(on, handleBar.mul(hasChrome), chrome(), FINISH.chrome);
+        height.addAssign(smoothstep(0.012, -0.008, handle.d).mul(onDoors).mul(smoothstep(0.012, 0.005, max(fwZ, fwY))).mul(0.012));
         if (spec.slidingDoor) {
           const sdRear = spec.slidingDoor[1];
           const slideTrack = rrect(vec2(p.z.sub(sdRear - 0.42), p.y.sub(belt.sub(0.048))), vec2(0.42, 0.009), 0.004, fwZY)
             .mul(step(p.x, 0.0))
             .mul(isSide);
-          bCol.assign(mix(bCol, color(0x121519), slideTrack));
+          lay(on, slideTrack, color(0x121519));
         }
       });
 
       // Front & rear fascias: grilles, bumpers, lamps & NY license plates (fasciaFront / fasciaRear)
       If(p.z.greaterThan(frontZone), () => {
-        emit.assign(headlampGlow(fasciaFront(bCol, plateCol)));
+        const ray = objectViewRay(rayDerivatives);
+        const parallax = vec2(ray.x.mul(step(0.0, p.x).mul(2.0).sub(1.0)), ray.y).div(max(abs(ray.z), 0.35));
+        emit.assign(headlampGlow(fasciaFront(on, plateCol, parallax)));
       }).ElseIf(p.z.lessThan(rearZone), () => {
-        emit.assign(tailLampGlow(fasciaRear(bCol, plateCol, badgeInk)));
+        emit.assign(tailLampGlow(fasciaRear(on, plateCol, badgeInk)));
       });
 
       const under = smoothstep(-0.25, -0.55, n.y);
-      outCol.assign(mix(bCol, color(0x0c0e11), under));
-      const lowMatte = smoothstep(sillY + 0.10, sillY - 0.01, p.y).mul(0.16);
-      rough.assign(paintRough.add(lowMatte).add(dirt.mul(0.5)));
-      metal.assign(paintMetal);
+      lay(on, under, color(0x0c0e11), FINISH.rubber);
+      outCol.assign(bCol);
+      rough.assign(bRough.add(smoothstep(sillY + 0.10, sillY - 0.01, p.y).mul(0.16)));
+      metal.assign(bMetal);
     }).ElseIf(isWindow.greaterThan(0.5), () => {
       const { glass, frontGlass, rearGlass, seal } = evalWindowGlass();
       const beltStrip = band(p.y.sub(belt.add(0.01)), 0.007, fwY)
@@ -2513,9 +2682,6 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       // Traced only where there is glass, and only near: beyond ~45 m the cabin is a few dim pixels behind the
       // reflections, so it fades to its average
       const distance = positionView.z.negate();
-      // (screen derivatives for the view ray, taken here for the glasshouse only: whole quads of it, except along its
-      // edge with the body, where there is no glass)
-      const rayDerivatives = viewRayDerivatives(p);
       const cabinCol = vec3(0.02).toVar();
       If(glass.greaterThan(0.004).and(distance.lessThan(45.0)), () => {
         cabinCol.assign(mix(cabinInterior(spec, p, objectViewRay(rayDerivatives), interiorHash), vec3(0.02), smoothstep(35.0, 45.0, distance)));
@@ -2555,32 +2721,38 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         roofPaint = mix(roofPaint.mul(one.sub(barnSeamW.mul(0.58))), color(0x14171b), barnHinge);
       }
       const wCol = mix(
-        mix(mix(mix(roofPaint, color(0x111315), max(seal, beltStrip)), glassCol, glass), color(0xd2d8de), chromeBelt),
+        mix(mix(mix(roofPaint, color(0x111315), max(seal, beltStrip)), glassCol, glass), color(CHROME), chromeBelt),
         color(0x6a0a0e),
         chmsl
       );
       outCol.assign(mix(wCol, color(0x14171a), rearWiper));
-      rough.assign(mix(mix(paintRough, float(0.78), seal), float(0.08), glass));
-      metal.assign(mix(mix(paintMetal, float(0.04), seal), mix(float(0.16), float(0.36), fresnel), glass));
+      const matte = max(seal, beltStrip).mul(one.sub(chromeBelt));
+      rough.assign(mix(mix(float(PAINT_ROUGH), float(0.7), matte), float(0.045), glass));
+      metal.assign(mix(mix(float(COAT), float(0.0), matte), float(COAT), glass).add(chromeBelt));
+
       // The high brake light
       If(isWindow.mul(brake).greaterThan(0.5), () => {
         emit.assign(color(0xff0c16).mul(chmsl.mul(2.3)));
       });
     }).ElseIf(isAlloyFace.greaterThan(0.5), () => {
-      outCol.assign(evalAlloyColor(wheelVec, rNorm, fwRing, fwSpoke, isPolice, isBlackout, wheelCode));
-      rough.assign(mix(float(0.22), float(0.52), isPolice));
-      metal.assign(mix(float(0.84), float(0.22), isPolice));
+      const face = evalWheelFace({ wheelVec, wheelRadius: spec.wheelRadius, fwRing, fwSpoke, isPolice, isBlackout, wheelCode });
+      outCol.assign(face.color);
+      rough.assign(face.rough);
+      metal.assign(face.metal);
+      height.assign(face.height);
     }).ElseIf(isTyreRubber.greaterThan(0.5), () => {
-      outCol.assign(evalTyreColor(rNorm, fwRing));
+      const tyre = evalTyre(rNorm, fwRing);
+      outCol.assign(tyre.color);
+      height.assign(tyre.height);
     }).ElseIf(isMirror.greaterThan(0.5), () => {
       const mirrorGlass = smoothstep(0.45, 0.65, n.z.negate());
       const mirrorTurn = smoothstep(0.05, 0.2, n.z)
         .mul(band(p.y.sub(bc.y + 0.082), 0.006, fwY))
         .mul(cov(float(0.88).sub(ax), fwX));
       const mirrorCapPaint = mix(basePaint, color(0x121519), max(isTwoTone, isBlackout));
-      outCol.assign(mix(mix(mirrorCapPaint, color(0x8896a2), mirrorGlass), color(0x98a4ae), mirrorTurn));
-      rough.assign(0.12);
-      metal.assign(mix(paintMetal, float(0.65), mirrorGlass));
+      outCol.assign(mix(mix(mirrorCapPaint, color(0xa4a8ac), mirrorGlass), color(0x98a4ae), mirrorTurn));
+      rough.assign(mix(float(PAINT_ROUGH), float(0.03), mirrorGlass));
+      metal.assign(mix(float(COAT), float(0.95), mirrorGlass));
     }).ElseIf(isSign.greaterThan(0.5), () => {
       if (!topper) {
         outCol.assign(color(0xeef0f2)); // (only taxis have one)
@@ -2595,7 +2767,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       emit.assign(topperCol.mul(topper.panel.mul(nightHeadlamp.mul(0.9).add(0.3)).add(topper.end.mul(0.7))));
     });
 
-    return CarSurface(outCol, rough, metal, emit);
+    return CarSurface(outCol, rough, metal, emit, reliefNormal(rayDerivatives, height, slope));
   });
 
   const mat = new THREE.MeshStandardNodeMaterial();
@@ -2605,6 +2777,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   mat.roughnessNode = surface.get('roughness');
   mat.metalnessNode = surface.get('metalness');
   mat.emissiveNode = surface.get('emissive');
+  mat.normalNode = surface.get('normal');
 
   _carMaterialCache.set(cacheKey, mat);
   return mat;
@@ -2623,6 +2796,9 @@ export {
   createCarWheelMaterial,
   carStyleCode,
   withCarSeed,
+  wheelStyleCode,
+  reliefNormal,
+  COAT,
   viewRayDerivatives,
   objectViewRay,
   throughGlass,
