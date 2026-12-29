@@ -849,7 +849,7 @@ async function initApp() {
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
     streetLight.update(renderer, cameraSystem.currentPos, lightingSystem.sunLight);
-    colorGrade.update();
+    colorGrade.update(dt);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
     if (warmedUp) { // the warm-up frame draws every chunk
