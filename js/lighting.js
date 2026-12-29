@@ -22,7 +22,7 @@ import {
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
-import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
+import { CitySunLightNode, updateDistantShadows } from './city-light.js';
 import { cityUniforms } from './tsl-materials.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
@@ -213,7 +213,7 @@ class LightingSystem {
     this.to = lightingState();
     this.transition = null;
 
-    SunLight.registerNode(SunLightNode);
+    SunLight.registerNode(CitySunLightNode);
 
     this.scene.fog = new THREE.FogExp2(0xdcc5ae, 0.00024);
     // Leave scene.background = null because SkyMesh renders the 360° sky dome, and setting
@@ -440,6 +440,7 @@ class LightingSystem {
     // stays sharp, and expand it with altitude (helicopter / observatory) so shadows reach all the way down to street level.
     const altitude = focusPos && Number.isFinite(focusPos.y) ? Math.max(0, focusPos.y) : 0;
     this.sunLight.shadow.camera.far = Math.max(220, Math.min(600, 200 + altitude * 1.5));
+    updateDistantShadows((this.transition ? this.to : this.state).lightDir, this.sunLight.shadow.camera.far);
   }
 }
 

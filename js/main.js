@@ -26,6 +26,7 @@ import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
+import { createHeightMap, setupDistantShadows, createScreenLight } from './city-light.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { setupOcclusionCulling, updateOcclusionCulling, hideOccludedFromGBuffer } from './occlusion-culling.js';
@@ -144,6 +145,10 @@ async function initApp() {
   const cityBlocks = buildCityBlocks(scene, landmarkColliders);
   markInit('blocks');
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
+  const heightMap = createHeightMap(allColliders);
+  setupDistantShadows(heightMap);
+  createScreenLight(scene, heightMap);
+  markInit('cityLight');
 
   await showLoadingStage('Placing trees, streetlights and street furniture...', 'streetDetails');
   const streetDetails = buildStreetDetails(scene, allColliders);
