@@ -750,8 +750,7 @@ function loadLighting(globals = {}) {
     uSkyHorizonColor: { value: new Color() },
     uSkySunDir: { value: new Vector3() },
     uInteriorGlow: { value: 0 },
-    uRoadWetness: { value: 0 },
-    uCanyonBounce: { value: 0 }
+    uRoadWetness: { value: 0 }
   };
 
   const mod = loadModule(lightingSource, {

@@ -80,7 +80,6 @@ const cityUniforms = {
   uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()),
   uInteriorGlow: uniform(0.78),
   uRoadWetness: uniform(0.38),
-  uCanyonBounce: uniform(0.52),
   uMipBias: uniform(0) // for lettering: picks its mipmaps for the full resolution instead of the scene's lower one (main.js)
 };
 
@@ -873,7 +872,6 @@ function createStorefrontMaterial() {
   mat.metalnessNode = shop.element(2).y;
   const detailFade = float(1).sub(smoothstep(18, 140, length(positionWorld.sub(cameraPosition))));
   mat.normalNode = bumpNormal(shop.element(2).z.mul(detailFade));
-  mat.aoNode = canyonSkyAONode();
   return mat;
 }
 
@@ -934,7 +932,6 @@ function createBuildingEntrance(facade, trim, local, modern = false) {
  * Features:
  * - Mikkelsen `bumpNormal` 3D Mullion Relief & Per-Pane Thermal Glass Warble
  * - Interior mapping for apartments (shop floors have their own material, createStorefrontMaterial)
- * - Urban Canyon Global Illumination (`aoNode` + warm bounce)
  */
 function createCurtainWallMaterial(opts = {}) {
   const {
@@ -971,9 +968,7 @@ function createCurtainWallMaterial(opts = {}) {
   const uWarmth = uniform(warmth);
   const uReflectivity = uniform(reflectivity);
   const uSeed = uniform(seed);
-  const cCanyonBounce = color(0xe89c68);
 
-  mat.aoNode = canyonSkyAONode();
 
   // The facade cell and the apartment behind each pane are built once and shared by every output below, so the
   // shader carries a single copy of them (and evaluates the interior mapping once per pixel)
@@ -1044,13 +1039,10 @@ function createCurtainWallMaterial(opts = {}) {
     const spandrelDark = cFrame.mul(0.52);
     const frameBase = mix(cFrame, spandrelDark, filteredPulse(cellUV.y, 0.0, spandrelRatio, fw.y));
 
-    const canyonBand = smoothstep(0.0, 14.0, vCoord).mul(float(1.0).sub(smoothstep(22.0, 75.0, vCoord)));
-    const canyonGlow = cCanyonBounce.mul(canyonBand.mul(cityUniforms.uCanyonBounce).mul(0.16));
-
     const roofNoise = noise2D(positionWorld.xz.mul(0.35));
     const roofColor = mix(color(0x202429), color(0x3b4149), roofNoise);
 
-    const facadeCol = mix(frameBase, glassColor, isGlassPane.mul(float(1.0).sub(isMechFloor))).add(canyonGlow);
+    const facadeCol = mix(frameBase, glassColor, isGlassPane.mul(float(1.0).sub(isMechFloor)));
     const mechCol = mix(cFrame.mul(0.36), cFrame.mul(0.76), louverStripes);
     const finalWall = mix(facadeCol, mechCol, isMechFloor.mul(float(1.0).sub(isRoof)));
 
@@ -1113,7 +1105,6 @@ function createCurtainWallMaterial(opts = {}) {
  * - Fast 3D Apartment Interior Mapping on Upper Floors
  * - Protruding Window Air-Conditioner Units (`acUnits`) with Louver Relief & Condensate Grime
  * - Grimy Soda-Lime Window Glazing (pooled sill dirt + vertical rain streaks)
- * - Urban Canyon Global Illumination (`aoNode` + warm terracotta bounce)
  */
 function createPreWarBuildingMaterial(opts = {}) {
   const {
@@ -1156,12 +1147,10 @@ function createPreWarBuildingMaterial(opts = {}) {
   const uCrownGlowHeight = uniform(crownGlowHeight);
   const uSeed = uniform(seed);
   const cSoot = color(0x4a4236);
-  const cCanyonBounce = color(0xe89c68);
 
   const halfWinX = (1.0 - windowRatioX) * 0.5;
   const halfWinY = (1.0 - windowRatioY) * 0.5;
 
-  mat.aoNode = canyonSkyAONode();
 
   // The facade cell, the window opening and the apartment behind it are built once and shared by every output below,
   // so the shader carries a single copy of them (and evaluates the interior mapping once per pixel)
@@ -1278,8 +1267,6 @@ function createPreWarBuildingMaterial(opts = {}) {
 
     const corniceShadow = smoothstep(0.76, 0.86, cornicePhase).mul(0.32).mul(front);
 
-    const canyonBand = smoothstep(0.0, 14.0, vCoord).mul(float(1.0).sub(smoothstep(22.0, 75.0, vCoord)));
-    const canyonGlow = cCanyonBounce.mul(canyonBand.mul(cityUniforms.uCanyonBounce).mul(0.22));
 
     // Faded advertisements on broad party walls. Lettering is evaluated only within the painted panel.
     const signW = max(min(wallW.sub(3.0), 18.0), 0.1);
@@ -1335,8 +1322,7 @@ function createPreWarBuildingMaterial(opts = {}) {
       .mul(float(1.0).sub(corniceShadow))
       .mul(float(1.0).sub(isSillUnderShadow.mul(0.42)))
       .mul(float(1.0).sub(acUnderShadow))
-      .add(cityUniforms.uSunColor.mul(isSillTop.mul(0.24)))
-      .add(canyonGlow);
+      .add(cityUniforms.uSunColor.mul(isSillTop.mul(0.24)));
 
     // Upper apartment floors use interior mapping behind grimy soda-lime glazing.
     const pooledDirt = float(1.0).sub(smoothstep(0.0, 0.32, winUV.y)).mul(0.36);
@@ -1720,7 +1706,7 @@ function createTreeMaterial(leafAtlas) {
   mat.normalNode = normalViewGeometry;
 
   // Sky light: street-canyon occlusion, deep inside the crown far less
-  mat.aoNode = canyonSkyAONode().mul(crownAO.mul(0.75).add(0.25));
+  mat.aoNode = crownAO.mul(0.75).add(0.25);
 
   // Light through the leaves: yellow-green, strongest out on the thin shell
   mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.2, 0.45)).mul(leaf.r.mul(1.5)).mul(crownAO.mul(0.8).add(0.2)).mul(isLeaf);
@@ -1767,7 +1753,6 @@ function createParkPavingMaterial() {
     roughness: 0.86
   });
 
-  mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
@@ -1827,7 +1812,6 @@ function createParkWallMaterial() {
     roughness: 0.9
   });
 
-  mat.aoNode = canyonSkyAONode();
 
   const wallField = (wp, n) => {
     const u = wp.x.mul(abs(n.z)).add(wp.z.mul(abs(n.x)));
@@ -1973,7 +1957,6 @@ function createTktsStepMaterial(baseY = 0.24, riserH = 0.18) {
  */
 function createMarbleAshlarMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.6 });
-  mat.aoNode = canyonSkyAONode();
   mat.colorNode = Fn(() => {
     const wp = positionWorld;
     const n = normalWorldGeometry;
@@ -2002,7 +1985,6 @@ function createTreeGrateMaterial() {
     roughness: 0.68
   });
 
-  mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
     const r = length(positionLocal.xz);
@@ -2315,7 +2297,6 @@ function createRoadSurfaceMaterial() {
   const viewDir = normalize(cameraPosition.sub(positionWorld));
   const waterFresnel = pow(float(1.0).sub(clamp(viewDir.y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
 
-  mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
@@ -2525,7 +2506,6 @@ function createRoadPaintMaterial() {
   const film = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness);
   mat.colorNode = vec3(mix(float(1.0), float(0.72), puddle).mul(mix(float(1.0), float(0.86), film)));
   mat.roughnessNode = mix(mix(float(0.62), float(0.42), film), float(0.2), puddle);
-  mat.aoNode = canyonSkyAONode();
 
   _roadPaintMaterial = mat;
   return mat;
@@ -2606,7 +2586,6 @@ function createSidewalkMaterial() {
   const hasCrack = step(0.875, hash2D(flagId.add(vec2(41.7, 9.2)))).mul(float(1.0).sub(replaced));
   const crack = lineAA(crackDist, 0.0012).mul(hasCrack).mul(smoothstep(0.004, 0.02, edgeDist));
 
-  mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
@@ -2693,7 +2672,6 @@ function createCurbMaterial() {
     roughness: 0.72
   });
 
-  mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
@@ -3812,6 +3790,7 @@ function createCarFlareMaterial() {
 }
 
 export {
+  canyonSkyAONode,
   cityUniforms,
   WALL_KINDS,
   filteredPulse,

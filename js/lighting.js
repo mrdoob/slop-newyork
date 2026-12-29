@@ -66,7 +66,6 @@ const TIME_PRESETS = {
     interiorGlow: 0.48,
     roadWetness: 0.28,
     envIntensity: 0.54,
-    canyonBounce: 0.52,
     mieCoefficient: 0.03, // the evening haze
     cloudCoverage: 0.36,
     cloudDensity: 0.38,
@@ -90,7 +89,6 @@ const TIME_PRESETS = {
     interiorGlow: 0.24,
     roadWetness: 0.08,
     envIntensity: 0.58,
-    canyonBounce: 0.58,
     mieCoefficient: 0.02, // the clearest air of the day
     cloudCoverage: 0.32,
     cloudDensity: 0.35,
@@ -115,7 +113,6 @@ const TIME_PRESETS = {
     interiorGlow: 1.25,
     roadWetness: 0.55,
     envIntensity: 0.5,
-    canyonBounce: 0.32,
     mieCoefficient: 0.02, // a narrower glow over the set sun
     cloudCoverage: 0.40,
     cloudDensity: 0.42,
@@ -140,7 +137,6 @@ const TIME_PRESETS = {
     interiorGlow: 1.55,
     roadWetness: 0.62,
     envIntensity: 0.30,
-    canyonBounce: 0.18,
     mieCoefficient: 0.025,
     cloudCoverage: 0.22,
     cloudDensity: 0.25,
@@ -153,7 +149,7 @@ const TIME_PRESETS = {
 
 // A preset in a form that blends into another: its colours (linear), directions and amounts
 const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'fogColor', 'glowZenith', 'glowHorizon'];
-const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'roadWetness', 'envIntensity', 'canyonBounce',
+const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'roadWetness', 'envIntensity',
   'mieCoefficient', 'cloudCoverage', 'cloudDensity', 'nightFactor'];
 
 function lightingState() {
@@ -416,7 +412,6 @@ class LightingSystem {
     cityUniforms.uSkySunDir.value.copy(s.lightDir);
     cityUniforms.uInteriorGlow.value = s.interiorGlow;
     cityUniforms.uRoadWetness.value = s.roadWetness;
-    cityUniforms.uCanyonBounce.value = s.canyonBounce;
 
     this.scene.environmentIntensity = s.envIntensity;
     if (bake) this.bakeEnvironmentMap();

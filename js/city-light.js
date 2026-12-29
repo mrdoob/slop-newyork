@@ -62,7 +62,7 @@ function createHeightMap(colliders) {
     }
   }
   return {
-    data, width, depth, minX, minZ,
+    data, width, depth, minX, minZ, cell: CELL,
     at(x, z) {
       const i = Math.floor((x - minX) / CELL), j = Math.floor((z - minZ) / CELL);
       return i < 0 || j < 0 || i >= width || j >= depth ? 0 : data[j * width + i];
@@ -130,6 +130,7 @@ function setupDistantShadows(map) {
   const data = new Uint16Array(map.width * map.depth);
   shade.texture = new THREE.DataTexture(data, map.width, map.depth, THREE.RedFormat, THREE.HalfFloatType);
   shade.texture.minFilter = shade.texture.magFilter = THREE.LinearFilter;
+  return shade.texture;
 }
 
 /**
