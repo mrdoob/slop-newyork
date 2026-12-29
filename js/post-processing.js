@@ -88,7 +88,6 @@ function createPostProcessing(renderer, sceneColor) {
   const bloomInput = vec4(exposed.mul(float(8.0).div(max(peak, 8.0))), 1.0);
   const bloomPass = bloom(bloomInput, 0.24, 0.40, 1.20);
   bloomPass.smoothWidth.value = 0.30;
-  bloomPass.setResolutionScale(0.35);
 
   const outputNode = Fn(() => {
     const color = exposed.add(bloomPass.rgb).toVar();
@@ -163,7 +162,7 @@ function createPostProcessing(renderer, sceneColor) {
   }
 
   applyPreset('golden');
-  return { outputNode, applyPreset, transitionTo, update };
+  return { outputNode, bloomPass, applyPreset, transitionTo, update };
 }
 
 export { createPostProcessing };
