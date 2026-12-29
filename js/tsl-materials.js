@@ -9,7 +9,7 @@ import {
   color,
   uniform,
   attribute,
-  array,
+  uniformArray,
   int,
   select,
   varying,
@@ -1740,17 +1740,20 @@ const foliageShadowPosition = (isLeaf) => positionWorld.add(normalWorldGeometry.
 /**
  * A distant tree (js/tree-impostors.js): one instanced card that faces the camera, or the sun in the shadow maps, and shows
  * the pictures of `atlas` (an ImpostorAtlas) nearest to the direction it is seen from.
- * Geometry attributes: position (the corners, x -1..1 & y 0..1), aTreeData (as above), aTreePlace (instanced vec4: the foot of
+ * `outlines`: how wide the card is at its 4 heights, in each row of pictures, as a share of the pictures' width.
+ * Geometry attributes: position (x -1..1, y 0..1 & z the number of the height), aTreeData (as above), aTreePlace (instanced vec4: the foot of
  * the tree & its turn about y) and aTreeScale (instanced vec3).
  */
-function createTreeImpostorMaterial(atlas) {
-  const { azimuths, maxElevation, center, halfWidth, halfHeights, textures } = atlas;
+function createTreeImpostorMaterial(atlas, outlines) {
+  const { azimuths, maxElevation, halfHeights, textures } = atlas;
   const rows = halfHeights.length;
   const lastRow = rows - 1;
   const elevationOf = (row) => row / lastRow * maxElevation;
+  // The measures of the tree are uniforms, so that all the trees' materials have one and the same shader to compile
+  const middle = uniform(atlas.center);
+  const halfWidth = uniform(atlas.halfWidth);
   // Half of each row's height, and how far its foot is below the middle of the picture
-  const rowData = array(halfHeights.map((h, row) => vec2(h, center.y * Math.cos(elevationOf(row)))));
-  const middle = vec3(center.x, center.y, center.z);
+  const rowData = uniformArray(halfHeights.map((h, row) => new THREE.Vector2(h, atlas.center.y * Math.cos(elevationOf(row)))), 'vec2');
 
   const mat = new TreeNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true, alphaTest: 0.5, metalness: 0.0, roughness: 0.8 });
   mat.shadowSide = THREE.DoubleSide;
@@ -1759,6 +1762,7 @@ function createTreeImpostorMaterial(atlas) {
   const scale = attribute('aTreeScale', 'vec3');
   // x = the picture, y = how far to the next one round, z = the row, with its fraction, w = height above the tree's foot
   const vView = varyingProperty('vec4', 'vTreeView');
+  const outline = uniformArray(outlines.map((widths) => new THREE.Vector4(...widths)), 'vec4');
   const vAcross = varyingProperty('float', 'vTreeAcross');
 
   const turned = (v) => vec3(v.x.mul(cos(place.w)).add(v.z.mul(sin(place.w))), v.y, v.z.mul(cos(place.w)).sub(v.x.mul(sin(place.w))));
@@ -1781,23 +1785,33 @@ function createTreeImpostorMaterial(atlas) {
     const row = clamp(atan(toCamera.y, flat).mul(lastRow / maxElevation), 0.0, lastRow).toVar();
 
     // Tall enough for the pictures of both rows, lined up at the foot of the tree
-    const a = rowData.element(int(floor(row)));
-    const b = rowData.element(int(min(floor(row).add(1.0), lastRow)));
+    const lower = int(floor(row)).toConst();
+    const upper = int(min(floor(row).add(1.0), lastRow)).toConst();
+    const a = rowData.element(lower);
+    const b = rowData.element(upper);
+    const at = int(positionGeometry.z);
+    const across = positionGeometry.x.mul(max(outline.element(lower).element(at), outline.element(upper).element(at))).toVar();
     const height = mix(min(a.y.sub(a.x), b.y.sub(b.x)), max(a.y.add(a.x), b.y.add(b.x)), positionGeometry.y).toVar();
-    const foot = center.y;
+    const foot = middle.y;
     vView.assign(vec4(mod(floor(turn), azimuths), fract(turn), row, height));
-    vAcross.assign(positionGeometry.x.mul(0.5).add(0.5));
+    vAcross.assign(across.mul(0.5).add(0.5));
 
     // For the camera the card stands through the tree's axis. For the sun it stands behind the crown, out of the way of the
     // light that falls on the other one.
-    const point = middle.add(right.mul(positionGeometry.x.mul(halfWidth))).add(up.mul(height.sub(forward.xz.length().mul(foot))));
-    const behind = smoothstep(0.0, foot * 1.2, point.y).mul(halfWidth).add(0.5);
+    const point = middle.add(right.mul(across.mul(halfWidth))).add(up.mul(height.sub(forward.xz.length().mul(foot))));
+    const behind = smoothstep(0.0, foot.mul(1.2), point.y).mul(halfWidth).add(0.5);
     const placed = select(perspective, point, point.sub(forward.mul(behind)));
     return withPreviousPosition(turned(placed.mul(scale)).add(place.xyz));
   })();
 
   // The two pictures of a row on either side of the camera
-  const texel = vec2(0.5).div(vec2(atlas.tileSize.x, atlas.tileSize.y));
+  const pictureSize = uniform(atlas.tileSize);
+  const texel = vec2(0.5).div(pictureSize);
+  const level = Fn(() => {
+    const perMetre = pictureSize.y.div(rowData.element(int(vView.z)).x.mul(2.0));
+    const [dx, dy] = [dFdx, dFdy].map((d) => vec2(d(vAcross).mul(pictureSize.x), d(vView.w).mul(perMetre)));
+    return max(log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6)).mul(0.5), 0.0);
+  })().toVar();
   const pictures = (row) => {
     const { x: half, y: foot } = rowData.element(int(row));
     const y = float(0.5).sub(vView.w.sub(foot).div(half.mul(2.0)));
@@ -1805,45 +1819,48 @@ function createTreeImpostorMaterial(atlas) {
     const at = clamp(vec2(vAcross, y), texel, vec2(1.0).sub(texel));
     const grid = vec2(azimuths, rows);
     const view = floor(vView.x.add(0.5));
-    const toPicture = vec2(1.0, float(-0.5).div(half)).div(grid);
-    const gradient = [dFdx, dFdy].map((d) => vec2(d(vAcross), d(vView.w)).mul(toPicture));
     const uvs = [view, mod(view.add(1.0), azimuths)].map((v) => vec2(v, row).add(at).div(grid));
-    return { inside, read: (map) => uvs.map((p) => texture(map).sample(p).grad(...gradient)) };
+    return { inside, read: (map) => uvs.map((p) => texture(map, p).level(level)) };
   };
   const row = floor(vView.z);
   const albedo = Fn(() => {
     const between = fract(vView.z);
     const sum = vec4(0.0).toVar();
     const solid = float(0.0).toVar();
-    for (const [r, share] of [[row, between.oneMinus()], [min(row.add(1.0), lastRow), between]]) {
+    const add = (r, share) => {
       const { inside, read } = pictures(r);
-      const [a, b] = read(textures.albedo);
-      const weights = vec2(a.a.mul(vView.y.oneMinus()), b.a.mul(vView.y)).mul(inside).mul(share);
+      const [a, b] = read(textures.albedo).map((node) => node.toConst());
+      const weights = vec2(a.a.mul(vView.y.oneMinus()), b.a.mul(vView.y)).mul(inside).mul(share).toConst();
       sum.addAssign(vec4(a.rgb.mul(weights.x).add(b.rgb.mul(weights.y)), weights.x.add(weights.y)));
       solid.addAssign(max(a.a, b.a).mul(inside).mul(share));
-    }
+    };
+    add(row, between.oneMinus());
+    If(between.greaterThan(0.02), () => add(min(row.add(1.0), lastRow), between)); // from the street, all is in the lowest row
     // What only one of the pictures shows stays solid while they blend
     return vec4(sum.rgb.div(max(sum.a, 1e-4)), mix(sum.a, solid, 0.25));
   })().toVar();
-  // These change little from row to row: the nearest one will do
-  const nearest = pictures(floor(vView.z.add(0.5)));
-  const blended = (map) => {
-    const [a, b] = nearest.read(map);
-    return mix(a, b, vView.y);
-  };
-  const surface = blended(textures.surface).toVar(); // leaf or wood, crown occlusion, leaf brightness
-  const isLeaf = surface.x;
-  const crownAO = surface.y;
+  // This changes little from row to row: the nearest one will do. It is only read where there is something to see.
+  const surface = Fn(() => {
+    const value = vec4(0.5).toVar();
+    If(albedo.a.greaterThan(0.4), () => {
+      const [a, b] = pictures(floor(vView.z.add(0.5))).read(textures.surface);
+      value.assign(mix(a, b, vView.y));
+    });
+    return value;
+  })().toVar();
+  // Its alpha is 0 on wood, and from 0.3 to 1 on leaves, by how open their place in the crown is (tree-impostors.js)
+  const isLeaf = smoothstep(0.1, 0.3, surface.a);
+  const crownAO = mix(float(0.6), clamp(surface.a.sub(0.3).div(0.7), 0.0, 1.0), isLeaf);
 
   // The pictures have a tint of 0.5
   mat.colorNode = vec4(albedo.rgb.mul(mix(vec3(1.0), aData.xyz.mul(2.0), isLeaf)), albedo.a);
-  mat.roughnessNode = mix(float(0.93), float(0.72).sub(surface.z.mul(0.1)), isLeaf);
+  mat.roughnessNode = mix(float(0.93), float(0.65), isLeaf);
   mat.normalNode = Fn(() => {
-    const n = turned(blended(textures.normal).xyz.mul(2.0).sub(1.0).div(scale));
+    const n = turned(surface.xyz.mul(2.0).sub(1.0).div(scale));
     return normalize(cameraViewMatrix.mul(vec4(n, 0.0)).xyz);
   })();
   mat.aoNode = crownAO.mul(0.75).add(0.25);
-  mat.translucencyNode = leafTranslucency(aData.xyz, surface.z, crownAO).mul(isLeaf);
+  mat.translucencyNode = leafTranslucency(aData.xyz, float(0.6), crownAO).mul(isLeaf);
   mat.selfShadowNode = smoothstep(0.0, 0.8, crownAO).mul(0.65).add(0.08); // by eye, next to the geometry
   return mat;
 }

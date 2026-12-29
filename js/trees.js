@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { createTreeMaterial } from './tsl-materials.js';
-import { createTreeImpostors } from './tree-impostors.js';
+import { createTreeImpostors, createImpostorCard } from './tree-impostors.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { mulberry32, hashPos } from './random.js';
 
@@ -733,6 +733,7 @@ function shadeCards(cards, crown) {
     return Math.exp(-0.11 * sum);
   });
   cards.forEach((c, i) => {
+    c.open = occlusion[i];
     const { center } = clumps.get(c.clump);
     const shell = new V3();
     const lump = new V3();
@@ -787,7 +788,7 @@ function placeCards(sp, branches, { tileMeters, outlines }, rng, crown) {
   return cards;
 }
 
-// One species / variant: its two levels of geometry. The second has half of the cards, larger, on the same twigs.
+// One species / variant: its two levels of geometry. The second has every other card, larger, on the same twigs.
 function buildTreeGeometries(speciesIndex, variant, atlas) {
   const sp = SPECIES[speciesIndex];
   const seed = 7919 * (speciesIndex + 1) + 104729 * (variant + 1);
@@ -798,6 +799,11 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
   const cards = placeCards(sp, branches, atlas, mulberry32(seed ^ 0x5bd1e995), makeCrown(tips));
   const crown = makeCrown(cards.map((c) => c.at.clone().addScaledVector(c.up, c.size * 0.75)));
   shadeCards(cards, crown);
+  // The leaves deepest in the crown are dark and behind others from all sides: drawing them costs, and doesn't show
+  const visible = (share) => {
+    const least = cards.map((c) => c.open).sort((a, b) => a - b)[Math.floor(cards.length * (1 - share))];
+    return cards.filter((c) => c.open >= least);
+  };
 
   const aoAt = (p) => crown.barkAO(p);
   return [0, 1].map((lod) => {
@@ -806,7 +812,7 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
       if (lod === 0) addTube(gb, b, [9, 6, 4, 3][b.level], [1, 1, 2, 2][b.level], aoAt, swayWeight);
       else if (b.level <= 1) addTube(gb, b, [5, 3][b.level], [3, 3][b.level], aoAt, swayWeight);
     }
-    const used = lod === 0 ? cards : cards.filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.3 }));
+    const used = lod === 0 ? visible(0.68) : visible(0.6).filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.3 }));
     for (const c of used) addCard(gb, c, lod === 0);
     const g = gb.build();
     g.userData = { species: sp.name, variant, lod, cards: used.length, triangles: gb.idx.length / 3 };
@@ -818,7 +824,7 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
 // 5. TREE FIELD: per-tree level of detail, with spatial cells culled separately in the view and shadow passes
 // =====================================================================================================================
 const TREE_CELL_SIZE = 200;
-const LOD_NEAR = 45; // full detail within (m)
+const LOD_NEAR = 35; // full detail within (m)
 const LOD_MID = 110; // fewer, larger cards within; impostors beyond
 const LOD_HYSTERESIS = 6;
 // Draw distance per tier (0 park & plaza, 1 avenue & esplanade, 2 cross-street); at street level everything beyond
@@ -864,15 +870,6 @@ function createTreeClearance(colliders) {
   };
 }
 
-// The corners of an impostor, which its material places
-function createImpostorCard() {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
-  g.setIndex(new THREE.Uint16BufferAttribute([0, 1, 2, 0, 2, 3], 1));
-  return g;
-}
-
 /**
  * Builds the instanced tree field for `sites` ({ x, y, z, scale, species, yaw?, sx?, sz?, tier? }). Call
  * `update(cameraPosition)` from the frame loop to keep each tree's level of detail up to date. Returns
@@ -891,7 +888,7 @@ function createTreeField(renderer, sites, colliders = []) {
     const g = createImpostorCard();
     g.boundingBox = levels[0].boundingBox;
     g.boundingSphere = levels[0].boundingSphere;
-    g.userData = { species: SPECIES[s].name, variant: v, lod: 2, cards: 1, triangles: 2, material: impostors[s * 2 + v] };
+    g.userData = { species: SPECIES[s].name, variant: v, lod: 2, cards: 1, triangles: g.index.count / 3, material: impostors[s * 2 + v] };
     levels.push(g);
   }));
   const clearOfBuildings = createTreeClearance(colliders);
