@@ -1,12 +1,12 @@
 import * as THREE from 'three/webgpu';
 import { getBlockBounds, LANDMARK_SITES, BLOCKS } from './city-config.js';
 import {
+  createWeatheredStoneMaterial,
+  createParkLawnMaterial,
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createFacadeBoxes,
   createChryslerCrownMaterial,
-  createParkLawnMaterial,
-  createWeatheredStoneMaterial,
   createBillboardMaterial
 } from './tsl-materials.js';
 import { batchStaticGroupMeshes } from './batching.js';

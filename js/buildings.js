@@ -28,10 +28,10 @@ import {
   avenueX
 } from './city-config.js';
 import {
+  createWeatheredStoneMaterial,
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createStorefrontMaterial,
-  createWeatheredStoneMaterial,
   createBillboardMaterial,
   filteredPulse
 } from './tsl-materials.js';
