@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, pass, texture, sample, normalView, positionView, positionViewDirection, metalness, roughness,
   specularColorBlended, ambientOcclusion, unpackOctahedralToNormal, builtinAOContext,
-  builtinIndirectSpecularContext, context, rtt, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
+  builtinIndirectSpecularContext, builtinIndirectDiffuseContext, context, rtt, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { reprojectedBeauty } from 'three/addons/tsl/display/ReprojectedBeautyNode.js';
@@ -26,6 +26,7 @@ import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
+import { createStreetLight } from './street-light.js';
 import { createHeightMap, setupDistantShadows, createScreenLight } from './city-light.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
@@ -146,7 +147,7 @@ async function initApp() {
   markInit('blocks');
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
   const heightMap = createHeightMap(allColliders);
-  setupDistantShadows(heightMap);
+  const streetLight = createStreetLight(heightMap, setupDistantShadows(heightMap));
   createScreenLight(scene, heightMap);
   markInit('cityLight');
 
@@ -329,9 +330,10 @@ async function initApp() {
     });
     return result;
   })();
+  const contact = texture(occlusion.getTexture(), screenUV).r;
   lightingPass.contextNode = builtinAOContext(
-    texture(occlusion.getTexture(), screenUV).r,
-    builtinIndirectSpecularContext(sceneReflections)
+    contact.mul(streetLight.visibility),
+    builtinIndirectDiffuseContext(vec4(streetLight.bounce.mul(contact), 0), builtinIndirectSpecularContext(sceneReflections))
   );
   scenePass.contextNode = context(lightingPass.contextNode, { invariant: true }); // on the G-buffer's very depth
 
@@ -840,6 +842,7 @@ async function initApp() {
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
+    streetLight.update(renderer, cameraSystem.currentPos, lightingSystem.sunLight);
     colorGrade.update();
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
