@@ -160,7 +160,6 @@ class CityAudioSystem {
     this.disposed = false;
     this.supported = !!(globalThis.AudioContext || globalThis.webkitAudioContext);
     this.enabled = true;
-    this.paused = false;
     try { this.enabled = localStorage.getItem('nyc-sound') !== 'off'; } catch { /* Private browsing. */ }
     const smallDevice = navigator.hardwareConcurrency <= 4 || matchMedia('(pointer: coarse)').matches;
     this.limits = smallDevice ? { motors: 6, sirens: 1, events: 5 } : { motors: 8, sirens: 2, events: 8 };
@@ -198,12 +197,12 @@ class CityAudioSystem {
   }
 
   unlock() {
-    if (!this.supported || !this.enabled || this.paused || this.disposed || document.hidden) return;
+    if (!this.supported || !this.enabled || this.disposed || document.hidden) return;
     try {
       if (!this.context) this.initialize();
       if (this.context.state !== 'running') {
         this.context.resume().then(() => {
-          if (!this.enabled || this.paused || document.hidden || this.disposed) return this.suspend();
+          if (!this.enabled || document.hidden || this.disposed) return this.suspend();
           this.onStateChange();
         }).catch(() => {}); // A later user gesture can retry autoplay/interruption failures.
       }
@@ -290,20 +289,12 @@ class CityAudioSystem {
     this.onStateChange();
   }
 
-  // Holds the sound where it is while the game is paused
-  setPaused(paused) {
-    if (paused === this.paused) return;
-    this.paused = paused;
-    if (paused) this.suspend();
-    else this.unlock();
-  }
-
   suspend() {
     if (!this.context || this.context.state === 'closed') return;
     // Visibility/mute can change again while suspend is pending. Reconcile after it settles so a rapid unmute
     // cannot leave an enabled system suspended merely because resume saw the old 'running' state.
     return this.context.suspend().then(() => {
-      if (this.enabled && !this.paused && !document.hidden && !this.disposed) this.unlock();
+      if (this.enabled && !document.hidden && !this.disposed) this.unlock();
     }).catch(() => {});
   }
 

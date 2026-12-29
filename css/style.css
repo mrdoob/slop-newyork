@@ -452,21 +452,17 @@ body.menu-open #hud-fps { visibility: hidden; }
   color: var(--taxi);
 }
 
-/* ---- Map ---- */
+/* ---- Map: a panel with the city still moving around it ---- */
+#menu[data-tab='map'] { background: linear-gradient(to bottom, rgba(11, 13, 16, 0.8), rgba(11, 13, 16, 0.2) 9rem); }
+
 .menu-map {
-  inset: 0;
+  --pad: 2.4rem;
+  inset: calc(var(--top) + 5rem) 13vw 13vh;
   display: block;
   overflow: hidden;
+  border-radius: 1.6rem;
   background: #1b2f3d;
-}
-
-.menu-map::after {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 10rem;
-  background: linear-gradient(to bottom, var(--ink) 35%, rgba(11, 13, 16, 0));
-  pointer-events: none;
+  box-shadow: 0 0.6rem 3rem rgba(0, 0, 0, 0.45);
 }
 
 .map-canvas,
@@ -489,13 +485,14 @@ body.menu-open #hud-fps { visibility: hidden; }
 .map-places,
 .map-place {
   position: absolute;
-  left: var(--left);
+  left: var(--pad);
   z-index: 1;
   text-shadow: 0 0 3px var(--ink), 0 0 6px var(--ink), 0 0 12px var(--ink);
 }
 
 .map-places {
-  top: calc(var(--top) + 6rem);
+  top: calc(var(--pad) - 1rem);
+  pointer-events: none; /* the map can be dragged between the names */
   font-size: max(1.7rem, 17px);
 }
 
@@ -509,6 +506,9 @@ body.menu-open #hud-fps { visibility: hidden; }
   text-shadow: inherit;
   user-select: text;
 }
+
+#fullmap-search,
+.place { pointer-events: auto; }
 
 #fullmap-search:focus { border-color: var(--taxi); }
 
@@ -533,8 +533,8 @@ body.menu-open #hud-fps { visibility: hidden; }
 .place:hover { color: var(--text); }
 
 .map-place {
-  bottom: var(--bottom);
-  max-width: min(44rem, 100vw - 2 * var(--edge) - 60px);
+  bottom: var(--pad);
+  max-width: min(44rem, 100% - 2 * var(--pad) - 50px);
 }
 
 .map-place h2 {
@@ -558,6 +558,7 @@ body.menu-open #hud-fps { visibility: hidden; }
 .map-place-actions button {
   min-height: 44px;
   padding: 0 1.4rem;
+  white-space: nowrap;
   border-radius: 6px;
   background: var(--ink);
   font-size: max(1.6rem, 16px);
@@ -575,8 +576,8 @@ body.menu-open #hud-fps { visibility: hidden; }
 
 .map-controls {
   position: absolute;
-  right: calc(var(--right) - 10px);
-  bottom: calc(var(--bottom) - 10px);
+  right: calc(var(--pad) - 12px);
+  bottom: calc(var(--pad) - 12px);
   z-index: 1;
   display: flex;
   flex-direction: column;
@@ -696,6 +697,9 @@ body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
   /* Altitude over speed, clear of the joystick */
   body.touch-enabled .readout { flex-direction: column; align-items: flex-end; gap: 1rem; }
   body[data-mode='helicopter'] .touch-actions { padding-bottom: 10rem; }
+  /* The street ahead stays in sight above the map */
+  .menu-map { --pad: 18px; inset: 46vh 12px max(12px, env(safe-area-inset-bottom)); border-radius: 18px; }
+  .map-place h2 { font-size: 24px; }
   .place-list { display: none; }
   .menu-pane:not(.menu-map) { flex-direction: column; flex-wrap: nowrap; }
   .menu-vehicle .choice { width: auto; padding: 0.4rem 0; }
@@ -708,6 +712,7 @@ body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
 }
 
 @media (max-height: 500px) {
+  .menu-map { --pad: 16px; inset: calc(var(--top) + 44px) 16vw 14px; border-radius: 16px; }
   .place-list { display: none; }
   .map-place h2 { font-size: 2.2rem; }
   .menu-pane.menu-camera,
