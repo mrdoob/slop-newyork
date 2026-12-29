@@ -235,6 +235,7 @@ async function initApp() {
     }
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
+    rendering.haze.update();
 
     // Render frame via TSL RenderPipeline (G-buffer, GTAO, SSR, lighting, scene & bloom)
     if (!warmedUp) {

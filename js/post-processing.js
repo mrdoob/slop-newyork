@@ -48,7 +48,7 @@ const ADAPTATION = 0.45; // of the difference in brightness that is made up for
 const MIN_ADAPTED = 0.6, MAX_ADAPTED = 1.8;
 const ADAPTATION_TIME = 0.6; // s
 
-function createPostProcessing(renderer, sceneColor) {
+function createPostProcessing(renderer, sceneColor, haze) {
   // Exposure is applied before bloom so its threshold follows the image's exposed brightness.
   // AgX and the output color-space conversion end this graph, as FSR 1 needs display colors: its sharpening does nothing
   // to those above 1.
@@ -80,7 +80,7 @@ function createPostProcessing(renderer, sceneColor) {
     // A broken pixel (NaN) must not stay in it for good
     value.assign(next.greaterThan(MIN_ADAPTED / 2).and(next.lessThan(MAX_ADAPTED * 2)).select(next, 1));
   })().compute(1);
-  const exposed = max(sceneColor.rgb, vec3(0)).mul(exposure).mul(storage(adapted, 'float', 1).toReadOnly().element(0)).mul(balance);
+  const exposed = max(sceneColor.rgb, vec3(0)).add(haze).mul(exposure).mul(storage(adapted, 'float', 1).toReadOnly().element(0)).mul(balance);
 
   // Limit only bloom's peak radiance, scaling RGB together to retain neon and lamp colors.
   // The original HDR image keeps its full range for the tone mapper's highlight shoulder.

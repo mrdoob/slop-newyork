@@ -10,6 +10,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { createDeferredPasses } from './deferred.js';
+import { createHaze } from './haze.js';
 import { createPostProcessing } from './post-processing.js';
 import { cityUniforms } from './tsl-materials.js';
 import { createBuildingReflections } from './building-reflections.js';
@@ -108,7 +109,8 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
   );
   scenePass.contextNode = context(lightingPass.contextNode, { invariant: true }); // on the G-buffer's very depth
 
-  const colorGrade = createPostProcessing(renderer, scenePass.getTextureNode());
+  const haze = createHaze({ scene, camera, lighting: lightingSystem, map: heightMap, shade, depth: gBufferDepth });
+  const colorGrade = createPostProcessing(renderer, scenePass.getTextureNode(), haze.node);
   const graded = rtt(colorGrade.outputNode, null, null, { depthBuffer: false });
   const upscaled = fsr1(graded).getTextureNode();
   // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first. The G-buffer goes
@@ -121,6 +123,7 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
     if (edges) edges.toVar();
     litScene.toVar();
     scenePass.getTextureNode().toVar(); // sets it up before the G-buffer first renders, which clears their shared depth through it
+    for (const pass of haze.passes) pass.toVar();
     return upscaled;
   })();
   const renderPipeline = new THREE.RenderPipeline(renderer, outputNode);
@@ -135,12 +138,13 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
     // The effects take as many pixels per CSS pixel on every display. They are soft, so more of them hardly shows.
     aoPass.resolutionScale = 0.375 / ratio;
     ssrPass.resolutionScale = 0.75 / ratio;
+    for (const pass of haze.passes) pass.setResolutionScale(0.375 / ratio);
     colorGrade.bloomPass.setResolutionScale(0.35 / ratio); // as wide a glow on every display
     cityUniforms.uMipBias.value = Math.log2(scale);
   }
   updateResolution();
 
-  return { renderPipeline, colorGrade, updateResolution, passes: [gBuffer, lightingPass, scenePass] };
+  return { renderPipeline, colorGrade, haze, updateResolution, passes: [gBuffer, lightingPass, scenePass] };
 }
 
 export { createRendering };
