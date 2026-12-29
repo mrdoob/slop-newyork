@@ -68,7 +68,7 @@ function buildLandmarks(scene) {
   const metlifeSignMat = new THREE.MeshBasicNodeMaterial({ map: metlifeSignTex });
 
   // Shared canonical landmark facade TSL materials (avoids compiling 13 separate WGSL pipelines)
-  const LIMESTONE_CROWN = {
+  const LIMESTONE = {
     stoneColor: 0xdad0bc,
     trimColor: 0xa89e8a,
     windowGlassColor: 0x1a2836,
@@ -76,8 +76,6 @@ function buildLandmarks(scene) {
     floorHeight: 3.6,
     litProbability: 0.58,
     warmth: 0.82,
-    crownGlowHeight: 185.0,
-    crownGlowColor: 0xffd584,
     seed: 19.31
   };
   const MARBLE_STONE = {
@@ -88,7 +86,6 @@ function buildLandmarks(scene) {
     floorHeight: 3.6,
     litProbability: 0.60,
     warmth: 0.82,
-    crownGlowHeight: 152.0,
     seed: 30.19
   };
   const SILVER_CURTAIN = {
@@ -111,13 +108,13 @@ function buildLandmarks(scene) {
     reflectivity: 0.88,
     seed: 58.2
   };
-  const landmarkLimestoneCrownMat = createPreWarBuildingMaterial(LIMESTONE_CROWN);
+  const landmarkLimestoneMat = createPreWarBuildingMaterial(LIMESTONE);
   const landmarkMarbleStoneMat = createPreWarBuildingMaterial(MARBLE_STONE);
   const landmarkSilverCurtainMat = createCurtainWallMaterial(SILVER_CURTAIN);
   const landmarkBronzeCurtainMat = createCurtainWallMaterial(BRONZE_CURTAIN);
   // Their box-local twins: box-shaped parts are re-emitted as facade boxes at the end (see below)
   const boxLocalTwins = new Map([
-    [landmarkLimestoneCrownMat, createPreWarBuildingMaterial({ ...LIMESTONE_CROWN, boxLocal: true })],
+    [landmarkLimestoneMat, createPreWarBuildingMaterial({ ...LIMESTONE, boxLocal: true })],
     [landmarkMarbleStoneMat, createPreWarBuildingMaterial({ ...MARBLE_STONE, boxLocal: true })],
     [landmarkSilverCurtainMat, createCurtainWallMaterial({ ...SILVER_CURTAIN, boxLocal: true })],
     [landmarkBronzeCurtainMat, createCurtainWallMaterial({ ...BRONZE_CURTAIN, boxLocal: true })]
@@ -195,7 +192,7 @@ function buildLandmarks(scene) {
     const esb = new THREE.Group();
     esb.position.set(b.cx, 0, b.cz);
 
-    const esbMat = landmarkLimestoneCrownMat;
+    const esbMat = landmarkLimestoneMat;
 
     const podium = new THREE.Mesh(new THREE.BoxGeometry(68, 22, 50), esbMat);
     podium.position.y = 11;
@@ -754,7 +751,7 @@ function buildLandmarks(scene) {
     const rockGroup = new THREE.Group();
     rockGroup.position.set(b.cx, 0, b.cz);
 
-    const rockMat = landmarkLimestoneCrownMat;
+    const rockMat = landmarkLimestoneMat;
 
     const slabMain = new THREE.Mesh(new THREE.BoxGeometry(24, 212, 56), rockMat);
     slabMain.position.set(-14, 106, 0);
