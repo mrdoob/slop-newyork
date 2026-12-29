@@ -812,7 +812,7 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
       if (lod === 0) addTube(gb, b, [9, 6, 4, 3][b.level], [1, 1, 2, 2][b.level], aoAt, swayWeight);
       else if (b.level <= 1) addTube(gb, b, [5, 3][b.level], [3, 3][b.level], aoAt, swayWeight);
     }
-    const used = lod === 0 ? visible(0.68) : visible(0.6).filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.3 }));
+    const used = lod === 0 ? visible(0.68) : visible(0.75).filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.35 }));
     for (const c of used) addCard(gb, c, lod === 0);
     const g = gb.build();
     g.userData = { species: sp.name, variant, lod, cards: used.length, triangles: gb.idx.length / 3 };
