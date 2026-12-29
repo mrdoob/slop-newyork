@@ -5,6 +5,8 @@ import {
   createCurtainWallMaterial,
   createFacadeBoxes,
   createChryslerCrownMaterial,
+  createParkLawnMaterial,
+  createWeatheredStoneMaterial,
   createBillboardMaterial
 } from './tsl-materials.js';
 import { batchStaticGroupMeshes } from './batching.js';
@@ -18,11 +20,7 @@ function buildLandmarks(scene) {
   group.name = 'ManhattanLandmarks';
   const colliders = [];
 
-  const limestoneTrimMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xdad0bc,
-    roughness: 0.68,
-    metalness: 0.12
-  });
+  const limestoneTrimMat = createWeatheredStoneMaterial(0xd3c9b6, { roughness: 0.72 });
   const stainlessSteelMat = new THREE.MeshStandardNodeMaterial({
     color: 0xe2ebf4,
     metalness: 0.88,
@@ -652,12 +650,7 @@ function buildLandmarks(scene) {
     lawnWall.receiveShadow = true;
     bpGroup.add(lawnWall);
 
-    const lawnGrassMat = new THREE.MeshStandardNodeMaterial({
-      color: 0x388c42,
-      emissive: 0x081e0b,
-      roughness: 0.80
-    });
-    const lawn = new THREE.Mesh(new THREE.BoxGeometry(38, 0.28, 48), lawnGrassMat);
+    const lawn = new THREE.Mesh(new THREE.BoxGeometry(38, 0.28, 48), createParkLawnMaterial(true));
     lawn.position.set(-13, 0.92, 0);
     lawn.receiveShadow = true;
     bpGroup.add(lawn);

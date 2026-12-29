@@ -146,7 +146,8 @@ const sandbox = {
   THREE: {
     MeshStandardNodeMaterial: class {
       constructor(opts) { Object.assign(this, opts); }
-    }
+    },
+    DataTexture: class {}
   },
   ISLAND_BOUNDS: { minX: -1100, maxX: 1100, minZ: -5600, maxZ: 6400, waterLevel: -2.2 },
   CENTRAL_PARK_BOUNDS: { minX: -420, maxX: 420, minZ: -3800, maxZ: -600 },
@@ -216,7 +217,11 @@ const sandbox = {
     if (env.nonUniformBranchDepth > 0) env.fwidthInsideBranch++;
     return arr(v).map(() => 0.02);
   }),
-  texture: () => wrap([0.04, -0.03, 0.015, 0.2])
+  texture: (_, uv) => {
+    const sample = wrap([0.04, -0.03, 0.015, 0.2]);
+    sample.level = () => new TNode(() => arr(uv).concat(0.5, 0.5)); // the noise table
+    return sample;
+  }
 };
 
 const noiseStart = source.indexOf('const hash2D = Fn(');

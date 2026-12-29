@@ -31,6 +31,7 @@ import {
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createStorefrontMaterial,
+  createWeatheredStoneMaterial,
   createBillboardMaterial,
   filteredPulse
 } from './tsl-materials.js';
@@ -156,6 +157,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const facades = [
     // 0: Pre-War Limestone & Buff Brick (5th Ave / Madison Ave / Upper East Side style)
     [createPreWarBuildingMaterial, {
+      brickShare: 0.55,
       stoneColor: 0xd8cdb8,
       trimColor: 0x9e937f,
       windowGlassColor: 0x1a2836,
@@ -167,6 +169,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     }],
     // 1: Historic Warm Red/Terracotta Brick (Garment District / Chelsea / SoHo / Upper West Side)
     [createPreWarBuildingMaterial, {
+      brickShare: 1.0,
       stoneColor: 0xa45a45,
       trimColor: 0xcab9a0,
       windowGlassColor: 0x16222e,
@@ -494,7 +497,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const MAX_SHEDS = 300;
 
   // 1. Projecting horizontal stone cornices & parapet ledges
-  const corniceMat = new THREE.MeshStandardNodeMaterial({ color: 0xc8bca6, roughness: 0.78, metalness: 0.08 });
+  const corniceMat = createWeatheredStoneMaterial(0xbfb39d);
   const corniceInst = new THREE.InstancedMesh(unitBox, corniceMat, MAX_CORNICES);
   corniceInst.castShadow = true;
   corniceInst.receiveShadow = true;
