@@ -225,26 +225,43 @@ const boxCoverage = Fn(([x, a, b, s]) => {
   inputs: [{ name: 'x', type: 'float' }, { name: 'a', type: 'float' }, { name: 'b', type: 'float' }, { name: 's', type: 'float' }]
 });
 
+// Four random values (0..1) for whole numbers `i` up to a few thousand, without the cost of as many sines (hash42 of
+// Dave Hoskins' "Hash without Sine")
+const roomCell = Fn(([i]) => {
+  const p = fract(i.xyxy.mul(vec4(0.1031, 0.1030, 0.0973, 0.1099))).toVar();
+  p.addAssign(dot(p, p.wzxy.add(33.33)));
+  return fract(p.xxyz.add(p.yzzw).mul(p.zywx));
+}).setLayout({ name: 'roomCell', type: 'vec4', inputs: [{ name: 'i', type: 'vec2' }] });
+
+// Rooms lit by the colour `warm` or `cool` (`warmth`: the share of warm ones)
+const LAMPS = {
+  home: { warm: 0xffd6a6, cool: 0xf1ede8 },
+  office: { warm: 0xffd6a4, cool: 0xe2ebf8 }
+};
+
 // Keep distant lit windows in 1–2 pixel clusters. Adjacent world-anchored scales cross-fade, and
 // the half-width inset leaves room for filtering at cell edges while preserving mean brightness.
-const distantWindowLight = Fn(([grid, fw, probability, seed, lod]) => {
-  const light = float(probability).toVar();
-  If(cityUniforms.uInteriorGlow.greaterThan(0.5).and(lod.greaterThan(0.0)), () => {
+// `wide`: how many clusters side by side switch together, as offices light whole stretches of a floor.
+const distantWindowLight = (grid, fw, probability, seed, warmth, lamps, wide) => {
+  const mean = mix(color(lamps.cool), color(lamps.warm), warmth).mul(probability).toVar();
+  const light = vec3(mean).toVar();
+  If(cityUniforms.uInteriorGlow.greaterThan(0.5), () => {
     const level = log2(max(max(fw.x, fw.y).mul(4.0), 2.0)).toVar();
     const scale = exp2(floor(level)).toVar();
     const cluster = (size) => {
       const p = grid.div(size).toVar();
       const width = fw.div(size).toVar();
-      const lit = step(float(1.0).sub(probability), hash2D(floor(p).add(vec2(seed, 73.1))));
+      const random = roomCell(floor(vec2(p.x.div(wide), p.y)).add(vec2(seed, 73.0))).toVar();
       const coverage = filteredPulse(fract(p.x), 0.25, 0.75, width.x)
         .mul(filteredPulse(fract(p.y), 0.25, 0.75, width.y));
-      return lit.mul(coverage).mul(4.0);
+      return mix(color(lamps.cool), color(lamps.warm), step(warmth.oneMinus(), random.y))
+        .mul(step(float(1.0).sub(probability), random.x)).mul(random.z.add(0.5)).mul(coverage).mul(4.0);
     };
     const clustered = mix(cluster(scale), cluster(scale.mul(2.0)), smoothstep(0.0, 1.0, fract(level)));
-    light.assign(mix(probability, clustered, smoothstep(0.5, 1.2, cityUniforms.uInteriorGlow)));
+    light.assign(mix(mean, clustered, smoothstep(0.5, 1.2, cityUniforms.uInteriorGlow)));
   });
   return light;
-});
+};
 
 /**
  * Occlusion-Aware Urban Canyon Sky Visibility, past the reach of street-light.js
@@ -278,202 +295,222 @@ const facadeAlongZ = varying(
   'vFacadeAlongZ'
 ).setInterpolation(THREE.InterpolationSamplingType.FLAT, THREE.InterpolationSamplingMode.EITHER);
 
-/**
- * Lightweight, Fast-Compiling 3D Parallax Apartment Interior Mapping (Upper Floors Only)
- * Modelled directly after `interior()` in `three/addons/generators/city/SkyscraperGenerator.js`:
- * - Evaluates `origin`, `dir`, `boxMin`, and `boxMax` in true world meters (isotropic 1:1:1 scale)
- *   so 3D room perspective is accurate from all viewing angles.
- * - Each apartment room spans 2.5 window bays wide (~6.8m) × 1 story tall (~3.5m) × ~5.2m deep,
- *   set back behind the facade so neighbouring windows look into the same full-sized room.
- * - Includes left & right fabric drapes hung just inside the window frame (`winUV`) from a 6-swatch
- *   domestic palette that block interior glow (`emit = 0.20`) so drapes silhouette against lit rooms.
- * - Once windows shrink to a pixel or two (`fwNode`: pixel footprint in cells), lit rooms merge into filtered
- *   clusters, drapes settle to their mean coverage & lamps fade out, so distant towers don't twinkle in motion.
- * - Returns `vec4(roomColor, litEmit)`.
- */
-const evaluateApartmentInterior = Fn(([uCoord, vCoord, winUV, cellId, winWNode, floorHNode, seedNode, warmthNode, litProbNode, fwNode, drapeFwNode]) => {
-  const u = float(uCoord).toVar();
-  const v = float(vCoord).toVar();
-  const wUV = vec2(winUV).toVar();
-  const cid = vec2(cellId).toVar();
-  const wW = float(winWNode).toVar();
-  const fH = float(floorHNode).toVar();
-
-  // Room module (SkyscraperGenerator.js lines 959-975):
-  // Each room spans an INTEGER 2 or 3 window bays wide (~5.4m - 8.1m) and an INTEGER bay phase
-  // offset per floor so partition walls ALWAYS land behind masonry piers/mullions, never mid-window!
-  const floorIdx = floor(v.div(fH)).toVar();
-  const fHash1 = fract(sin(floorIdx.mul(41.3).add(seedNode)).mul(43758.5453));
-  const fHash2 = fract(sin(floorIdx.mul(73.7).add(seedNode.mul(1.7))).mul(43758.5453));
-  const roomBays = mix(float(2.0), float(3.0), step(0.5, fHash1)).toVar();
-  const roomPhase = floor(fHash2.mul(roomBays)).toVar();
-
-  const gridU = u.div(wW);
-  const roomU = gridU.add(roomPhase).div(roomBays).toVar();
-  const roomIdx = floor(roomU).toVar();
-  const roomId = vec2(roomIdx, floorIdx).toVar();
-
-  const roomW = wW.mul(roomBays).toVar();
-  const roomH = fH.mul(0.92).toVar();
-  const setback = float(0.12);
-  const depth = roomH.mul(1.55).toVar();
-
-  // Pixel entry position `origin` in world meters relative to the multi-bay room center:
-  // Window sill (wUV.y=0) sits ~0.75m above the room floor; window lintel (wUV.y=1) sits ~0.58m below the ceiling
-  const originX = fract(roomU).sub(0.5).mul(roomW).toVar();
-  const originY = wUV.y.sub(0.46).mul(roomH.mul(0.62)).toVar();
-
-  // View ray `dir` in world meters in the room's (across, up, depth) frame. `across` runs along the wall's tangent
-  // (+x on walls facing ±z, +z on walls facing ±x, turning with walls that follow a non-grid street)
+// How far a ray through the glass moves across (x) and up (y) for each metre it goes in. `across` runs along the wall's
+// tangent (+x on walls facing ±z, +z on walls facing ±x, turning with walls that follow a non-grid street)
+const interiorSlope = Fn(() => {
   const rayWorld = normalize(positionWorld.sub(cameraPosition)).toVar();
   const tSign = mix(sign(facadeWorldNormal.z).negate(), sign(facadeWorldNormal.x), facadeAlongZ);
   const dirX = dot(rayWorld, vec3(facadeWorldNormal.z.negate(), 0.0, facadeWorldNormal.x).mul(tSign)).toVar();
   const dirY = rayWorld.y.toVar();
   const dirZ = max(abs(dot(rayWorld, facadeWorldNormal)), 0.05).toVar();
-
-  // Slab intersection with the far planes of the room box:
-  // [-halfW .. +halfW] x [-halfH .. +halfH] x [setback .. setback + depth]
-  const halfW = roomW.mul(0.5).toVar();
-  const halfH = roomH.mul(0.5).toVar();
-  const tFarX = halfW.sub(originX.mul(sign(dirX))).div(max(abs(dirX), 0.0001)).toVar();
-  const tFarY = halfH.sub(originY.mul(sign(dirY))).div(max(abs(dirY), 0.0001)).toVar();
-  const tFarZ = setback.add(depth).div(dirZ).toVar();
-  const t = min(min(tFarX, tFarY), tFarZ).toVar();
-  const hit = vec3(originX.add(dirX.mul(t)), originY.add(dirY.mul(t)), dirZ.mul(t)).toVar();
-
-  // Normalized 0..1 coordinates inside the room box (SkyscraperGenerator.js line 1150)
-  const q = clamp(
-    vec3(
-      hit.x.div(roomW).add(0.5),
-      hit.y.div(roomH).add(0.5),
-      hit.z.sub(setback).div(depth)
-    ),
-    vec3(0.0),
-    vec3(1.0)
-  ).toVar();
-
-  const onBack = step(tFarZ, tFarX).mul(step(tFarZ, tFarY)).toVar();
-  const isYPlane = step(tFarY, tFarX).mul(step(tFarY, tFarZ)).toVar();
-  const onCeil = isYPlane.mul(step(0.0, dirY)).toVar();
-  const onFloor = isYPlane.mul(float(1.0).sub(step(0.0, dirY))).toVar();
-
-  // Per-room hashes & bulb temperature (SkyscraperGenerator.js lines 1162-1171)
-  const seed1 = hash2D(roomId.add(vec2(seedNode, 19.4))).toVar();
-  const seed2 = hash2D(roomId.add(vec2(seedNode.mul(1.9), 83.1))).toVar();
-  const seed3 = hash2D(roomId.add(vec2(63.2, seedNode.mul(0.7)))).toVar();
-  const lod = smoothstep(0.3, 0.8, max(fwNode.x, fwNode.y)).toVar();
-  const litRoom = step(float(1.0).sub(litProbNode), seed3).toVar();
-  const lit = mix(litRoom, 1.0, lod).toVar();
-
-  const warmLight = mix(color(0xffb845), color(0xffe49c), seed1);
-  const coolLight = mix(color(0xdfe8ff), color(0x9fb6ff), seed2);
-  const lightCol = mix(coolLight, warmLight, step(float(1.0).sub(warmthNode), seed2)).toVar();
-
-  // Room shell: muted plaster walls with skirting board, wood floorboards + rug, ceiling lamp, back-wall door & art
-  const wallBase = mix(mix(color(0x9a8b73), color(0x6f7a82), seed1), color(0xb9ad97), seed2.mul(0.6)).toVar();
-  const wallCol = mix(wallBase, wallBase.mul(0.5), smoothstep(0.06, 0.04, q.y)).toVar();
-
-  const seam = step(0.92, fract(q.x.mul(7.0)));
-  const boards = mix(color(0x4a3320), color(0x6a4c30), seed1).mul(float(1.0).sub(seam.mul(0.3)));
-  const rug = mix(color(0x7a3b32), color(0x3a5760), seed2);
-  const inRug = step(abs(q.x.sub(0.5)), 0.28).mul(step(abs(q.z.sub(0.58)), 0.25));
-  const floorCol = mix(boards, rug, inRug.mul(0.88)).toVar();
-
-  const lamp = smoothstep(0.18, 0.11, length(vec2(q.x.sub(0.5), q.z.sub(0.5)))).mul(float(1.0).sub(lod));
-  const ceilBase = mix(wallBase, color(0xe8e2d5), 0.28);
-  const ceilCol = mix(ceilBase, lightCol.mul(mix(float(0.85), float(3.8), lit)), lamp).toVar();
-
-  const doorX = mix(float(0.24), float(0.76), seed1);
-  const doorCol = mix(color(0x5a4631), color(0x39383c), step(0.5, seed2));
-  const inDoor = step(abs(q.x.sub(doorX)), 0.09).mul(step(abs(q.y.sub(0.34)), 0.34));
-  const picX = mix(float(0.72), float(0.28), step(0.5, seed1));
-  const inPicFrame = step(abs(q.x.sub(picX)), 0.085).mul(step(abs(q.y.sub(0.56)), 0.095));
-  const inPicCanvas = step(abs(q.x.sub(picX)), 0.065).mul(step(abs(q.y.sub(0.56)), 0.075));
-  const picCol = mix(color(0x2c3a4a), color(0x7a5a3a), fract(seed1.add(seed2)));
-  const backWithDoor = mix(wallCol, doorCol, inDoor);
-  const backWithFrame = mix(backWithDoor, color(0x141210), inPicFrame);
-  const backCol = mix(backWithFrame, picCol, inPicCanvas).toVar();
-
-  const shellCol = mix(mix(mix(wallCol, floorCol, onFloor), ceilCol, onCeil), backCol, onBack).toVar();
-
-  // Soft 3D corner ambient occlusion & depth falloff (SkyscraperGenerator.js lines 1176 & 1213-1216)
-  const aoX = smoothstep(0.0, 0.16, q.x).mul(smoothstep(0.0, 0.16, float(1.0).sub(q.x))).toVar();
-  const aoY = smoothstep(0.0, 0.16, q.y).mul(smoothstep(0.0, 0.16, float(1.0).sub(q.y))).toVar();
-  const aoZ = smoothstep(0.0, 0.16, q.z).mul(smoothstep(0.0, 0.16, float(1.0).sub(q.z))).toVar();
-  const edgeAO = mix(mix(aoY.mul(aoZ), aoX.mul(aoZ), isYPlane), aoX.mul(aoY), onBack);
-  const shellAO = mix(float(0.66), float(1.0), edgeAO);
-  const falloff = mix(float(1.0), float(0.42), q.z);
-  const shadedRoom = shellCol.mul(shellAO).mul(falloff).toVar();
-
-  // Curtains hung just inside the glass of each window opening (SkyscraperGenerator.js lines 1274-1302)
-  // Parallax shift onto the curtain plane behind the glass
-  const cUVx = clamp(wUV.x.add(dirX.div(dirZ).mul(0.06)), 0.0, 1.0).toVar();
-  const wSeed1 = hash2D(cid.add(vec2(seedNode.mul(0.8), 41.2))).toVar();
-  const wSeed2 = hash2D(cid.add(vec2(17.9, seedNode.mul(1.3)))).toVar();
-
-  const sL = smoothstep(0.18, 1.0, wSeed1);
-  const sR = smoothstep(0.18, 1.0, wSeed2);
-  const lw = sL.mul(sL).mul(0.48); // Left drape width (0..48% of window width)
-  const rw = sR.mul(sR).mul(0.48); // Right drape width (0..48% of window width)
-  // Drape edges widen to the pixel footprint & pleats fade to their mean shade once they'd shrink below a few pixels
-  const cFw = float(drapeFwNode).toVar();
-  const drapeAA = cFw.add(0.015).toVar();
-  const inLeftDrape = smoothstep(lw.add(drapeAA), lw.sub(drapeAA), cUVx).mul(step(0.03, lw));
-  const inRightDrape = smoothstep(float(1.0).sub(rw).sub(drapeAA), float(1.0).sub(rw).add(drapeAA), cUVx).mul(step(0.03, rw));
-  const inDrape = mix(clamp(max(inLeftDrape, inRightDrape), 0.0, 1.0), 0.29, lod).toVar(); // 0.29: mean drape coverage
-
-  // Domestic curtain fabric palette (cream, taupe, warm grey, dusty blue, sage green, faded terracotta)
-  const pick = fract(seed1.mul(5.7)).mul(5.0);
-  const sw0 = mix(color(0xcabfa6), color(0xd8cdb8), seed2);
-  const sw1 = mix(color(0x8a7a64), color(0x9b8c72), seed2);
-  const sw2 = mix(color(0x5f7079), color(0x6f818b), seed2);
-  const sw3 = mix(color(0x6c7558), color(0x79835f), seed2);
-  const sw4 = mix(color(0x8c5a44), color(0x9a6a52), seed2);
-  const fabric = mix(
-    mix(mix(mix(sw0, sw1, step(1.0, pick)), sw2, step(2.0, pick)), sw3, step(3.0, pick)),
-    sw4,
-    step(4.0, pick)
-  );
-  const pleatWave = sin(cUVx.mul(48.0).add(wSeed1.mul(6.28))).mul(float(1.0).sub(smoothstep(0.6, 1.6, cFw.mul(48.0))));
-  const pleat = pleatWave.mul(0.205).add(0.945);
-  const drapeCol = fabric.mul(pleat).mul(0.92).toVar();
-
-  // A drape only transmits a little of the room's glow (0.20), never out-glowing the interior!
-  const bestCol = mix(shadedRoom, drapeCol, inDrape);
-  const bestEmit = mix(float(1.0), float(0.20), inDrape);
-  const roomWarmth = mix(vec3(1.0), lightCol, lit.mul(0.85));
-  const finalRoomCol = bestCol.mul(roomWarmth).mul(mix(float(0.85), float(1.35), lit));
-
-  const distantLit = distantWindowLight(vec2(gridU, v.div(fH)), fwNode, litProbNode, seedNode, lod);
-  return vec4(finalRoomCol, mix(litRoom, distantLit, lod).mul(bestEmit));
-});
-
-// Pixel footprint of the drapes' parallax-shifted coordinate (`cUVx` above). Derivatives need uniform control flow, so
-// it is taken before the branch in apartmentInteriorBehind().
-const interiorDrapeFootprint = Fn(([winUV]) => {
-  const rayWorld = normalize(positionWorld.sub(cameraPosition));
-  const tSign = mix(sign(facadeWorldNormal.z).negate(), sign(facadeWorldNormal.x), facadeAlongZ);
-  const dirX = dot(rayWorld, vec3(facadeWorldNormal.z.negate(), 0.0, facadeWorldNormal.x).mul(tSign));
-  const dirZ = max(abs(dot(rayWorld, facadeWorldNormal)), 0.05);
-  return fwidth(clamp(vec2(winUV).x.add(dirX.div(dirZ).mul(0.06)), 0.0, 1.0));
+  return vec2(dirX, dirY).div(dirZ);
 });
 
 /**
- * The apartment interior, raycast only where `coverage` (the share of the pixel that is glazing) is non-zero. Walls,
- * frames, spandrels and roofs skip it: their outputs weight the interior by that coverage, or by a narrower mask.
+ * The room behind a pane, in metres: `at` is where the ray meets its shell (x from the middle, y from the floor, z from
+ * the glass) and `through( z )` where it passes that depth. Rooms span whole window bays (`bays`), so that their walls end
+ * at piers and mullions. `room`, `more` & `pane` are random values: two sets for the room and one for the window.
  */
-function apartmentInteriorBehind(coverage, uCoord, vCoord, winUV, cellId, winW, floorH, seed, warmth, litProb, fw) {
-  const drapeFootprint = interiorDrapeFootprint(winUV);
-  return Fn(() => {
-    // Both derivative-based inputs are evaluated here, outside the branch
-    const fwv = vec2(fw).toVar();
-    const drapeFw = float(drapeFootprint).toVar();
-    const room = vec4(0.0).toVar();
-    If(coverage.greaterThan(0.0), () => {
-      room.assign(evaluateApartmentInterior(uCoord, vCoord, winUV, cellId, winW, floorH, seed, warmth, litProb, fwv, drapeFw));
+function roomBehind({ grid, cellV, bayWidth, floorHeight, seed }, bays, phase, height, depth) {
+  const slope = interiorSlope().toVar();
+  const across = grid.x.add(phase).div(bays).toVar();
+  const cell = floor(grid).toVar();
+  const key = vec2(floor(across), cell.y).add(seed).toVar();
+  const width = bayWidth.mul(bays).toVar();
+  const origin = vec2(fract(across).sub(0.5).mul(width), cellV.mul(floorHeight)).toVar();
+  const steep = abs(slope).max(0.001).toVar();
+  const up = step(0.0, slope.y).toVar();
+  const toSide = width.mul(0.5).sub(origin.x.mul(sign(slope.x))).div(steep.x).toVar();
+  const toFlat = mix(origin.y, height.sub(origin.y), up).div(steep.y).toVar();
+  const z = min(min(toSide, toFlat), depth).toVar();
+  const at = vec3(origin.add(slope.mul(z)), z).toVar();
+  const back = step(depth, z).toVar();
+  const flat = step(toFlat, toSide).mul(back.oneMinus()).toVar();
+  const ceiling = flat.mul(up).toVar(), ground = flat.sub(ceiling).toVar();
+  // Corners are darker: the distances from the hit to the walls, the floor & the ceiling and the back
+  const side = back.add(flat).oneMinus();
+  const open = vec3(width.mul(0.5).sub(abs(at.x)), min(at.y, height.sub(at.y)), depth.sub(z)).mul(1.6).add(vec3(side, flat, back)).clamp(0.0, 1.0);
+  const corners = open.x.mul(open.y).mul(open.z).mul(0.4).add(0.6).toVar();
+  return {
+    slope, steep, width, height, at, z, back, ceiling, ground, corners,
+    room: roomCell(key).toVar(), more: roomCell(key.add(vec2(101.0, 57.0))).toVar(), pane: roomCell(cell.add(seed).add(vec2(31.0, 173.0))).toVar(),
+    through: (d) => origin.add(slope.mul(d))
+  };
+}
+
+// Random values of a storey of a building
+const floorCell = ({ grid, seed }) => roomCell(vec2(floor(grid.y).add(19.0), seed));
+
+/**
+ * A room of an apartment: a ceiling light or a floor lamp whose light falls off across it, painted walls with a door and a
+ * picture, a sofa, a bookcase; behind the glass drapes, a roller shade pulled down some way, or nothing. Assigns its
+ * colour by `day` and the `light` that comes out of it when the lamps are on. `foot`: the pixel's size in metres.
+ */
+function homeInterior(view, foot, warmth, probability, day, light) {
+  const storey = floorCell(view).toVar();
+  const bays = step(0.5, storey.x).add(2.0).toVar();
+  const depth = 4.8;
+  const r = roomBehind(view, bays, floor(storey.y.mul(bays)), view.floorHeight.mul(0.93).toVar(), float(depth));
+  const { room, more, pane, at } = r;
+  const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
+
+  const lit = step(probability.oneMinus(), room.x);
+  const tone = mix(color(LAMPS.home.cool), mix(color(LAMPS.home.warm), color(0xffcb98), room.w.mul(0.7)), step(warmth.oneMinus(), more.w));
+  const lamps = tone.mul(lit.mul(room.z.mul(room.z).mul(0.85).add(0.25)).add(0.012)).toVar();
+
+  // Drapes to both sides, or a shade: the windows of a room have the same kind, not all pulled equally far
+  const shift = r.slope.mul(0.1).toVar();
+  const u = view.pane.x.add(shift.x.div(view.paneSize.x)).toVar(), v = view.pane.y.add(shift.y.div(view.paneSize.y)).toVar();
+  const fu = foot.x.div(view.paneSize.x).toVar(), fv = foot.y.div(view.paneSize.y);
+  const hasShade = step(0.42, room.w).toVar();
+  const drawn = mix(0.1, 0.3, more.z).add(step(0.86, pane.x).mul(0.3)).toVar();
+  const drapes = max(band(u, -9.0, drawn, fu), band(u, drawn.oneMinus(), 9.0, fu));
+  const pulled = mix(mix(0.12, 0.6, more.z), pane.y, step(0.6, pane.x)).mul(step(room.w, 0.9));
+  const cover = mix(drapes, band(v, pulled.oneMinus(), 9.0, fv), hasShade).toVar();
+
+  If(cover.lessThan(1.0), () => {
+    const mirror = step(0.5, more.w).mul(2.0).sub(1.0).toVar(); // which side the furniture is on
+    const shell = mix(mix(color(0xe9e0cf), color(0xc9b494), room.y), mix(color(0x9fb0a8), color(0xb08a74), more.x), step(0.72, more.z)).toVar();
+    If(r.back.greaterThan(0.5), () => {
+      const across = at.x.mul(mirror).toVar();
+      const door = band(across, 0.7, 1.6, foot.x).mul(band(at.y, 0.0, 2.1, foot.y));
+      const picture = band(across, -1.5, -0.4, foot.x).mul(band(at.y, 1.35, 2.1, foot.y));
+      shell.assign(mix(mix(shell, color(0x6a5440), door), mix(color(0x2c4456), color(0x9a5f38), pane.w), picture));
+    }).ElseIf(r.ground.greaterThan(0.5), () => {
+      const rug = band(at.x, r.width.mul(-0.28), r.width.mul(0.28), foot.x).mul(band(at.z, 1.4, 3.6, foot.y.div(r.steep.y)));
+      shell.assign(mix(mix(color(0x5b3d26), color(0x8a6442), room.y), mix(color(0x7a3b32), color(0x50687a), more.x), rug.mul(0.85)));
+    }).ElseIf(r.ceiling.greaterThan(0.5), () => {
+      shell.assign(color(0xe6e0d4));
     });
-    return room;
-  })();
+
+    // The furniture stands across the room, and a floor lamp beside it
+    const stand = mix(1.7, 3.0, more.x).toVar();
+    If(stand.lessThan(r.z), () => {
+      const f = r.through(stand).toVar();
+      const across = f.x.mul(mirror).toVar();
+      const sofa = band(across, -1.3, 0.5, foot.x).mul(band(f.y, 0.0, 0.82, foot.y));
+      const bookcase = band(across, 1.5, 2.3, foot.x).mul(band(f.y, 0.0, 1.95, foot.y)).mul(step(0.5, more.y));
+      shell.assign(mix(shell, mix(color(0x4b5a62), color(0x6d4a34), room.w), max(sofa, bookcase)));
+    });
+
+    const lampAt = mix(vec3(mirror.mul(0.95), 1.55, stand), vec3(0.0, r.height.sub(0.35), depth * 0.5), step(0.45, more.y)).toVar();
+    const toLamp = at.sub(lampAt).toVar();
+    const lampSeen = r.through(lampAt.z).sub(lampAt.xy).toVar();
+    const bulb = band(lampSeen.x, -0.2, 0.2, foot.x).mul(band(lampSeen.y, -0.14, 0.14, foot.y)).mul(step(lampAt.z, r.z));
+    const falloff = float(1.9).div(dot(toLamp, toLamp).mul(0.75).add(1.0)).add(0.16);
+    shell.mulAssign(r.corners);
+    day.assign(shell.mul(float(1.1).div(at.z.mul(at.z).mul(0.3).add(1.0)).add(0.12)));
+    light.assign(shell.mul(falloff.add(bulb.mul(3.0))));
+  });
+  If(cover.greaterThan(0.0), () => {
+    const pleats = sin(u.mul(44.0).add(pane.z.mul(6.0))).mul(0.22).mul(smoothstep(0.045, 0.015, fu)).add(0.9);
+    const cloth = mix(mix(mix(color(0xd3c6ac), color(0x6b7c86), step(0.5, more.x)), color(0x94604a), step(0.8, more.x)).mul(pleats), color(0xe4dbc6), hasShade).toVar();
+    day.assign(mix(day, cloth, cover));
+    light.assign(mix(light, cloth.mul(mix(0.2, mix(0.28, 0.5, v), hasShade)), cover)); // what it lets through
+  });
+  light.mulAssign(lamps);
+}
+
+/**
+ * An open-plan office: a white ceiling with rows of lights, carpet, rows of desks with their screens and the core of the
+ * building at the back, behind blinds let down some way. Whole stretches of a floor are lit, by the same lights.
+ */
+function officeInterior(view, foot, warmth, probability, day, light) {
+  const storey = floorCell(view).toVar();
+  const bays = step(0.5, storey.x).mul(2.0).add(3.0).toVar();
+  const depth = 8.5;
+  const r = roomBehind(view, bays, floor(storey.y.mul(bays)), view.floorHeight.mul(0.97).toVar(), float(depth));
+  const { room, more, pane, at } = r;
+  const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
+  const row = (p, period, share, w) => filteredPulse(fract(p.div(period)), 0.0, share, w.div(period));
+
+  const lit = step(probability.mul(storey.z.mul(storey.z).mul(2.25).add(0.25)).oneMinus(), room.x);
+  const tone = mix(color(LAMPS.office.cool), color(LAMPS.office.warm), step(warmth.oneMinus(), storey.y.mul(0.75).add(room.y.mul(0.25))));
+  const lamps = tone.mul(lit.mul(room.z.mul(0.6).add(0.35)).add(0.015)).toVar();
+
+  // Blinds: most are up; some hang as the whole room has them, others each their own way
+  const v = view.pane.y.add(r.slope.y.mul(0.08).div(view.paneSize.y)).toVar();
+  const pulled = mix(more.w.sub(0.45).max(0.03), pane.y.mul(pane.y), step(0.7, pane.x));
+  const cover = band(v, pulled.oneMinus(), 9.0, foot.y.div(view.paneSize.y)).toVar();
+
+  If(cover.lessThan(1.0), () => {
+    const shell = color(0xc2bfb8).toVar();
+    const lamplight = mix(0.85, 0.4, at.z.div(depth)).toVar();
+    const deep = foot.y.div(r.steep.y).toVar(); // the pixel's size along the floor & the ceiling
+    If(r.ceiling.greaterThan(0.5), () => {
+      // Recessed lights: long rows or separate panels, the same all over the floor
+      const panels = row(at.x.add(more.z), 2.4, 0.26, foot.x).mul(mix(row(at.z, 2.4, 0.5, deep), 1.0, step(0.5, storey.w)));
+      shell.assign(color(0xc9c7c1));
+      lamplight.addAssign(panels.mul(3.4));
+    }).Else(() => {
+      If(r.back.greaterThan(0.5), () => {
+        const accent = mix(mix(color(0x5d7484), color(0x9c7450), step(0.35, more.x)), color(0x77826a), step(0.7, more.x));
+        const doors = row(at.x.add(more.z.mul(3.0)), 4.2, 0.22, foot.x).mul(band(at.y, 0.0, 2.1, foot.y));
+        shell.assign(mix(mix(shell, mix(accent, color(0x8c6f52), step(0.6, room.y)), step(0.4, more.y)), color(0x4a4440), doors));
+      }).ElseIf(r.ground.greaterThan(0.5), () => {
+        shell.assign(mix(color(0x4d5257), color(0x6a6259), storey.w));
+      });
+      // Desk tops, seen from above, and what stands on them
+      const DESK = 0.74;
+      const toDesk = r.through(0).y.sub(DESK).div(r.steep.y).toVar();
+      If(r.slope.y.lessThan(0.0).and(toDesk.greaterThan(0.0)).and(toDesk.lessThan(r.z)), () => {
+        const desks = row(r.through(toDesk).x.add(more.w), 3.0, 0.94, foot.x).mul(row(toDesk.sub(0.9), 2.6, 0.55, deep));
+        shell.assign(mix(shell, mix(color(0xb99c78), color(0xd8d6d0), step(0.5, storey.w)), desks));
+      });
+      const s = r.through(1.6).toVar();
+      If(r.z.greaterThan(1.6).and(s.y.lessThan(1.5)).and(s.y.greaterThan(0.5)), () => {
+        const slot = s.x.add(more.w).div(1.5).toVar();
+        const things = roomCell(vec2(floor(slot).add(view.seed), view.seed.add(floor(view.grid.y)).add(211.0))).toVar();
+        const screens = filteredPulse(fract(slot), 0.2, 0.62, foot.x.div(1.5)).mul(band(s.y, DESK, things.x.mul(0.3).add(1.0), foot.y))
+          .mul(step(0.3, things.y));
+        shell.assign(mix(shell, color(0x3a3e44), screens));
+      });
+    });
+    shell.mulAssign(r.corners);
+    day.assign(shell.mul(float(1.1).div(at.z.mul(0.35).add(1.0))));
+    light.assign(shell.mul(lamplight));
+  });
+  If(cover.greaterThan(0.0), () => {
+    const slats = filteredPulse(fract(v.mul(view.paneSize.y).div(0.07)), 0.0, 0.3, foot.y.div(0.07)).mul(-0.45).add(1.13);
+    const cloth = color(0xc4c1b8).mul(slats).toVar();
+    day.assign(mix(day, cloth, cover));
+    light.assign(mix(light, cloth.mul(0.42), cover));
+  });
+  light.mulAssign(lamps);
+}
+homeInterior.lamps = LAMPS.home;
+homeInterior.distant = { day: 0x82796a, light: 0.34, wide: 1 };
+officeInterior.lamps = LAMPS.office;
+officeInterior.distant = { day: 0x7c7c78, light: 0.36, wide: 3 };
+
+/**
+ * The interior (homeInterior or officeInterior), traced only where `coverage` (the share of the pixel that is glazing) is
+ * non-zero: walls, frames, spandrels and roofs skip it, as their outputs weight it by that coverage or by a narrower mask.
+ * Once windows shrink to a pixel or two there is no room to see, and they skip it as well: lit windows merge into filtered
+ * clusters, so distant towers don't twinkle in motion. Returns a mat3: the colour by day, the light at night.
+ */
+function interiorBehind(interior, coverage, facade, pane, floorHeight, seed, warmth, probability) {
+  return Fn(() => {
+    // Whatever takes derivatives is evaluated here, outside the branch
+    const fw = vec2(facade.fw).toVar();
+    const grid = vec2(facade.gridU, facade.gridV).toVar();
+    const size = vec2(facade.bayWidth, floorHeight).toVar();
+    const day = vec3(0.0).toVar(), light = vec3(0.0).toVar();
+    If(coverage.greaterThan(0.0), () => {
+      const { distant, lamps } = interior;
+      const own = floor(seed).add(facade.boxSeed).toVar(); // the building's
+      const far = smoothstep(0.3, 0.8, max(fw.x, fw.y)).toVar();
+      If(far.lessThan(1.0), () => {
+        const view = { grid, cellV: facade.cellUV.y, bayWidth: size.x, floorHeight: size.y, seed: own, pane, paneSize: size.mul(interior === homeInterior ? 0.54 : 0.8) };
+        interior(view, fw.mul(size).toVar(), warmth, probability, day, light);
+      });
+      If(far.greaterThan(0.0), () => {
+        day.assign(mix(day, color(distant.day), far));
+        light.assign(mix(light, distantWindowLight(grid, fw, probability, own, warmth, lamps, distant.wide).mul(distant.light), far));
+      });
+    });
+    return mat3(day, light, vec3(0.0));
+  })().toVar();
 }
 
 // Street fronts may have shops; courtyard walls have windows and shared lot-line walls are solid masonry.
@@ -567,7 +604,7 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
   }
   const solid = max(max(inPier.mul(float(1.0).sub(isGroundFloor)), blank), max(partial, baseWall));
   return {
-    isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone,
+    isRoof, uCoord, vCoord, gridU, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone,
     wallS, wallW, wallH, exposedHeight, fromTop, boxSeed, partial, coping, kind
   };
 }
@@ -870,37 +907,41 @@ function createBuildingEntrance(facade, trim, local, modern = false) {
   const mask = band(x, halfWidth.add(0.20).negate(), halfWidth.add(0.20), fw.x)
     .mul(band(y, 0, height.add(0.20), fw.y)).mul(grounded).mul(step(WALL_KINDS.shop + 0.5, kind))
     .mul(float(1).sub(max(max(back, isRoof), coping))).mul(step(1.3, width)).mul(step(1.7, height)).toVar();
-  const recess = band(x, halfWidth.add(0.07).negate(), halfWidth.add(0.07), fw.x)
-    .mul(band(y, 0.06, height.add(0.07), fw.y));
-  const leaf = band(x, halfWidth.negate(), halfWidth, fw.x).mul(band(y, 0.10, height, fw.y));
-  const leafX = mix(x, abs(x).sub(halfWidth.mul(0.5)), doubleDoor);
-  const leafWidth = mix(halfWidth, halfWidth.mul(0.5), doubleDoor);
-  const inset = band(leafX, leafWidth.sub(0.10).negate(), leafWidth.sub(0.10), fw.x);
-  const glass = inset.mul(band(y, height.mul(0.48), height.sub(0.16), fw.y)).mul(leaf);
-  const panel = inset.mul(band(y, 0.25, height.mul(0.40), fw.y)).mul(leaf);
-  const handleX = mix(halfWidth.sub(0.13), float(0.12), doubleDoor);
-  const handle = band(mix(x, abs(x), doubleDoor), handleX.sub(0.02), handleX.add(0.02), fw.x)
-    .mul(band(y, 0.98, 1.34, fw.y)).mul(leaf);
-  const seam = band(x, -0.018, 0.018, fw.x).mul(doubleDoor).mul(leaf);
-  const glazing = glass.mul(float(1).sub(max(handle, seam)));
-  const colorNode = Fn(() => {
-    const result = vec3(0).toVar();
+  // Few pixels show a door, so the rest skip it. Colour, light, then x: roughness, y: relief (m)
+  const door = Fn(() => {
+    const result = mat3(vec3(0), vec3(0), vec3(0)).toVar();
     If(mask.greaterThan(0.001), () => {
+      const recess = band(x, halfWidth.add(0.07).negate(), halfWidth.add(0.07), fw.x)
+        .mul(band(y, 0.06, height.add(0.07), fw.y));
+      const leaf = band(x, halfWidth.negate(), halfWidth, fw.x).mul(band(y, 0.10, height, fw.y));
+      const leafX = mix(x, abs(x).sub(halfWidth.mul(0.5)), doubleDoor);
+      const leafWidth = mix(halfWidth, halfWidth.mul(0.5), doubleDoor);
+      const inset = band(leafX, leafWidth.sub(0.10).negate(), leafWidth.sub(0.10), fw.x);
+      const glass = inset.mul(band(y, height.mul(0.48), height.sub(0.16), fw.y)).mul(leaf);
+      const panel = inset.mul(band(y, 0.25, height.mul(0.40), fw.y)).mul(leaf);
+      const handleX = mix(halfWidth.sub(0.13), float(0.12), doubleDoor);
+      const handle = band(mix(x, abs(x), doubleDoor), handleX.sub(0.02), handleX.add(0.02), fw.x)
+        .mul(band(y, 0.98, 1.34, fw.y)).mul(leaf);
+      const seam = band(x, -0.018, 0.018, fw.x).mul(doubleDoor).mul(leaf);
+      const glazing = glass.mul(float(1).sub(max(handle, seam)));
       const choice = hash2D(vec2(boxSeed, floor(grid)));
       const paint = modern ? color(0x282d32) : mix(color(0x49372a), color(0x263d33), step(0.5, choice));
-      const door = mix(mix(paint, paint.mul(0.62), panel), color(0x14191c), seam);
-      const doorColor = mix(mix(door, color(0x23302c), glazing), color(0xa6a69b), handle);
-      result.assign(mix(mix(trim.mul(0.85), color(0x101515), recess), doorColor, leaf));
+      const painted = mix(mix(paint, paint.mul(0.62), panel), color(0x14191c), seam);
+      const doorColor = mix(mix(painted, color(0x23302c), glazing), color(0xa6a69b), handle);
+      result.assign(mat3(
+        mix(mix(trim.mul(0.85), color(0x101515), recess), doorColor, leaf),
+        color(0xffd6a0).mul(glazing).mul(0.09).mul(cityUniforms.uInteriorGlow),
+        vec3(
+          mix(mix(0.72, 0.43, leaf), 0.16, max(glazing, handle)),
+          recess.mul(-0.025).add(leaf.mul(0.009)).sub(panel.mul(0.004)).add(handle.mul(0.012)),
+          0
+        )
+      ));
     });
     return result;
-  })();
-  return {
-    mask,
-    color: colorNode,
-    emissive: color(0xffd6a0).mul(glazing).mul(0.09).mul(cityUniforms.uInteriorGlow),
-    roughness: mix(mix(0.72, 0.43, leaf), 0.16, max(glazing, handle)),
-    relief: recess.mul(-0.025).add(leaf.mul(0.009)).sub(panel.mul(0.004)).add(handle.mul(0.012))
-  };
+  })().toVar();
+  return { mask, color: door.element(0), emissive: door.element(1), roughness: door.element(2).x, relief: door.element(2).y };
+
 }
 
 // Four hashes (0..1) that tell one building from the next, constant over it and worked out per vertex: its colour, its
@@ -964,7 +1005,7 @@ const roofColor = (isRoof, look) => Fn(() => {
  * Curtain-Wall Glass Skyscraper TSL Material
  * Features:
  * - Mikkelsen `bumpNormal` 3D Mullion Relief & Per-Pane Thermal Glass Warble
- * - Interior mapping for apartments (shop floors have their own material, createStorefrontMaterial)
+ * - Interior mapping for offices (shop floors have their own material, createStorefrontMaterial)
  */
 function createCurtainWallMaterial(opts = {}) {
   const {
@@ -1002,10 +1043,10 @@ function createCurtainWallMaterial(opts = {}) {
   const uReflectivity = uniform(reflectivity);
   const uSeed = uniform(seed);
 
-  // The facade cell and the apartment behind each pane are built once and shared by every output below, so the
+  // The facade cell and the office behind each pane are built once and shared by every output below, so the
   // shader carries a single copy of them (and evaluates the interior mapping once per pixel)
   const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, 0, footprintLocal);
-  const { isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, solid, coping } = facade;
+  const { isRoof, vCoord, gridV, cellId, cellUV, fw, solid, coping } = facade;
   // Pane UV inside the mullions and spandrel.
   const winUV = clamp(
     vec2(
@@ -1019,7 +1060,7 @@ function createCurtainWallMaterial(opts = {}) {
   const isGlassPane = filteredPulse(cellUV.x, mullionThickness * 0.5, 1.0 - mullionThickness * 0.5, fw.x)
     .mul(filteredPulse(cellUV.y, spandrelRatio + 0.015, 1.0 - mullionThickness * 0.5, fw.y))
     .mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
-  const aptRoom = apartmentInteriorBehind(isGlassPane, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.65), fw);
+  const room = interiorBehind(officeInterior, isGlassPane, facade, winUV, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.65));
   const entrance = createBuildingEntrance(facade, cFrame, boxLocal || footprintLocal, true);
   const floorIdx = floor(gridV);
   const isMechFloor = float(1.0).sub(step(1.0, mod(floorIdx.add(uSeed), 16.0))).mul(step(4.0, floorIdx));
@@ -1037,7 +1078,7 @@ function createCurtainWallMaterial(opts = {}) {
     // Interior mapping behind the upper-floor glazing.
     const pooledDirt = float(1.0).sub(smoothstep(spandrelRatio, spandrelRatio + 0.22, cellUV.y)).mul(0.32);
     const grime = float(0.56).add(pooledDirt).clamp(0.0, 0.92);
-    const glazedBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), glassTone, grime);
+    const glazedBase = mix(room.element(0).mul(color(0xb6c6bf)), glassTone, grime);
 
     // The metallic coating of solar control glass, which mirrors more than bare glass does
     const glassColor = glazedBase.add(color(0xb4c4cc).mul(uReflectivity).mul(0.3));
@@ -1078,7 +1119,7 @@ function createCurtainWallMaterial(opts = {}) {
     const mullionRelief = float(1.0).sub(inPane).mul(0.014).add(coping.mul(0.01));
 
     // No pane is quite flat, nor in line with the next: what they mirror bends and breaks from one to the next
-    const tilt = vec2(hash2D(cellId.add(vec2(uSeed, 3.7))), hash2D(cellId.add(vec2(11.3, uSeed)))).sub(0.5).mul(0.012)
+    const tilt = roomCell(cellId.add(vec2(uSeed, 3.7))).xy.sub(0.5).mul(0.012)
       .add(cellUV.sub(0.5).mul(vec2(0.014, 0.01))).mul(inPane).mul(float(1.0).sub(isRoof))
       .mul(float(1.0).sub(smoothstep(0.15, 0.6, max(fw.x, fw.y))));
     const along = normalize(cross(vec3(0, 1, 0), normalWorldGeometry).add(vec3(1e-5, 0, 0)));
@@ -1096,7 +1137,7 @@ function createCurtainWallMaterial(opts = {}) {
     const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorldGeometry))), 0.0, 1.0), 2.0);
     const transmission = float(1.0).sub(fresnel.mul(0.75));
 
-    const emission = aptRoom.xyz.mul(aptRoom.w)
+    const emission = room.element(1)
       .mul(transmission)
       .mul(paneMask)
       .mul(cityUniforms.uInteriorGlow)
@@ -1163,7 +1204,7 @@ function createPreWarBuildingMaterial(opts = {}) {
   // The facade cell, the window opening and the apartment behind it are built once and shared by every output below,
   // so the shader carries a single copy of them (and evaluates the interior mapping once per pixel)
   const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, cornerPier, footprintLocal);
-  const { isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone, coping } = facade;
+  const { isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, isGroundFloor, solid, back, blank, tone, coping } = facade;
   const { wallS, wallW, wallH, exposedHeight, fromTop, boxSeed } = facade;
   const open = float(1.0).sub(solid);
   const front = float(1.0).sub(back);
@@ -1185,7 +1226,7 @@ function createPreWarBuildingMaterial(opts = {}) {
   // Shop fascia at the top of the ground floor, where the storefront material doesn't draw it
   const fascia = isGroundFloor.mul(filteredPulse(cellUV.y, 0.86, 1.0, fw.y));
   // Window AC units (~12% of upper-floor windows), sitting on the sill
-  const acRand = hash2D(cellId.add(vec2(uSeed.mul(1.3).add(7.1), 91.7)));
+  const acRand = roomCell(cellId.add(vec2(uSeed.mul(1.3).add(7.1), 91.7))).x;
   const hasAC = step(0.88, acRand).mul(float(1.0).sub(isGroundFloor)).mul(float(1.0).sub(isRoof)).mul(open);
   const inACBox = filteredPulse(cellUV.x, 0.31, 0.69, fw.x)
     .mul(filteredPulse(cellUV.y, effHalfY, effHalfY.add(0.22), fw.y))
@@ -1199,7 +1240,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     .mul(filteredPulse(cellUV.y, effHalfY.add(FRAME_Y), float(1.0 - FRAME_Y).sub(effHalfY), fw.y))
     .mul(open).mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(fascia))
     .mul(float(1.0).sub(sashMask)).mul(float(1.0).sub(inACBox)).toVar();
-  const aptRoom = apartmentInteriorBehind(glazing, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.62), fw);
+  const room = interiorBehind(homeInterior, glazing, facade, winUV, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.62));
   const entrance = createBuildingEntrance(facade, cTrim, boxLocal || footprintLocal);
   // A projecting string course over every sixth floor of the street fronts, clear of the windows
   const COURSE = 0.968;
@@ -1251,12 +1292,15 @@ function createPreWarBuildingMaterial(opts = {}) {
         // Shade & warmth from brick to brick, an overburnt one here and there
         const shade = cell.x.sub(0.5).mul(0.34).sub(step(0.93, cell.y).mul(0.3)).mul(each).add(grain.x.sub(0.5).mul(0.22)).add(weather).add(1.0);
         const warmth = cell.z.sub(0.5).mul(0.14).mul(each);
-        const common = mix(
-          mix(color(0x6c4236), color(0x83523f), fract(tone.mul(7.31))),
-          mix(color(0x8f7c62), color(0xa38f72), fract(tone.mul(5.17))),
-          step(0.58, tone)
-        );
-        const brick = mix(tones.brick, common, back).mul(shade).mul(vec3(warmth.add(1.0), 1.0, warmth.oneMinus()));
+        const brick = tones.brick.toVar();
+        If(back.greaterThan(0.5), () => {
+          brick.assign(mix(
+            mix(color(0x6c4236), color(0x83523f), fract(tone.mul(7.31))),
+            mix(color(0x8f7c62), color(0xa38f72), fract(tone.mul(5.17))),
+            step(0.58, tone)
+          ));
+        });
+        brick.mulAssign(vec3(warmth.add(1.0), 1.0, warmth.oneMinus()).mul(shade));
         const parged = float(0.0).toVar();
         If(blank.greaterThan(0.5), () => {
           const patch = smoothstep(0.6, 0.76, broad.y);
@@ -1293,17 +1337,19 @@ function createPreWarBuildingMaterial(opts = {}) {
 
     const acMinX = float(0.31);
     const acMaxX = float(0.69);
-    const acMinY = effHalfY;
-    const acUV = clamp(
-      vec2(cellUV.x.sub(acMinX).div(0.38), cellUV.y.sub(acMinY).div(0.22)),
-      vec2(0.0),
-      vec2(1.0)
-    );
-    const acGrille = smoothstep(0.08, 0.16, acUV.x).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.x)))
-      .mul(smoothstep(0.14, 0.22, acUV.y)).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.y)));
-    const acSlats = fract(acUV.y.mul(6.0));
-    const acPlastic = mix(color(0xf0eee8), color(0xcac6bc), fract(acRand.mul(7.3)));
-    const acColor = acPlastic.mul(mix(float(1.0), mix(float(0.38), float(0.75), acSlats), acGrille));
+    const acColor = vec3(0.0).toVar();
+    If(inACBox.greaterThan(0.0), () => {
+      const acUV = clamp(
+        vec2(cellUV.x.sub(acMinX).div(0.38), cellUV.y.sub(effHalfY).div(0.22)),
+        vec2(0.0),
+        vec2(1.0)
+      );
+      const acGrille = smoothstep(0.08, 0.16, acUV.x).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.x)))
+        .mul(smoothstep(0.14, 0.22, acUV.y)).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.y)));
+      const acSlats = fract(acUV.y.mul(6.0));
+      const acPlastic = mix(color(0xf0eee8), color(0xcac6bc), fract(acRand.mul(7.3)));
+      acColor.assign(acPlastic.mul(mix(float(1.0), mix(float(0.38), float(0.75), acSlats), acGrille)));
+    });
     const acUnderShadow = filteredPulse(cellUV.x, acMinX.sub(0.02), acMaxX.add(0.02), fw.x)
       .mul(filteredPulse(cellUV.y, effHalfY.sub(0.09), effHalfY, fw.y))
       .mul(hasAC).mul(0.42);
@@ -1385,11 +1431,14 @@ function createPreWarBuildingMaterial(opts = {}) {
 
     const recessShade = float(1.0).sub(max(lintelShadow, jambShadow));
 
-    const upperGlassBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), cGlass, upperGrime);
+    const upperGlassBase = mix(room.element(0).mul(color(0xb6c6bf)), cGlass, upperGrime);
     const glassCol = upperGlassBase.mul(recessShade);
 
     // Painted wood, bronze or aluminium frames
-    const frameCol = pickNode(look.w, [0xc9c4b6, 0x35302b, 0x26302b, 0x8d9093, 0x4a3426]).mul(recessShade);
+    const frameCol = vec3(0.0).toVar();
+    If(windowOpening.greaterThan(0.0), () => {
+      frameCol.assign(pickNode(look.w, [0xc9c4b6, 0x35302b, 0x26302b, 0x8d9093, 0x4a3426]).mul(recessShade));
+    });
 
     const wallOrRoof = mix(masonryWeathered, roof, isRoof);
     const withFrames = mix(wallOrRoof, frameCol, windowOpening);
@@ -1442,7 +1491,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorldGeometry))), 0.0, 1.0), 1.8);
     const transmission = float(1.0).sub(fresnel.mul(0.82));
 
-    const winEmit = aptRoom.xyz.mul(aptRoom.w).mul(0.76)
+    const winEmit = room.element(1).mul(0.76)
       .mul(transmission)
       .mul(glazing)
       .mul(cityUniforms.uInteriorGlow);
