@@ -762,7 +762,7 @@ function loadLighting(globals = {}) {
       'three/tsl': tsl,
       'three/addons/objects/SkyMesh.js': { SkyMesh },
       'three/addons/lights/SunLight.js': { SunLight },
-      'three/addons/lights/SunLightNode.js': { SunLightNode: class SunLightNode {} },
+      './city-light.js': { CitySunLightNode: class CitySunLightNode {}, updateDistantShadows() {} },
       './tsl-materials.js': { cityUniforms }
     }
   });

@@ -3038,6 +3038,12 @@ function createBillboardCanvasTexture(themeKey) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+  // The mean light of the picture (linear), for what it casts on its surroundings (city-light.js)
+  const { data } = ctx.getImageData(0, 0, 512, 256);
+  const mean = new THREE.Color(0, 0, 0), pixel = new THREE.Color();
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4 * 31, count++) mean.add(pixel.setRGB(data[i] / 255, data[i + 1] / 255, data[i + 2] / 255, THREE.SRGBColorSpace));
+  tex.userData.mean = mean.multiplyScalar(1 / count);
   return tex;
 }
 
@@ -3047,6 +3053,7 @@ function createBillboardMaterial(themeIndex = 0) {
 
   const mat = new THREE.MeshBasicNodeMaterial();
   const canvasTex = createBillboardCanvasTexture(key);
+  mat.userData.screenLight = canvasTex.userData.mean.clone().multiplyScalar(1.18);
 
   mat.colorNode = Fn(() => {
     const p = uv();
