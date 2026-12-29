@@ -85,7 +85,7 @@ These work for any city once their inputs exist:
 - `pedestrian-system.js`, `pedestrian-routes.js`: crowds on the generated sidewalks and crosswalks.
 - `street-details.js`, `street-props.js`, `tree-placements.js`, `subway-entrances.js`: street furniture, signals,
   trees fitted to the curbs, subway stairs.
-- `nyc-map.js`: the minimap and full map, drawn from the same geography.
+- `nyc-map.js`: the menu's map, drawn from the same geography. `compass.js`: the landmarks' bearings.
 
 ### New York through and through
 
