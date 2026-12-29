@@ -355,6 +355,7 @@ const { createTreeField } = loadModule(treesSource, {
   imports: {
     'three/webgpu': threeStub,
     './tsl-materials.js': { createTreeMaterial: () => ({ name: 'TreeMat' }) },
+    './tree-impostors.js': { createTreeImpostors: (_renderer, trees) => trees.map(() => ({ name: 'TreeImpostorMat' })) },
     './building-collision.js': buildingCollision,
     './random.js': random
   },
@@ -383,8 +384,8 @@ function makeBruteForceOracle(sites) {
   };
   const MAX_DIST = [3000, 1600, 950];
   const LOW_CUTOFF = 1150;
-  const LOD_NEAR = 105;
-  const LOD_MID = 420;
+  const LOD_NEAR = 45;
+  const LOD_MID = 110;
   const LOD_HYSTERESIS = 6;
   const N = sites.length;
   const px = new Float32Array(N);
