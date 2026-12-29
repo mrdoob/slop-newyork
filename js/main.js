@@ -256,7 +256,7 @@ async function initApp() {
   const SSR_DISTANCE = 360;
   const SSR_ROUGHNESS = 0.75;
 
-  const { gBuffer, lightingPass, litScene, scenePass } = createDeferredPasses(scene, cameraSystem.camera, renderer.samples, RENDER_SCALE);
+  const { gBuffer, edges, lightingPass, litScene, scenePass } = createDeferredPasses(scene, cameraSystem.camera, renderer.samples, RENDER_SCALE);
   const gBufferDepth = gBuffer.getTextureNode('depth');
   const gBufferNormal = sample((uv) => unpackOctahedralToNormal(gBuffer.getTextureNode('normal').sample(uv).rg));
   const gBufferGloss = gBuffer.getTextureNode('gloss');
@@ -335,6 +335,7 @@ async function initApp() {
     gBuffer.getTextureNode().toVar();
     occlusion.getTextureNode().toVar();
     ssrPass.getTextureNode().toVar();
+    if (edges) edges.toVar();
     litScene.toVar();
     return colorGrade.outputNode;
   })();
