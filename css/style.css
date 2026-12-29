@@ -277,6 +277,7 @@ body[data-mode='person'] .readout { display: none; }
   pointer-events: none;
 }
 
+body.hud-off #hud-fps,
 body.menu-open #hud-fps { visibility: hidden; }
 
 #btn-menu,

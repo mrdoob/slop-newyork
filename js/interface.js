@@ -358,7 +358,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   }
   audioSystem.onStateChange = updateSoundButton;
   updateSoundButton();
-  try { if (localStorage.getItem('nyc-fps') === 'on') toggleFps(); } catch { /* Storage is optional. */ }
+  try { if (localStorage.getItem('nyc-fps') === 'off') toggleFps(); } catch { /* Storage is optional. */ }
 
   // ---- Shortcuts while playing ------------------------------------------------------------------------------------
 
