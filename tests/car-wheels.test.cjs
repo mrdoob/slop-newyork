@@ -139,7 +139,9 @@ const tslStub = {
   uniform: (val) => wrap(val.isVector4 ? [val.x, val.y, val.z, val.w] : [val]),
   texture: () => {
     plateTextureCreated++;
-    return wrap([0.9, 0.7, 0.1, 1]);
+    const node = wrap([0.9, 0.7, 0.1, 1]);
+    node.bias = () => node;
+    return node;
   },
   time: wrap([0]),
   instanceIndex: wrap([0]),

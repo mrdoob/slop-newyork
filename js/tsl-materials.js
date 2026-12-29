@@ -80,7 +80,8 @@ const cityUniforms = {
   uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()),
   uInteriorGlow: uniform(0.78),
   uRoadWetness: uniform(0.38),
-  uCanyonBounce: uniform(0.52)
+  uCanyonBounce: uniform(0.52),
+  uMipBias: uniform(0) // for lettering: picks its mipmaps for the full resolution instead of the scene's lower one (main.js)
 };
 
 // The leaf helpers below with a layout (setLayout) are WGSL functions, built once per shader; without one, a Fn's body
@@ -615,7 +616,7 @@ function getStorefrontSignTexture() {
 // The shop name in `row` of the label atlas, at u (0..1 left to right) and v (0..1 down the letters)
 function storefrontLabel(row, u, v) {
   const rows = STOREFRONTS.length;
-  return texture(getStorefrontSignTexture(), vec2(u.clamp(0, 1), float(1).sub(row.add(v.clamp(0, 1)).div(rows))));
+  return texture(getStorefrontSignTexture(), vec2(u.clamp(0, 1), float(1).sub(row.add(v.clamp(0, 1)).div(rows)))).bias(cityUniforms.uMipBias);
 }
 
 // Shop signs, backlit awnings and the lights under them come on with the evening: 0 by day and at golden hour (an
@@ -3051,7 +3052,7 @@ function createBillboardMaterial(themeIndex = 0) {
     const p = uv();
     const t = time;
 
-    const basePoster = texture(canvasTex, p).xyz;
+    const basePoster = texture(canvasTex, p).bias(cityUniforms.uMipBias).xyz;
 
     // Fine RGB LED matrix pitch & cabinet bezel border
     const ledScanX = sin(p.x.mul(360.0)).mul(0.035).add(0.965);

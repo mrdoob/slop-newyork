@@ -2090,7 +2090,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const endUV = vec2(clamp(eu, 0.02, 0.98).add(fixed ? 1.0 : 0.0).mul(0.5), clamp(ev, 0.03, 0.97).add(TOPPER_ADS).div(rows));
     const inSide = cov(abs(rel).sub(halfLen), fwZ).mul(cov(float(v0).sub(p.y), fwY)).mul(cov(p.y.sub(v1), fwY)).mul(side);
     const inEnd = cov(abs(p.x).sub(ew / 2), fwX).mul(cov(abs(p.y.sub(ec)).sub(eh / 2), fwY)).mul(end);
-    return { y0, panel: max(inSide, inEnd), end: inEnd, col: texture(taxiTopperTexture(), mix(endUV, sideUV, step(end, side))).rgb };
+    return { y0, panel: max(inSide, inEnd), end: inEnd, col: texture(taxiTopperTexture(), mix(endUV, sideUV, step(end, side))).bias(cityUniforms.uMipBias).rgb };
   })() : null;
   const chmslMask = (rearGlass) => spec.barnDoors
     ? rrect(vec2(p.x, p.y.sub(spec.barnDoors[1] + 0.055)), vec2(0.16, 0.015), 0.005, fwXY)
@@ -2399,7 +2399,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       clamp(p.x.div(plateSignX).add(0.5), 0.02, 0.98),
       clamp(p.y.sub(plateCenterY).div(0.115).add(0.5), 0.06, 0.94).add(plateVariant).div(5.0)
     );
-    const plateCol = texture(carPlateTexture(), plateUV).rgb;
+    const plateCol = texture(carPlateTexture(), plateUV).bias(cityUniforms.uMipBias).rgb;
     const topperCol = topper ? vec3(topper.col).toVar() : null;
     // Badge lettering on the rear (the badge on this side of the car): read left to right from behind
     let badgeInk = float(0.0);
@@ -2416,7 +2416,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         clamp(p.y.sub(by).div(bh.mul(2.0)).add(0.5), 0.02, 0.98).add(float(BADGE_WORDS.length - 1).sub(row)).div(BADGE_WORDS.length)
       );
       const inBadge = step(abs(p.x.sub(bx)), bw).mul(step(abs(p.y.sub(by)), bh)).mul(step(p.z, rearZone));
-      badgeInk = texture(carBadgeTexture(), badgeUV).w.mul(inBadge);
+      badgeInk = texture(carBadgeTexture(), badgeUV).bias(cityUniforms.uMipBias).w.mul(inBadge);
     }
 
     If(isBody.greaterThan(0.5), () => {
