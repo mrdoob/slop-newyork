@@ -12,6 +12,7 @@ import * as THREE from 'three/webgpu';
 // 3. Splits the remaining large batches into cells for view-frustum culling, keeping their full draw distance.
 // 4. Puts what the pre-pass draws on a layer of its own, which far static meshes leave (updateSceneCulling): at street
 //    level most of the meshes in view are too far away to show in the ambient occlusion or a reflection.
+// It returns the static opaque meshes, for occlusion-culling.js.
 
 const SHADOW_PROXY_LAYER = 3;
 const PRE_PASS_LAYER = 4;
@@ -354,13 +355,17 @@ function setupSceneCulling(scene, roots, shadow = null) {
   scene.traverse((o) => {
     if (o.layers.isEnabled(0) && !prePassExcluded(o)) o.layers.enable(PRE_PASS_LAYER);
   });
-  const culledCloser = new Set();
-  for (const c of culled) if (c.d <= PRE_PASS_DISTANCE) culledCloser.add(c.mesh);
+  const reaches = new Map();
+  for (const c of culled) reaches.set(c.mesh, c);
   state.prePass = [];
+  const occludable = [];
   for (const root of roots) {
     root.traverse((o) => {
-      if (!isStaticMesh(o) || culledCloser.has(o) || Array.isArray(o.material) || o.material.transparent || o.material.depthWrite === false) return;
+      if (!isStaticMesh(o) || Array.isArray(o.material) || o.material.transparent || o.material.depthWrite === false) return;
       if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return; // refilled every frame
+      const c = reaches.get(o);
+      occludable.push({ mesh: o, reach: c ? Math.sqrt(c.maxDistSq) : Infinity });
+      if (c && c.d <= PRE_PASS_DISTANCE) return; // hidden before it would leave the pre-pass
       const bounds = o.isInstancedMesh ? o : o.geometry;
       if (!bounds.boundingSphere) bounds.computeBoundingSphere();
       const { center, radius } = bounds.boundingSphere.clone().applyMatrix4(o.matrixWorld);
@@ -368,6 +373,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
       state.prePass.push({ mesh: o, x: center.x, y: center.y, z: center.z, maxDistSq: reach * reach });
     });
   }
+  return occludable;
 }
 
 const state = { culled: [], prePass: [] };
