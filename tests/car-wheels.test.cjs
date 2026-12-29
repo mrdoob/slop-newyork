@@ -105,6 +105,7 @@ const tslStub = {
     return [s];
   }),
   abs: unary(Math.abs),
+  sign: unary(Math.sign),
   fract: unary((x) => x - Math.floor(x)),
   floor: unary(Math.floor),
   min: (a, b) => new TNode(() => broadcast(a, b, Math.min)),
@@ -134,7 +135,7 @@ const tslStub = {
   }),
   select: (c, a, b) => new TNode(() => (arr(c)[0] > 0 ? arr(a) : arr(b))),
   positionView: wrap([0, 0, -5]),
-  normalView: wrap([0, 0, 1]),
+  normalViewGeometry: wrap([0, 0, 1]),
   positionViewDirection: wrap([0, 0, 1]),
   uniform: (val) => wrap(val.isVector4 ? [val.x, val.y, val.z, val.w] : [val]),
   texture: () => {

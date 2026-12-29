@@ -37,6 +37,7 @@ function keyboardHarness(nyc = {}) {
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
+      './bicycle.js': {},
       './pedestrians.js': {},
       './vehicle-lights.js': {},
       './landmarks.js': {},

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn,
+  If,
   float,
   vec2,
   color,
@@ -17,6 +18,7 @@ import {
   fwidth,
   atan,
   round,
+  sqrt,
   dot,
   normalize,
   vec4,
@@ -32,6 +34,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
 import { part } from './vehicles.js';
+import { viewRayDerivatives, objectViewRay, throughGlass, COAT } from './cars.js';
 
 // The player's Manhattan sightseeing helicopter: a lofted fuselage with tube skids, rotors and its TSL material.
 
@@ -116,6 +119,19 @@ function heliAirfoilSection(xCenter, yCenter, zCenter, halfThickX, chordZ) {
   ];
 }
 
+// Rounds a lofted body off: two more stations between any two, on Catmull-Rom curves through them
+function refineStations(profile) {
+  const out = [];
+  for (let i = 0; i < profile.length - 1; i++) {
+    const [a, b, c, d] = [profile[Math.max(i - 1, 0)], profile[i], profile[i + 1], profile[Math.min(i + 2, profile.length - 1)]];
+    for (const t of [0, 1 / 3, 2 / 3]) {
+      out.push(b.map((v, k) => v + 0.5 * t * (c[k] - a[k] + t * (2 * a[k] - 5 * v + 4 * c[k] - d[k] + t * (3 * (v - c[k]) + d[k] - a[k])))));
+    }
+  }
+  out.push(profile[profile.length - 1]);
+  return out;
+}
+
 function buildHelicopterBodyGeometry() {
   const parts = [];
 
@@ -137,7 +153,7 @@ function buildHelicopterBodyGeometry() {
     [-5.85, 0.12, 1.43, 1.65, 0.35, 0.55]  // Tailboom tip cap
   ];
 
-  const fuselageSections = fuselageProfile.map((s) => heliFuselageSection(...s));
+  const fuselageSections = refineStations(fuselageProfile).map((s) => heliFuselageSection(...s));
   parts.push(part(new LoftGeometry(fuselageSections, { capStart: true, capEnd: true }), HELI_PARTS.FUSELAGE));
 
   // 2. Sculpted Twin-Turbine Upper Engine Cowling & Mast Doghouse (lofted from z = +0.55 to -2.25)
@@ -149,7 +165,7 @@ function buildHelicopterBodyGeometry() {
     [-1.85, 0.38, 1.76, 2.10, 0.78, 0.50],
     [-2.28, 0.20, 1.68, 1.82, 0.70, 0.50]
   ];
-  const cowlingSections = cowlingProfile.map((s) => heliFuselageSection(...s));
+  const cowlingSections = refineStations(cowlingProfile).map((s) => heliFuselageSection(...s));
   parts.push(part(new LoftGeometry(cowlingSections, { capStart: true, capEnd: true }), HELI_PARTS.COWLING));
 
   // Twin Canted Turbine Exhaust Nozzles tucked cleanly into rear of engine cowling
@@ -353,6 +369,63 @@ function createRotorDisc(spec) {
 let _heliLoftedMat = null;
 
 /**
+ * The cabin seen through the glass, ray traced in object space from the fragment `o` along `d`: a dark floor, daylight
+ * through the glass on the far side, the instrument panel, two rows of seats, the pilot & a passenger with headsets
+ */
+function helicopterCabin(o, d) {
+  const far = float(1e4);
+  const inv = vec3(1.0).div(d.add(step(0.0, d).mul(2.0).sub(1.0).mul(1e-5)));
+  const nearest = far.toVar();
+  // The shell: the glass is everything above the sills, but for the roof behind the pilots & the rear bulkhead
+  const lo = vec3(-1.1, 0.62, -0.8).sub(o).mul(inv);
+  const hi = vec3(1.1, 1.95, 2.5).sub(o).mul(inv);
+  const out = max(lo, hi);
+  const exit = o.add(d.mul(max(min(out.x, min(out.y, out.z)), 0.0)));
+  const open = smoothstep(0.98, 1.02, exit.y).mul(step(-0.75, exit.z)).mul(max(step(exit.y, 1.9), step(0.8, exit.z)));
+  const col = mix(vec3(0.025), throughGlass(d).mul(0.6), open).toVar();
+  const hit = (t, c) => {
+    const nearer = step(t, nearest);
+    nearest.assign(mix(nearest, t, nearer));
+    col.assign(mix(col, c, nearer));
+  };
+  const box = (x, y, z, hx, hy, hz) => {
+    const a = vec3(x - hx, y - hy, z - hz).sub(o).mul(inv);
+    const b = vec3(x + hx, y + hy, z + hz).sub(o).mul(inv);
+    const enter = min(a, b);
+    const leave = max(a, b);
+    const t0 = max(enter.x, max(enter.y, enter.z));
+    const t1 = min(leave.x, min(leave.y, leave.z));
+    return select(t0.lessThan(t1).and(t1.greaterThan(0.0)), max(t0, 0.0), far);
+  };
+  const ellipsoid = (x, y, z, rx, ry, rz) => {
+    const r = vec3(rx, ry, rz);
+    const oc = o.sub(vec3(x, y, z)).div(r);
+    const dd = d.div(r);
+    const a = dot(dd, dd);
+    const b = dot(oc, dd);
+    const disc = b.mul(b).sub(a.mul(dot(oc, oc).sub(1.0)));
+    const t = b.negate().sub(sqrt(max(disc, 0.0))).div(a);
+    return select(disc.greaterThan(0.0).and(t.greaterThan(0.0)), t, far);
+  };
+  hit(box(0, 0.95, 2.05, 0.5, 0.16, 0.14), vec3(0.012)); // instrument panel
+  for (const x of [-0.42, 0.42]) {
+    for (const z of [0.72, -0.4]) {
+      hit(box(x, 1.12, z, 0.23, 0.36, 0.05), vec3(0.035, 0.03, 0.026));
+      hit(box(x, 0.8, z + 0.25, 0.23, 0.06, 0.24), vec3(0.035, 0.03, 0.026));
+    }
+  }
+  const person = (x, z, shirt) => {
+    hit(ellipsoid(x, 1.05, z + 0.17, 0.22, 0.34, 0.13), color(shirt).mul(0.1));
+    hit(ellipsoid(x, 1.27, z + 0.17, 0.25, 0.1, 0.1), color(shirt).mul(0.12)); // shoulders
+    hit(ellipsoid(x, 1.5, z + 0.2, 0.08, 0.115, 0.1), color(0xb07a58).mul(0.2));
+    hit(ellipsoid(x, 1.56, z + 0.175, 0.1, 0.09, 0.1), vec3(0.01)); // headset & hair
+  };
+  person(0.42, 0.72, 0xe4e8ee); // the pilot in white
+  person(-0.42, -0.4, 0x35507a);
+  return col;
+}
+
+/**
  * Creates the TSL procedural material for the 3D Lofted Sightseeing Helicopter:
  * - Renders wrap-around panoramic windscreen, chin bubble windows, sightseeing cabin side windows,
  *   and overhead skylight glass using anti-aliased `roundedRect` SDFs with rubber seals & frame pillars.
@@ -434,7 +507,7 @@ function createLoftedHelicopterMaterial() {
       .mul(smoothstep(0.55, 0.62, p.y))
       .mul(smoothstep(1.75, 1.65, p.y));
 
-    const whitePaint = color(0xf4f7fb);
+    const whitePaint = color(0xf4f7fb).mul(0.7); // as far below its nominal white as the cars' (see whiteComp in cars.js)
     const navyPaint = color(0x132c58);
     const goldPaint = color(0xffbe28);
     const redPaint = color(0xd8222b);
@@ -445,7 +518,13 @@ function createLoftedHelicopterMaterial() {
       isRedPin
     ).mul(float(1.0).sub(panelLines.mul(0.45)));
 
-    const glassCol = mix(color(0x102234), color(0x1e3c58), clamp(n.y.mul(0.5).add(0.5), 0.0, 1.0));
+    // Tinted glass over the cabin, traced along the view ray where there is glass
+    const derivatives = viewRayDerivatives(p);
+    const cabin = vec3(0.0).toVar();
+    If(rawWindowMask.greaterThan(0.004), () => {
+      cabin.assign(helicopterCabin(p, objectViewRay(derivatives)));
+    });
+    const glassCol = cabin.mul(vec3(0.5, 0.58, 0.62));
     const fuselageCol = mix(mix(baseLivery, color(0x14181e), rawSealMask), glassCol, rawWindowMask);
 
     // 3. Engine Cowling: Aviation White with Dark Slatted Turbine Intake Grille
@@ -494,8 +573,10 @@ function createLoftedHelicopterMaterial() {
 
   mat.colorNode = evaluateHeliSurface();
 
-  mat.roughnessNode = mix(mix(float(0.20), float(0.05), rawWindowMask), float(0.55), max(isSkid, isRotor));
-  mat.metalnessNode = mix(mix(float(0.35), float(0.88), rawWindowMask), float(0.82), isExhaust);
+  // Paint & glass are clear coats (see FINISH in cars.js), the skids & blades matte, the exhausts scorched metal
+  const matte = max(isSkid, isRotor);
+  mat.roughnessNode = mix(mix(mix(float(0.1), float(0.04), rawWindowMask), float(0.55), matte), float(0.4), isExhaust);
+  mat.metalnessNode = mix(float(COAT).mul(float(1.0).sub(matte)), float(0.85), isExhaust);
 
   _heliLoftedMat = mat;
   return mat;

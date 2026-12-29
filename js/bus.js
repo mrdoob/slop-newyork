@@ -35,7 +35,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
 import { part, mirrorSection, roundedBox } from './vehicles.js';
-import { CAR_PARTS, buildBodyLoft, carBodyHalfWidthAt, viewRayDerivatives, objectViewRay, throughGlass } from './cars.js';
+import { CAR_PARTS, buildBodyLoft, carBodyHalfWidthAt, viewRayDerivatives, objectViewRay, throughGlass, COAT } from './cars.js';
 
 // A 40-ft low-floor MTA bus lofted with the car body machinery: rounded plan-view corners, a raked windshield, a
 // tight roof radius and arches over the wheels; bumpers, the folded front bike rack, stalk mirrors and the roof AC &
@@ -769,7 +769,7 @@ function createLoftedBusMaterial() {
   const legacyLivery = mix(mix(mtaWhite, color(0x0055b3), blueStripe), color(0x00a4e4), cyanRibbon);
 
   const skirt = covAt(0.415, p.y, invY);
-  const livery = mix(mix(modernLivery, legacyLivery, isLegacy), color(0x181c22), skirt).mul(shadeY);
+  const livery = mix(mix(modernLivery, legacyLivery, isLegacy), color(0x181c22), skirt).mul(shadeY).mul(0.82);
 
   // Front MTA circular badge, SBS front lettering band, wheelchair icon & front/rear NY license plates
   const dMta = length(vec2(p.x, p.y.sub(0.95)));
@@ -824,7 +824,7 @@ function createLoftedBusMaterial() {
   })();
   const fresnel = pow(float(1.0).sub(clamp(dot(normalView, positionViewDirection), 0.0, 1.0)), 3.2);
   const glassTransmit = vec3(0.38, 0.42, 0.43).mul(float(1.0).sub(fresnel.mul(0.85)));
-  const glassTint = saloon.xyz.mul(mix(float(0.85), float(0.5), saloon.w)).mul(glassTransmit);
+  const glassTint = saloon.xyz.mul(mix(float(0.55), float(0.4), saloon.w)).mul(glassTransmit);
 
   // Composite body surface
   let body = mix(livery, color(0x12161b), max(seal, max(archFlareMask, max(rearSeam, rearPlateRecess))));
@@ -850,14 +850,15 @@ function createLoftedBusMaterial() {
   mat.colorNode = col;
   mat.roughnessNode = mix(
     mix(
-      mix(float(0.16), float(0.06), max(glass, max(headLamp, rearLens))),
-      float(0.68),
+      mix(float(0.09), float(0.045), max(glass, max(headLamp, rearLens))),
+      float(0.6),
       max(isTrim, max(archFlareMask, seal.mul(one.sub(glass))))
     ),
     float(0.36),
     isPod
   );
-  mat.metalnessNode = mix(mix(float(0.24), mix(float(0.16), float(0.36), fresnel), glass), float(0.06), max(isTrim, isPod));
+  // (paint & glass are clear coats, see FINISH in cars.js; the matte trim mirrors nothing)
+  mat.metalnessNode = float(COAT).mul(one.sub(max(max(isTrim, isPod), max(archFlareMask, seal.mul(one.sub(glass))))));
 
   const brake = state.x;
   const blink = max(state.y.mul(step(0.0, p.x)), state.z.mul(step(p.x, 0.0)));

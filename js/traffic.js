@@ -24,6 +24,7 @@ import {
   createLoftedCarMaterial,
   carStyleCode,
   withCarSeed,
+  wheelStyleCode,
   buildLightbarGeometry,
   createLightbarMaterial
 } from './cars.js';
@@ -413,7 +414,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   // Per body kind: the full model (with separately instanced spinning wheels near the camera) and, beyond
-  // CAR_PROXY_DISTANCE, the ~250-triangle stand-in, plus the contact shadow's footprint (width, length, centre z).
+  // CAR_PROXY_DISTANCE, the ~500-triangle stand-in, plus the contact shadow's footprint (width, length, centre z).
   // Instance slots are handed out every frame to the cars the camera can see (or whose shadow it may see), see
   // renderCar(). Per-instance paint & lamp / livery state the car material reads: brake lights, left (+x) & right (-x)
   // turn signals, livery (1 = NYPD).
@@ -2156,7 +2157,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // =========================================================================
   // 7. RENDERING
   // =========================================================================
-  // Beyond CAR_PROXY_DISTANCE, cars use the ~250-triangle stand-in with built-in wheels instead of the full lofted
+  // Beyond CAR_PROXY_DISTANCE, cars use the ~500-triangle stand-in with built-in wheels instead of the full lofted
   // body + 4 separate wheel instances; vehicles outside the view frustum (with a margin for cast shadows and headlight
   // cones) are skipped altogether.
   const CAR_PROXY_DISTANCE = 90;
@@ -2176,6 +2177,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const forwardDist = (v.x - v.prevX) * sinY + (v.z - v.prevZ) * cosY;
     const rawStep = forwardDist / radius;
     v.wheelSpin = (v.wheelSpin + Math.sign(rawStep) * Math.min(Math.abs(rawStep), 0.48)) % (Math.PI * 2);
+    v.wheelStep = rawStep;
   }
 
   // 3D spinning alloy wheels & tires (left & right, front & rear), exact 1:1 ground rolling, steering front wheels.
@@ -2262,8 +2264,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     if (near) {
       const wi = wheelCars * 2;
       const ws = carWheelStyles.array;
-      if (ws[wi] !== c.style || ws[wi + 1] !== c.style) {
-        ws[wi] = ws[wi + 1] = c.style;
+      const wheelStyle = wheelStyleCode(c.style, c.wheelStep);
+      if (ws[wi] !== wheelStyle || ws[wi + 1] !== wheelStyle) {
+        ws[wi] = ws[wi + 1] = wheelStyle;
         dirtyWheelStyles = true;
       }
       placeWheels(c, wheelCars++, rotY, c.roll, spec.wheelRadius, spec.wheelX, spec.wheelZ, carWheelLeftInst, carWheelRightInst);
@@ -2571,13 +2574,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 // in a lane never changes and every car's leader is simply the next one (cyclically: cars dip below the deck at the
 // end of a lane as if into an underpass and come back up at its start; West St and the FDR's lanes are joined through
 // the Battery Park Underpass, lane points well below ground). Cars queue behind the player standing or
-// driving in their lane. Within HWY_NEAR_LOD m of the camera they use the full model with wheels and cast shadows,
-// up to HWY_MID_LOD m a wheel-less body, further out a coarse ~250-triangle lofted proxy; beyond HWY_FAR_CULL m (or well behind
-// the camera) they aren't drawn.
+// driving in their lane. Within HWY_NEAR_LOD m of the camera they use the full model and cast shadows, further out a
+// coarse lofted proxy (~500 triangles, wheels included); beyond HWY_FAR_CULL m (or well behind the camera) they aren't drawn.
 const HWY_DRIVER = { a: 1.6, b: 2.8, T: 1.3, s0: 3.0 };
 const HWY_CAR_LEN = 4.6;
-const HWY_NEAR_LOD = 170;
-const HWY_MID_LOD = 450;
+const HWY_NEAR_LOD = 120;
 const HWY_FAR_CULL = 1600;
 const HWY_RAMP = 32; // the dip at the lane ends: 2.4 m down over this many metres
 const HWY_BOX_RUN = 16; // lane segments per bounding box of the player test
@@ -2696,8 +2697,8 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
   for (const kind of KINDS) {
     const spec = BODY_SPECS[kind];
     const n = Math.max(1, counts[kind]);
-    meshes[kind] = [0, 1, 2].map((lod) => {
-      const geo = lod === 2 ? buildCarProxyGeometry(spec) : buildCarGeometry(spec, lod === 0);
+    meshes[kind] = [0, 1].map((lod) => {
+      const geo = lod === 1 ? buildCarProxyGeometry(spec) : buildCarGeometry(spec);
       geo.setAttribute('paintColor', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3));
       geo.setAttribute('carState', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
       const mesh = new THREE.InstancedMesh(geo, createLoftedCarMaterial(spec), n);
@@ -2943,7 +2944,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       const dy = y - cam.y;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > HWY_FAR_CULL * HWY_FAR_CULL) continue;
-      const lod = d2 < HWY_NEAR_LOD * HWY_NEAR_LOD ? 0 : d2 < HWY_MID_LOD * HWY_MID_LOD ? 1 : 2;
+      const lod = d2 < HWY_NEAR_LOD * HWY_NEAR_LOD ? 0 : 1;
       if (lod > 0 && dx * fwd.x + dz * fwd.z < -40) continue;
       if (y < -3.6) continue; // in the Battery Park Underpass, out of sight behind the portals' screens
       const slope = (b.y - a.y) / segLen + 2.4 * easeSlope(dip) * (c.u < toEnd ? 1 : -1);

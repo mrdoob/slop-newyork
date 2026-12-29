@@ -7,7 +7,7 @@ import {
   blockAt,
   streetZ
 } from './city-config.js';
-import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
+import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
 import {
   BODY_SPECS,
   buildCarGeometry,
@@ -17,6 +17,13 @@ import {
   createCarWheelMaterial,
   createLoftedCarMaterial
 } from './cars.js';
+import {
+  buildBicycleFrameGeometry,
+  buildBicycleWheelGeometry,
+  buildBicycleCrankGeometry,
+  buildBicyclePedalGeometry,
+  createBicycleMaterial
+} from './bicycle.js';
 import {
   buildHelicopterBodyGeometry,
   buildHelicopterMainRotorGeometry,
@@ -625,6 +632,7 @@ class ThirdPersonControllerManager {
       carState,
       headLights,
       wheels,
+      wheelBlur: taxiWheelMat.userData.wheelBlur,
       position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
       prevX: 3.6,
       prevZ: SPAWN_Z + 12,
@@ -656,20 +664,6 @@ class ThirdPersonControllerManager {
     const leanPivot = new THREE.Group();
     root.add(leanPivot);
 
-    const frameMat = createCarPaintMaterial(0x0078e8);
-    const tireMat = new THREE.MeshStandardNodeMaterial({
-      color: 0x181a1e,
-      roughness: 0.60
-    });
-    const chromeMat = new THREE.MeshStandardNodeMaterial({
-      color: 0xe0e8f0,
-      roughness: 0.16,
-      metalness: 0.78
-    });
-    const shortsMat = new THREE.MeshStandardNodeMaterial({
-      color: 0x1c2028,
-      roughness: 0.55
-    });
     const helmetMat = new THREE.MeshStandardNodeMaterial({
       color: 0xf4f7fb,
       emissive: 0x181c22,
@@ -677,61 +671,7 @@ class ThirdPersonControllerManager {
       metalness: 0.25
     });
 
-    const wheelTorusGeo = new THREE.TorusGeometry(0.35, 0.038, 12, 24);
-    wheelTorusGeo.rotateY(Math.PI * 0.5);
-    const rimTorusGeo = new THREE.TorusGeometry(0.31, 0.018, 8, 24);
-    rimTorusGeo.rotateY(Math.PI * 0.5);
-
-    const frontWheel = new THREE.Mesh(wheelTorusGeo, tireMat);
-    frontWheel.add(new THREE.Mesh(rimTorusGeo, chromeMat));
-    frontWheel.position.set(0, 0.38, 0.58);
-    leanPivot.add(frontWheel);
-
-    const rearWheel = new THREE.Mesh(wheelTorusGeo, tireMat);
-    rearWheel.add(new THREE.Mesh(rimTorusGeo, chromeMat));
-    rearWheel.position.set(0, 0.38, -0.58);
-    leanPivot.add(rearWheel);
-
-    // Rear red LED safety strobe on seatpost
-    const tailLed = new THREE.Mesh(
-      new THREE.SphereGeometry(0.032, 8, 8),
-      new THREE.MeshBasicNodeMaterial({ color: 0xff1e26 })
-    );
-    tailLed.position.set(0, 0.86, -0.32);
-    leanPivot.add(tailLed);
-
-    const topTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 10), frameMat);
-    topTube.rotation.x = Math.PI * 0.46;
-    topTube.position.set(0, 0.78, 0.04);
-    leanPivot.add(topTube);
-
-    const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.78, 10), frameMat);
-    downTube.rotation.x = Math.PI * 0.28;
-    downTube.position.set(0, 0.58, 0.16);
-    leanPivot.add(downTube);
-
-    const seatTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.64, 10), frameMat);
-    seatTube.rotation.x = -0.22;
-    seatTube.position.set(0, 0.66, -0.22);
-    leanPivot.add(seatTube);
-
-    const saddle = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.16, 8, 10), shortsMat);
-    saddle.rotation.x = Math.PI * 0.5;
-    saddle.scale.set(1.15, 1.0, 0.55);
-    saddle.position.set(0, 0.96, -0.28);
-    leanPivot.add(saddle);
-
-    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.016, 0.68, 10), chromeMat);
-    fork.rotation.x = -0.24;
-    fork.position.set(0, 0.68, 0.48);
-    leanPivot.add(fork);
-
-    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.48, 10), chromeMat);
-    handlebar.rotation.z = Math.PI * 0.5;
-    handlebar.position.set(0, 0.98, 0.40);
-    leanPivot.add(handlebar);
-
-    // Pedal cranks at the bottom bracket (they turn with the pedal phase, the pedals stay level)
+    // Where the rider sits, holds on & pedals
     const bikeFrame = {
       seat: new THREE.Vector3(0, 0.98, -0.28),
       bars: new THREE.Vector3(0, 0.98, 0.4),
@@ -739,22 +679,27 @@ class ThirdPersonControllerManager {
       bracket: new THREE.Vector3(0, 0.34, -0.145),
       crankLength: 0.17
     };
-    const crankPivot = new THREE.Group();
+    const bikeMat = createBicycleMaterial();
+    leanPivot.add(new THREE.Mesh(buildBicycleFrameGeometry(bikeFrame), bikeMat));
+
+    const wheelGeo = buildBicycleWheelGeometry();
+    const [frontWheel, rearWheel] = [0.58, -0.58].map((z) => {
+      const wheel = new THREE.Mesh(wheelGeo, bikeMat);
+      wheel.position.set(0, 0.38, z);
+      leanPivot.add(wheel);
+      return wheel;
+    });
+
+    // Cranks at the bottom bracket (they turn with the pedal phase, the pedals stay level)
+    const crankPivot = new THREE.Mesh(buildBicycleCrankGeometry(bikeFrame.crankLength), bikeMat);
     crankPivot.position.copy(bikeFrame.bracket);
-    const crankGeo = new THREE.BoxGeometry(0.016, bikeFrame.crankLength, 0.03).translate(0, -bikeFrame.crankLength / 2, 0);
-    const pedalGeo = new THREE.BoxGeometry(0.09, 0.018, 0.07);
-    const pedals = [];
-    for (const side of [1, -1]) {
-      const arm = new THREE.Group();
-      arm.rotation.x = side > 0 ? 0 : Math.PI;
-      const crank = new THREE.Mesh(crankGeo, chromeMat);
-      crank.position.x = side * 0.065;
-      const pedal = new THREE.Mesh(pedalGeo, tireMat);
-      pedal.position.set(side * 0.1, -bikeFrame.crankLength, 0);
-      arm.add(crank, pedal);
-      crankPivot.add(arm);
-      pedals.push(pedal);
-    }
+    const pedalGeo = buildBicyclePedalGeometry();
+    const pedals = [1, -1].map((side) => {
+      const pedal = new THREE.Mesh(pedalGeo, bikeMat);
+      pedal.position.set(side * 0.1, -side * bikeFrame.crankLength, 0);
+      crankPivot.add(pedal);
+      return pedal;
+    });
     leanPivot.add(crankPivot);
 
     // Skinned rider (see pedestrians.js), posed every frame with its hands on the grips and feet on the pedals; the
@@ -1401,6 +1346,7 @@ class ThirdPersonControllerManager {
         w.steerPivot.rotation.y = c.steerAngle;
       }
     }
+    if (c.wheelBlur) c.wheelBlur.value = Math.abs(wheelStep);
   }
 
   // The car's wheels follow the ground, each up and down curbs by itself (as fast as a tire rolls over an edge), and
