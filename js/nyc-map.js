@@ -23,47 +23,42 @@ import {
   ELLIS_ISLAND_POLYGON,
   MILL_ROCK_POLYGON,
   EAST_RIVER_BRIDGES,
-  OUTER_BRIDGES,
-  getLocationLabel,
-  isTypingInField
+  OUTER_BRIDGES
 } from './city-config.js';
 
-// Minimap and full-screen map drawn from the same geography and building footprints as the 3D city.
-// World frame: 1 unit = 1 m, x = Manhattan-grid east, z = grid south. Both maps face grid north,
+// The menu's map, drawn from the same geography and building footprints as the 3D city.
+// World frame: 1 unit = 1 m, x = Manhattan-grid east, z = grid south. The map faces grid north,
 // about 29 degrees east of true north.
 
-const FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const FONT = '"Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const MIN_ZOOM = 0.015; // full map, pixels per metre: the whole harbour, Staten Island to the Bronx
 const MAX_ZOOM = 3.0; // single lots
-const RADAR_SCALE = 0.32; // radar pixels per metre on the ground (zooms out with altitude)
-const GRID_BEARING = (GEO.frame && GEO.frame.bearingDeg) || 29.02; // Manhattan's grid north, degrees east of true north
 
-// Map palette, shared by the radar & the atlas (in step with css/style.css): graphite ground with the streets a shade
-// lighter than the blocks they run between, muted parks & water; a taxi-yellow GPS route, white landmarks & player,
-// cyan search hits and amber highways
+// Map palette (in step with css/style.css): light streets between near-black blocks, muted parks & water, a taxi-yellow
+// route and white landmarks & player
 const MAP = {
-  water: '#0a1118',
-  land: '#151a20',
+  water: '#1b2f3d',
+  land: '#14171b',
   landEdge: '#252c35',
-  islands: '#162019',
+  islands: '#17211a',
   islandsEdge: '#26392c',
   piers: '#283039',
-  streets: '#363f4b', // Manhattan inside its bulkhead line: the roadway left between the blocks
-  shore: '#4f5b6b',
-  park: '#19301f',
-  parkEdge: '#24432f',
-  block: '#1c2128',
-  blockEdge: '#272e37',
-  lawn: '#1e3a26',
-  drive: '#2c4033',
-  transverse: '#22332a',
-  pond: '#0f2535',
-  pondEdge: '#1d3d54',
-  buildings: ['#242a32', '#2b323c', '#343c48'],
-  buildingEdge: '#171b21',
-  landmarkFill: 'rgba(255, 255, 255, 0.06)',
-  landmarkEdge: 'rgba(255, 255, 255, 0.38)',
-  mainRoads: '#3a434f',
+  streets: '#79838f', // Manhattan inside its bulkhead line: the roadway left between the blocks
+  shore: '#8f99a5',
+  park: '#2c4a34',
+  parkEdge: '#35593f',
+  block: '#1a1e23',
+  blockEdge: '#1a1e23',
+  lawn: '#335640',
+  drive: '#5b7862',
+  transverse: '#4a6552',
+  pond: '#1b2f3d',
+  pondEdge: '#2a4759',
+  buildings: ['#20252b', '#262c33', '#2d343d'],
+  buildingEdge: '#1a1e23',
+  landmarkFill: 'rgba(255, 255, 255, 0.12)',
+  landmarkEdge: 'rgba(255, 255, 255, 0.3)',
+  mainRoads: '#a9b2bc',
   highway: '#b27a35',
   bridge: '#c08a3e',
   route: '#ffc21a',
@@ -407,44 +402,28 @@ function drawRoute(ctx, x0, y0, x1, y1, width) {
   ctx.stroke();
 }
 
-// Waypoint: a taxi-yellow target
-function drawWaypoint(ctx, x, y, r) {
-  ctx.fillStyle = MAP.halo;
-  ctx.beginPath();
-  ctx.arc(x, y, r + 2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = MAP.route;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = MAP.halo;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.38, 0, Math.PI * 2);
-  ctx.fill();
+// Landmarks and the destination: a diamond, like their marks on the compass
+function drawDiamond(ctx, x, y, r, color) {
+  for (const [size, fill] of [[r + 3, MAP.halo], [r, color]]) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(x, y - size);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x - size, y);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
 const overlaps = (boxes, b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
 
 class NYCMapSystem {
-  constructor({ controllerManager, cameraSystem, allBlocks = [], onTeleport, onToggle }) {
+  constructor({ controllerManager, allBlocks = [], onSelect, onToggle }) {
     this.controllerManager = controllerManager;
-    this.cameraSystem = cameraSystem;
     this.allBlocks = allBlocks;
-    this.onTeleport = onTeleport;
+    this.onSelect = onSelect;
     this.onToggle = onToggle;
-
-    this.miniCanvas = document.getElementById('minimap-canvas');
-    this.miniCtx = this.miniCanvas ? this.miniCanvas.getContext('2d') : null;
-    this.elMiniStreet = document.getElementById('minimap-street-label');
-    this.miniStreetText = '';
-    this.miniScale = RADAR_SCALE;
-    this.miniCache = null; // { canvas, cx, cz, s, version }: the radar's ground layers, twice the radar's size
-    const elCounts = document.getElementById('fullmap-counts');
-    if (elCounts) elCounts.textContent = `${ROAD_NAME_COUNT} streets · ${BLOCKS.length.toLocaleString('en-US')} blocks`;
-
-    // The map is drawn grid north up; the compass needle points to true north, 29° to its left
-    const needle = document.getElementById('map-compass-needle');
-    if (needle) needle.setAttribute('transform', `rotate(${-GRID_BEARING} 22 22)`);
 
     this.modal = document.getElementById('fullmap-modal');
     this.fullCanvas = document.getElementById('fullmap-canvas');
@@ -453,10 +432,8 @@ class NYCMapSystem {
     this.fullDpr = 1;
     this.fullStatic = null; // the full map's ground layers & labels for the current view
     this.fullStaticKey = '';
-    this.elHoverInfo = document.getElementById('fullmap-hover-info');
-    this.elPlayerInfo = document.getElementById('fullmap-player-info');
     this.elSearchInput = document.getElementById('fullmap-search');
-    if (this.elSearchInput) this.elSearchInput.placeholder = `Search ${ROAD_NAME_COUNT} streets & landmarks…`;
+    if (this.elSearchInput) this.elSearchInput.placeholder = `Search ${ROAD_NAME_COUNT} streets`;
 
     this.isFullMapOpen = false;
     // Full map viewport state (world metres; zoom in CSS pixels per metre)
@@ -473,13 +450,12 @@ class NYCMapSystem {
     this.textWidths = new Map();
     // Start with a waypoint at Times Square / Broadway.
     const ts = NYC_LANDMARKS.find((l) => l.id === 'timessquare') || { x: 0, z: 0 };
-    this.waypoint = { x: ts.x, z: ts.z, name: 'Times Square & 42nd St' };
+    this.waypoint = { x: ts.x, z: ts.z, name: 'Times Square' };
 
     // Street names measured before the web font arrived would be spaced for the fallback font: measure & draw again
     if (document.fonts) {
       document.fonts.ready.then(() => {
         this.textWidths.clear();
-        this.miniCache = null;
         this.fullStaticKey = '';
       });
     }
@@ -488,19 +464,10 @@ class NYCMapSystem {
   }
 
   initEvents() {
-    const closeBtn = document.getElementById('close-fullmap-btn');
-    const miniCard = document.getElementById('minimap-card');
     const zoomInBtn = document.getElementById('map-zoom-in');
     const zoomOutBtn = document.getElementById('map-zoom-out');
     const centerPlayerBtn = document.getElementById('map-center-player');
     const fullIslandBtn = document.getElementById('map-view-all');
-
-    if (miniCard) {
-      miniCard.addEventListener('click', () => this.toggleFullMap(true));
-    }
-    if (closeBtn) {
-      closeBtn.addEventListener('click', () => this.toggleFullMap(false));
-    }
 
     if (zoomInBtn) {
       zoomInBtn.addEventListener('click', () => {
@@ -539,14 +506,6 @@ class NYCMapSystem {
       this.elSearchInput.addEventListener('input', () => this.search(this.elSearchInput.value));
     }
 
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && this.isFullMapOpen) {
-        this.toggleFullMap(false);
-      } else if (e.code === 'KeyM' && !isTypingInField(e)) {
-        this.toggleFullMap(!this.isFullMapOpen);
-      }
-    });
-
     if (this.fullCanvas) {
       this.fullCanvas.style.touchAction = 'none';
       this.fullCanvas.addEventListener('pointerdown', (e) => {
@@ -563,29 +522,14 @@ class NYCMapSystem {
       });
 
       this.fullCanvas.addEventListener('pointermove', (e) => {
-        if (!this.isFullMapOpen || !this.fullCanvas) return;
-        if (this.isPanning ? e.pointerId !== this.panPointerId : e.pointerType !== 'mouse') return;
-        const rect = this.fullCanvas.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-
-        if (this.isPanning) {
-          e.preventDefault();
-          const dx = e.clientX - this.panStart.x;
-          const dy = e.clientY - this.panStart.y;
-          if (Math.hypot(dx, dy) > 5) this.dragMoved = true;
-          this.viewCenterX = this.panStart.cx - dx / this.viewZoom;
-          this.viewCenterZ = this.panStart.cz - dy / this.viewZoom;
-          this.renderFullMap();
-          return;
-        }
-
-        if (mx >= 0 && mx <= rect.width && my >= 0 && my <= rect.height) {
-          const wPos = this.screenToWorld(mx, my, rect.width, rect.height);
-          if (this.elHoverInfo) {
-            this.elHoverInfo.textContent = `${getLocationLabel(wPos.x, wPos.z)} · Click to teleport here`;
-          }
-        }
+        if (!this.isPanning || e.pointerId !== this.panPointerId) return;
+        e.preventDefault();
+        const dx = e.clientX - this.panStart.x;
+        const dy = e.clientY - this.panStart.y;
+        if (Math.hypot(dx, dy) > 5) this.dragMoved = true;
+        this.viewCenterX = this.panStart.cx - dx / this.viewZoom;
+        this.viewCenterZ = this.panStart.cz - dy / this.viewZoom;
+        this.renderFullMap();
       });
 
       this.fullCanvas.addEventListener('pointerup', (e) => {
@@ -597,15 +541,15 @@ class NYCMapSystem {
           const mx = e.clientX - rect.left;
           const my = e.clientY - rect.top;
           if (mx >= 0 && mx <= rect.width && my >= 0 && my <= rect.height) {
-            const wPos = this.clampToManhattan(this.screenToWorld(mx, my, rect.width, rect.height));
-            this.waypoint = {
-              x: wPos.x,
-              z: wPos.z,
-              name: getLocationLabel(wPos.x, wPos.z)
-            };
-            if (this.onTeleport) {
-              this.onTeleport(wPos.x, wPos.z);
-            }
+            // On (or within a finger's width of) a landmark's mark, the landmark itself
+            const at = this.screenToWorld(mx, my, rect.width, rect.height);
+            const reach = 18 / this.viewZoom;
+            const landmark = NYC_LANDMARKS
+              .map((l) => ({ l, d: Math.hypot(l.x - at.x, l.z - at.z) }))
+              .filter(({ d }) => d < reach)
+              .sort((a, b) => a.d - b.d)[0]?.l || null;
+            const p = landmark || this.clampToManhattan(at);
+            if (this.onSelect) this.onSelect({ x: p.x, z: p.z, landmark });
             this.renderFullMap();
           }
         }
@@ -690,16 +634,18 @@ class NYCMapSystem {
     if (!this.modal) return;
     this.modal.classList.toggle('hidden', !this.isFullMapOpen);
     if (this.isFullMapOpen) {
-      // the HUD's popovers live in the top layer, above the map
-      for (const pop of document.querySelectorAll('.popover[popover]')) {
-        if (typeof pop.hidePopover === 'function' && pop.matches(':popover-open')) pop.hidePopover();
-      }
       const ent = this.controllerManager.getActiveEntity();
       this.viewCenterX = ent.position.x;
       this.viewCenterZ = ent.position.z;
       this.resizeFullCanvas();
       this.renderFullMap();
     }
+  }
+
+  centerOn(x, z) {
+    this.viewCenterX = x;
+    this.viewCenterZ = z;
+    this.renderFullMap();
   }
 
   resizeFullCanvas() {
@@ -727,7 +673,7 @@ class NYCMapSystem {
     };
   }
 
-  // Teleports land on Manhattan: inside the island's extent at that latitude
+  // Destinations are on Manhattan: inside the island's extent at that latitude
   clampToManhattan(p) {
     const z = Math.max(ISLAND_BOUNDS.minZ + 25, Math.min(ISLAND_BOUNDS.maxZ - 25, p.z));
     const shore = getIslandBoundsAtZ(z);
@@ -748,7 +694,7 @@ class NYCMapSystem {
    * The ground: land & water, Manhattan with its piers, parkland, blocks, Central Park, building footprints, landmark
    * lots, the main streets at low zoom, shore highways, bridges and the search highlight (world transform of view v)
    */
-  drawWorld(ctx, v, isMinimap) {
+  drawWorld(ctx, v) {
     const L = mapLayers();
     const s = v.s;
     const px = (n) => n / s; // screen pixels -> metres (line widths)
@@ -762,13 +708,11 @@ class NYCMapSystem {
     ctx.fill(L.land);
     ctx.fillStyle = MAP.islands;
     ctx.fill(L.islands);
-    if (!isMinimap) {
-      ctx.lineWidth = px(1.4);
-      ctx.strokeStyle = MAP.landEdge;
-      ctx.stroke(L.land);
-      ctx.strokeStyle = MAP.islandsEdge;
-      ctx.stroke(L.islands);
-    }
+    ctx.lineWidth = px(1.4);
+    ctx.strokeStyle = MAP.landEdge;
+    ctx.stroke(L.land);
+    ctx.strokeStyle = MAP.islandsEdge;
+    ctx.stroke(L.islands);
 
     // 2. Piers, then Manhattan (roadway deck colour: the streets are the gaps between the blocks) in its bulkhead line
     ctx.fillStyle = MAP.piers;
@@ -776,7 +720,7 @@ class NYCMapSystem {
     ctx.fillStyle = MAP.streets;
     ctx.fill(L.manhattan);
     ctx.strokeStyle = MAP.shore;
-    ctx.lineWidth = px(isMinimap ? 1.6 : 2.0);
+    ctx.lineWidth = px(2.0);
     ctx.stroke(L.manhattan);
 
     // 3. Parkland, blocks (curb islands) and park blocks
@@ -850,7 +794,7 @@ class NYCMapSystem {
 
     // 8. Shore highways
     ctx.strokeStyle = MAP.highway;
-    ctx.lineWidth = Math.max(px(isMinimap ? 2.4 : 1.6), 14);
+    ctx.lineWidth = Math.max(px(1.6), 14);
     ctx.stroke(L.highways);
 
     // 9. Bridges
@@ -863,7 +807,7 @@ class NYCMapSystem {
     ctx.lineCap = 'round';
 
     // 10. Search highlight: every stretch of the matching streets
-    if (this.searchPath && !isMinimap) {
+    if (this.searchPath) {
       ctx.strokeStyle = MAP.search;
       ctx.lineWidth = Math.max(px(3), 9);
       ctx.stroke(this.searchPath);
@@ -935,154 +879,9 @@ class NYCMapSystem {
   }
 
   update() {
-    // The full map covers the whole screen, radar included
-    if (this.isFullMapOpen) {
-      this.renderFullMap();
-    } else {
-      this.renderMinimap();
-    }
+    if (this.isFullMapOpen) this.renderFullMap();
   }
 
-  // =========================================================================
-  // 1. LIVE MINIMAP (BOTTOM-LEFT HUD)
-  // =========================================================================
-  renderMinimap() {
-    if (!this.miniCtx || !this.miniCanvas) return;
-    // Nothing to draw while the radar is hidden (narrow screens, clean view)
-    if (!this.miniCanvas.offsetParent || document.body.classList.contains('hud-minimized')) return;
-    const ctx = this.miniCtx;
-    // Radar size in CSS pixels, backed at the device pixel ratio (crisp street names on HiDPI screens)
-    const w = this.miniCanvas.clientWidth;
-    const h = this.miniCanvas.clientHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const bw = Math.round(w * dpr);
-    const bh = Math.round(h * dpr);
-    if (this.miniCanvas.width !== bw || this.miniCanvas.height !== bh) {
-      this.miniCanvas.width = bw;
-      this.miniCanvas.height = bh;
-      this.miniCache = null;
-    }
-
-    const ent = this.controllerManager.getActiveEntity();
-    const px = ent.position.x;
-    const pz = ent.position.z;
-    // Ground-level radar shows ~800 m of the city; it zooms out as the camera climbs (helicopter)
-    const target = Math.max(0.05, RADAR_SCALE / (1 + Math.max(0, ent.position.y - 25) / 180));
-    this.miniScale += (target - this.miniScale) * 0.08;
-    const scale = this.miniScale;
-
-    if (this.elMiniStreet) {
-      const label = getLocationLabel(px, pz);
-      if (label !== this.miniStreetText) {
-        this.miniStreetText = label;
-        this.elMiniStreet.textContent = label;
-      }
-    }
-
-    // Ground layers & street names come from a cached render twice the radar's size, redrawn when the player nears its
-    // edge or the zoom drifts (or the buildings arrive)
-    const fp = footprintLayers(this.allBlocks);
-    const version = fp ? fp.version : 0;
-    let c = this.miniCache;
-    const look = this.cameraSystem.currentLookAt, eye = this.cameraSystem.currentPos;
-    const camAngle = Math.atan2(look.x - eye.x, look.z - eye.z);
-    const heading = ent.heading;
-    const wp = this.waypoint;
-    if (!c || c.version !== version || Math.abs(scale / c.s - 1) > 0.12 ||
-      Math.abs(px - c.cx) > w / c.s - w / (2 * scale) - 8 / scale ||
-      Math.abs(pz - c.cz) > h / c.s - h / (2 * scale) - 8 / scale) {
-      this.miniDrawn = null;
-      if (!c) {
-        c = this.miniCache = { canvas: document.createElement('canvas') };
-        c.canvas.width = bw * 2;
-        c.canvas.height = bh * 2;
-        c.ctx = c.canvas.getContext('2d');
-      }
-      c.cx = px;
-      c.cz = pz;
-      c.s = scale;
-      c.version = version;
-      c.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      c.ctx.fillStyle = MAP.water;
-      c.ctx.fillRect(0, 0, bw * 2, bh * 2);
-      const cv = new MapView(px, pz, scale, w * 2, h * 2, dpr);
-      this.drawWorld(c.ctx, cv, true);
-      cv.screen(c.ctx);
-      this.drawRoadLabels(c.ctx, cv, { fontPx: 9.5, maxLabels: 28, sameNameGap: 180 });
-    }
-
-    // Nothing moved on the radar by a visible amount since the last frame drawn
-    const d = this.miniDrawn;
-    if (d && d.bw === bw && d.bh === bh && d.wp === wp && (!wp || (d.wx === wp.x && d.wz === wp.z)) &&
-      Math.abs(px - d.px) * scale < 0.05 && Math.abs(pz - d.pz) * scale < 0.05 && Math.abs(scale / d.scale - 1) < 1e-4 &&
-      Math.abs(camAngle - d.camAngle) < 0.002 && Math.abs(heading - d.heading) < 0.002) return;
-    this.miniDrawn = { bw, bh, wp, wx: wp && wp.x, wz: wp && wp.z, px, pz, scale, camAngle, heading };
-
-    const v = new MapView(px, pz, scale, w, h, dpr);
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = MAP.water;
-    ctx.fillRect(0, 0, bw, bh);
-    const k = scale / c.s;
-    ctx.drawImage(c.canvas, dpr * ((c.cx - w / c.s - px) * scale + w * 0.5), dpr * ((c.cz - h / c.s - pz) * scale + h * 0.5),
-      dpr * w * 2 * k, dpr * h * 2 * k);
-
-    v.screen(ctx);
-    const toX = (wx) => v.toX(wx);
-    const toY = (wz) => v.toY(wz);
-
-    // GPS route to the active waypoint
-    if (wp) {
-      const wx = toX(wp.x);
-      const wy = toY(wp.z);
-      drawRoute(ctx, 0, 0, wx, wy, 3);
-      drawWaypoint(ctx, wx, wy, 4.5);
-    }
-
-    // Landmark blips
-    for (const lm of NYC_LANDMARKS) {
-      const lx = toX(lm.x);
-      const ly = toY(lm.z);
-      if (Math.abs(lx) < w * 0.48 && Math.abs(ly) < h * 0.48) {
-        ctx.fillStyle = MAP.halo;
-        ctx.beginPath();
-        ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Camera FOV Cone & Player Arrow at center (0, 0)
-    ctx.save();
-    ctx.rotate(-camAngle + Math.PI);
-    if (!this.miniCone) {
-      this.miniCone = ctx.createRadialGradient(0, 0, 2, 0, 0, 58);
-      this.miniCone.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
-      this.miniCone.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
-    }
-    ctx.fillStyle = this.miniCone;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 58, -Math.PI * 0.72, -Math.PI * 0.28);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // Player heading arrow
-    ctx.save();
-    ctx.rotate(-heading + Math.PI);
-    drawPlayerArrow(ctx, -9, 6.5, 7);
-    ctx.restore();
-
-    ctx.restore();
-  }
-
-  // =========================================================================
-  // 2. FULL NEW YORK CITY INTERACTIVE STREET MAP MODAL ([M])
-  // =========================================================================
   renderFullMap() {
     if (!this.fullCtx || !this.fullCanvas || !this.isFullMapOpen) return;
     const ctx = this.fullCtx;
@@ -1091,14 +890,6 @@ class NYCMapSystem {
     const v = new MapView(this.viewCenterX, this.viewCenterZ, this.viewZoom, w, h, dpr);
 
     const ent = this.controllerManager.getActiveEntity();
-    if (this.elPlayerInfo) {
-      const text = `You are at ${getLocationLabel(ent.position.x, ent.position.z)}`;
-      if (text !== this.playerInfoText) {
-        this.playerInfoText = text;
-        this.elPlayerInfo.textContent = text;
-      }
-    }
-
     // Ground layers, names & landmark pins: re-rendered only when the view, the search or the buildings change
     const fp = footprintLayers(this.allBlocks);
     const key = `${v.cx}|${v.cz}|${v.s}|${this.fullCanvas.width}|${this.fullCanvas.height}|${this.searchHighlight}|${fp ? fp.version : 0}`;
@@ -1125,7 +916,7 @@ class NYCMapSystem {
       const wx = toX(this.waypoint.x);
       const wy = toY(this.waypoint.z);
       drawRoute(ctx, toX(ent.position.x), toY(ent.position.z), wx, wy, 4);
-      drawWaypoint(ctx, wx, wy, 7);
+      drawDiamond(ctx, wx, wy, 8, MAP.route);
     }
 
     // Live Player Blip & Heading Arrow, with a slow pulse to find it at a glance
@@ -1159,14 +950,14 @@ class NYCMapSystem {
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
     // 2. The ground: boroughs, islands, Manhattan's blocks, parks, footprints, highways & bridges
-    this.drawWorld(ctx, v, false);
+    this.drawWorld(ctx, v);
 
     v.screen(ctx);
     const toX = (wx) => v.toX(wx);
     const toY = (wz) => v.toY(wz);
 
     // 3. Iconic Landmark Pins & Collision-Free Labels (placed first: their boxes keep the other names clear)
-    ctx.font = `700 11px ${FONT}`;
+    ctx.font = `700 14px ${FONT}`;
     const placed = [];
     const pins = [];
     for (const lm of NYC_LANDMARKS) {
@@ -1174,7 +965,7 @@ class NYCMapSystem {
       const ly = toY(lm.z);
       if (Math.abs(lx) > w * 0.48 || Math.abs(ly) > h * 0.48) continue;
       const labelW = this.textWidth(ctx, lm.short) + 6;
-      const box = [lx + 6, ly - 8, lx + 8 + labelW, ly + 7];
+      const box = [lx + 8, ly - 9, lx + 11 + labelW, ly + 9];
       const showLabel = !overlaps(placed, box);
       placed.push([lx - 6, ly - 6, lx + 6, ly + 6]);
       if (showLabel) placed.push(box);
@@ -1192,15 +983,15 @@ class NYCMapSystem {
       const dy = toY(z);
       if (Math.abs(dx) > w * 0.47 || Math.abs(dy) > h * 0.47) continue;
       if (kind === 0) {
-        ctx.font = `700 15px ${FONT}`;
+        ctx.font = `700 17px ${FONT}`;
         ctx.fillStyle = 'rgba(168, 178, 192, 0.5)';
         if (tracking) ctx.letterSpacing = '3px';
       } else if (kind === 1) {
-        ctx.font = `italic 500 12px ${FONT}`;
+        ctx.font = `italic 500 14px ${FONT}`;
         ctx.fillStyle = 'rgba(112, 168, 214, 0.55)';
         if (tracking) ctx.letterSpacing = '1.5px';
       } else {
-        ctx.font = `700 10.5px ${FONT}`;
+        ctx.font = `700 12.5px ${FONT}`;
         ctx.fillStyle = 'rgba(168, 178, 192, 0.46)';
         if (tracking) ctx.letterSpacing = '1.8px';
       }
@@ -1214,62 +1005,22 @@ class NYCMapSystem {
     ctx.textBaseline = 'alphabetic';
 
     // 5. Street & Avenue names along their real course (collision-free at all zoom levels)
-    const fontPx = Math.max(9, Math.min(12, Math.round(9.5 * Math.sqrt(Math.max(s, 0.4)))));
+    const fontPx = Math.max(12, Math.min(15, Math.round(12 * Math.sqrt(Math.max(s, 0.4)))));
     this.drawRoadLabels(ctx, v, { fontPx, maxLabels: 420, sameNameGap: 300, placed, majorOnly: s < 0.3 });
 
-    ctx.font = `700 11px ${FONT}`;
+    ctx.font = `700 14px ${FONT}`;
     ctx.textAlign = 'left';
     for (const { lm, lx, ly, showLabel } of pins) {
-      ctx.fillStyle = MAP.halo;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 4.2, 0, Math.PI * 2);
-      ctx.fill();
+      drawDiamond(ctx, lx, ly, 6, '#ffffff');
       if (showLabel) {
         ctx.lineWidth = 3;
         ctx.strokeStyle = MAP.halo;
-        ctx.strokeText(lm.short, lx + 9, ly + 4);
+        ctx.strokeText(lm.short, lx + 12, ly + 5);
         ctx.fillStyle = '#ffffff';
-        ctx.fillText(lm.short, lx + 9, ly + 4);
+        ctx.fillText(lm.short, lx + 12, ly + 5);
       }
     }
-
-    // 6. Scale bar (true metres); the true-north compass sits with the map controls (index.html)
-    this.drawScaleBar(ctx, v);
     ctx.restore();
-  }
-
-  drawScaleBar(ctx, v) {
-    const target = 120 / v.s; // metres in ~120 px
-    const pow = Math.pow(10, Math.floor(Math.log10(target)));
-    const step = [1, 2, 5, 10].map((m) => m * pow).filter((m) => m <= target).pop() || pow;
-    const len = step * v.s;
-    const x0 = -v.w * 0.5 + 24;
-    const y0 = v.h * 0.5 - 26;
-    const label = step >= 1000 ? `${step / 1000} km` : `${step} m`;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x0, y0 - 6);
-    ctx.lineTo(x0, y0);
-    ctx.lineTo(x0 + len, y0);
-    ctx.lineTo(x0 + len, y0 - 6);
-    ctx.strokeStyle = MAP.halo;
-    ctx.lineWidth = 5;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(236, 239, 244, 0.92)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.font = `650 11px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = MAP.halo;
-    ctx.strokeText(label, x0 + len + 8, y0 + 3);
-    ctx.fillStyle = 'rgba(236, 239, 244, 0.95)';
-    ctx.fillText(label, x0 + len + 8, y0 + 3);
   }
 }
 

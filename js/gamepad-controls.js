@@ -115,10 +115,11 @@ class GamepadControls {
     for (let i = 0; i < BUTTON_COUNT; i++) if (!pressed[i]) this.suppressedButtons[i] = false;
     const edge = (i) => pressed[i] && !this.previousButtons[i] && !this.suppressedButtons[i];
     const held = (i) => pressed[i] && !this.suppressedButtons[i];
-    // Capture edges before callbacks: changing mode or opening the map may synchronously call reset().
-    const toggleMap = edge(9), closeMap = edge(1);
+    // Capture edges before callbacks: changing mode or opening the menu may synchronously call reset().
+    const toggleMenu = edge(9), closeMenu = edge(1);
     const cycleMode = Number(Boolean(edge(5))) - Number(Boolean(edge(4)));
     const cycleCamera = edge(3), recenter = edge(11);
+    const menuAction = edge(0) ? 'choose' : edge(12) ? 'up' : edge(13) ? 'down' : edge(14) ? 'left' : edge(15) ? 'right' : null;
     this.previousButtons = pressed;
 
     const target = document.activeElement;
@@ -130,15 +131,18 @@ class GamepadControls {
     }
 
     const revision = this.revision;
-    if (toggleMap) {
+    if (toggleMenu) {
       this.controller.clearGamepadInput();
-      this.callbacks.onToggleMap?.();
+      this.callbacks.onToggleMenu?.();
       return;
     }
     if (!this.enabled) {
       this.controller.clearGamepadInput();
+      // Buttons still held when the menu closes must not act on the game
       for (let i = 0; i < BUTTON_COUNT; i++) if (i !== 1 && i !== 9) this.suppressedButtons[i] = pressed[i];
-      if (closeMap) this.callbacks.onCloseMap?.();
+      if (closeMenu) this.callbacks.onCloseMenu?.();
+      else if (cycleMode) this.callbacks.onMenuTab?.(cycleMode);
+      else if (menuAction) this.callbacks.onMenuAction?.(menuAction);
       return;
     }
     if (cycleMode) this.callbacks.onCycleMode?.(cycleMode);

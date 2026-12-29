@@ -3,109 +3,126 @@ import { CAMERA_PRESETS } from './cameras.js';
 import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { NYCMapSystem } from './nyc-map.js';
+import { Compass, formatDistance } from './compass.js';
 
-// The interface over the city: the buttons, popovers, keyboard shortcuts, readouts and the map, and the touch & gamepad controls.
+// The interface over the city: a compass, the street and the speed while playing, everything else in one menu (map,
+// vehicle, time, camera, options), and the keyboard shortcuts, touch & gamepad controls.
 // It only uses safe DOM APIs: textContent, classList, addEventListener.
 
-function createInterface({ controllerManager, cameraSystem, lightingSystem, colorGrade, audioSystem, allBlocks }) {
-  const touchControls = new TouchControls(controllerManager);
-  const modeButtons = document.querySelectorAll('[data-mode]');
-  const cameraButtons = document.querySelectorAll('[data-camera]');
-  const timeButtons = document.querySelectorAll('[data-time]');
-  const teleportButtons = document.querySelectorAll('[data-teleport]');
-  const hudToggleBtn = document.getElementById('btn-toggle-hud');
-  const modeSwitch = document.getElementById('mode-switch');
-  touchControls.onAvailabilityChange = placeModeIndicator;
+// The landmarks that the menu's destinations stand for (Manhattanhenge is a view, not a landmark)
+const TELEPORT_LANDMARKS = {
+  empire: 'esb', timessq: 'timessquare', chrysler: 'chrysler', grandcentral: 'gct', bryant: 'bryantpark',
+  flatiron: 'flatiron', centralpark: 'centralpark', owtc: 'owtc'
+};
+const ARRIVAL_DISTANCE = 90; // metres from a destination at which it is reached
+const HINT_SECONDS = 9;
 
-  const elFps = document.getElementById('hud-fps');
-  const elMode = document.getElementById('hud-active-mode');
-  const elCamera = document.getElementById('hud-active-camera');
-  const elSpeed = document.getElementById('hud-speed');
-  const elSpeedMeter = document.getElementById('hud-speed-meter');
-  const elAltitude = document.getElementById('hud-altitude');
-  const elLocation = document.getElementById('hud-location');
-  const elControlsHint = document.getElementById('hud-controls-hint');
+function createInterface({ controllerManager, cameraSystem, lightingSystem, colorGrade, audioSystem, allBlocks }) {
+  const byId = (id) => document.getElementById(id);
+  const touchControls = new TouchControls(controllerManager);
+  const compass = new Compass(byId('compass'));
+  const modeButtons = document.querySelectorAll('button[data-mode]');
+  const cameraButtons = document.querySelectorAll('button[data-camera]');
+  const timeButtons = document.querySelectorAll('button[data-time]');
+  const teleportButtons = document.querySelectorAll('button[data-teleport]');
+
+  const elFps = byId('hud-fps');
+  const elSpeed = byId('hud-speed');
+  const elAltitude = byId('hud-altitude');
+  const elLocation = byId('hud-location');
+  const elHint = byId('hud-hint');
+  const elMenuKeys = byId('menu-keys');
+
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
     onCycleMode: (step) => {
       const modes = ['person', 'car', 'cyclist', 'helicopter'];
       selectMode(modes[(modes.indexOf(controllerManager.activeMode) + step + modes.length) % modes.length]);
     },
     onCycleCamera: cycleCamera,
-    onToggleMap: () => mapSystem.toggleFullMap(!mapSystem.isFullMapOpen),
-    onCloseMap: () => mapSystem.toggleFullMap(false)
+    onToggleMenu: () => (menuOpen ? closeMenu() : openMenu('map')),
+    onCloseMenu: () => closeMenu(),
+    onMenuTab: (step) => stepTab(step),
+    onMenuAction: (action) => (action === 'choose' ? document.activeElement?.click() : moveFocus(action))
   });
 
-  // Keyboard guide for each mode: [keys, action]
+  // Keyboard guide for each mode: [keys, action]. The first ones show for a moment when the mode starts, all of them
+  // in the menu's options.
   const controlHints = {
-    person: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit']],
-    car: [[['W', 'S'], 'Drive / Reverse'], [['A', 'D'], 'Steer'], [['B'], 'Horn'], [['Drag'], 'Orbit']],
-    cyclist: [[['W', 'S'], 'Pedal / Brake'], [['Space'], 'Brake'], [['A', 'D'], 'Lean & Turn'], [['Drag'], 'Orbit']],
-    helicopter: [[['W', 'S'], 'Pitch'], [['A', 'D'], 'Yaw'], [['Space', 'E'], 'Ascend'], [['Q', 'C'], 'Descend']]
+    person: [['W S', 'Walk'], ['A D', 'Turn'], ['Space', 'Jump']],
+    car: [['W S', 'Drive'], ['A D', 'Steer'], ['Space', 'Handbrake'], ['B', 'Horn']],
+    cyclist: [['W S', 'Pedal'], ['A D', 'Turn'], ['Space', 'Brake']],
+    helicopter: [['W S', 'Pitch'], ['A D', 'Turn'], ['E', 'Up'], ['Q', 'Down']]
   };
-  // Top speeds in mph (controllers.js caps them at 8.2, 36, 19 & 52 m/s): full scale of the speed meter
-  const topSpeedMph = { person: 18, car: 81, cyclist: 43, helicopter: 116 };
+  const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['M', 'Map'], ['Esc', 'Menu']];
+  const travelVerbs = { person: 'Walk', car: 'Drive', cyclist: 'Cycle', helicopter: 'Fly' };
 
-  function renderControlHints(mode) {
-    if (!elControlsHint) return;
-    const items = (controlHints[mode] || []).map(([keys, action]) => {
+  // A line at the bottom that fades by itself: the keys of a mode, or what a shortcut has just changed
+  let hintTimer = 0;
+  function showHint(items, seconds) {
+    if (!elHint) return;
+    elHint.replaceChildren(...items.map(([key, action]) => {
       const item = document.createElement('span');
-      item.className = 'hint';
-      for (const key of keys) {
+      if (key) {
         const kbd = document.createElement('kbd');
         kbd.textContent = key;
-        item.appendChild(kbd);
+        item.append(kbd, ' ');
       }
-      const label = document.createElement('span');
-      label.className = 'hint-label';
-      label.textContent = action;
-      item.appendChild(label);
+      item.append(action);
       return item;
-    });
-    elControlsHint.replaceChildren(...items);
+    }));
+    elHint.classList.add('visible');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => elHint.classList.remove('visible'), seconds * 1000);
   }
+  const notify = (text) => { if (!menuOpen) showHint([[null, text]], 2); };
 
-  // The taxi-yellow pill under the selected mode glides from button to button
-  function placeModeIndicator() {
-    const active = modeSwitch ? modeSwitch.querySelector('.mode-btn.active') : null;
-    if (!active) return;
-    modeSwitch.style.setProperty('--ind-x', `${active.offsetLeft}px`);
-    modeSwitch.style.setProperty('--ind-w', `${active.offsetWidth}px`);
+  function showControls() {
+    if (menuOpen) return;
+    showHint(touchControls.available
+      ? [[null, 'Drag to look'], [null, 'Pinch to zoom']]
+      : [...controlHints[controllerManager.activeMode], ['Esc', 'Menu']], HINT_SECONDS);
   }
+  touchControls.onAvailabilityChange = showControls;
+
+  const markActive = (buttons, attribute, value) => buttons.forEach((btn) => {
+    const active = btn.getAttribute(attribute) === value;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
 
   function selectMode(mode) {
     controllerManager.setMode(mode);
     touchControls.setMode(controllerManager.activeMode);
     gamepadControls.reset();
-    modeButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
-    });
+    markActive(modeButtons, 'data-mode', mode);
     document.body.dataset.mode = mode;
-    placeModeIndicator();
-    const ent = controllerManager.getActiveEntity();
-    if (elMode) elMode.textContent = ent.label;
-    renderControlHints(mode);
+    elMenuKeys?.replaceChildren(...[...controlHints[mode], ...commonHints].map(([key, action]) => {
+      const row = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = key;
+      dd.textContent = action;
+      row.append(dt, dd);
+      return row;
+    }));
+    showControls();
+    showPlace();
 
     // If currently on a static scenic camera, switch to 3rd-Person Chase so user sees their selected character/vehicle
-    const currentCam = cameraSystem.getActivePreset();
-    if (currentCam.category !== 'follow') {
-      selectCamera('chase', false);
-    }
+    if (cameraSystem.getActivePreset().category !== 'follow') selectCamera('chase', false);
   }
 
   function selectCamera(camId, snap = false) {
     cameraSystem.setCameraPreset(camId, snap);
-    cameraButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-camera') === camId);
-    });
-    const preset = cameraSystem.getActivePreset();
-    if (elCamera) elCamera.textContent = preset.name;
+    markActive(cameraButtons, 'data-camera', camId);
   }
 
-  // Steps through CAMERA_PRESETS (V / Shift+V, and the arrows either side of the camera name)
+  // Steps through CAMERA_PRESETS (V / Shift+V, gamepad Y)
   function cycleCamera(step) {
     const n = CAMERA_PRESETS.length;
     const idx = CAMERA_PRESETS.findIndex((p) => p.id === cameraSystem.activePresetId);
     selectCamera(CAMERA_PRESETS[(idx + step + n) % n].id, true);
+    notify(cameraSystem.getActivePreset().name);
   }
 
   // Changes of time of day blend over a couple of seconds (`instant` for the first one)
@@ -118,123 +135,133 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
       lightingSystem.transitionTo(timeId, TIME_TRANSITION);
       colorGrade.transitionTo(lightingSystem.activePresetId, TIME_TRANSITION);
     }
-    timeButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-time') === timeId);
-    });
+    markActive(timeButtons, 'data-time', timeId);
   }
-
-  // Popovers (native [popover]: light dismiss & Esc for free) open against the control that toggles them: data-anchor
-  // names the element they sit above / below, data-align the one whose right edge they line up with
-  const popovers = document.querySelectorAll('.popover[popover]');
-  const supportsPopover = typeof HTMLElement.prototype.togglePopover === 'function';
-  function closePopovers() {
-    if (!supportsPopover) return;
-    popovers.forEach((pop) => {
-      if (pop.matches(':popover-open')) pop.hidePopover();
-    });
-  }
-  popovers.forEach((pop) => {
-    const invoker = document.querySelector(`[popovertarget="${pop.id}"]`);
-    pop.addEventListener('beforetoggle', (e) => {
-      const open = e.newState === 'open';
-      if (invoker) invoker.classList.toggle('is-open', open);
-      if (!open) return;
-      const anchor = document.getElementById(pop.dataset.anchor) || invoker;
-      const align = document.getElementById(pop.dataset.align) || invoker;
-      if (!anchor || !align) return;
-      const r = anchor.getBoundingClientRect();
-      const spaceAbove = Math.max(0, r.top - 20);
-      const spaceBelow = Math.max(0, window.innerHeight - r.bottom - 20);
-      let above = pop.dataset.side === 'above';
-      // The camera control moves to the top on touch screens; open toward the available space.
-      if ((above ? spaceAbove : spaceBelow) < 160) above = spaceAbove > spaceBelow;
-      pop.style.right = `${Math.max(8, window.innerWidth - align.getBoundingClientRect().right)}px`;
-      if (above) {
-        pop.style.top = 'auto';
-        pop.style.bottom = `${window.innerHeight - r.top + 8}px`;
-        pop.style.maxHeight = `${spaceAbove}px`;
-      } else {
-        pop.style.bottom = 'auto';
-        pop.style.top = `${r.bottom + 8}px`;
-        pop.style.maxHeight = `${spaceBelow}px`;
-      }
-    });
-  });
 
   modeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       selectMode(btn.getAttribute('data-mode'));
+      closeMenu();
     });
   });
-
   cameraButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       selectCamera(btn.getAttribute('data-camera'), true);
-      closePopovers();
+      closeMenu();
     });
   });
-
-  const camPrevBtn = document.getElementById('cam-prev');
-  const camNextBtn = document.getElementById('cam-next');
-  if (camPrevBtn) camPrevBtn.addEventListener('click', () => cycleCamera(-1));
-  if (camNextBtn) camNextBtn.addEventListener('click', () => cycleCamera(1));
-
+  // The menu stays open over the changing light
   timeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectTime(btn.getAttribute('data-time'));
-    });
+    btn.addEventListener('click', () => selectTime(btn.getAttribute('data-time')));
   });
 
-  // A mouse click mustn't leave the focus on a HUD button, or Space (jump / ascend) and Enter would press it again
+  // A mouse click mustn't leave the focus on a button, or Space (jump / ascend) and Enter would press it again
   document.addEventListener('click', (e) => {
     const btn = e.target instanceof Element ? e.target.closest('button') : null;
     if (btn && e.detail > 0) btn.blur();
   });
 
-  // Where you are: the place's name over its street corner, drawn as a pair of NYC street-name signs
-  const roadNames = new Set(ROADS.map((r) => r.name));
-  const placeNames = new Set(NYC_LANDMARKS.map((l) => l.name));
-  let locationText = '';
-  function renderLocation(label) {
-    if (!elLocation || label === locationText) return;
-    locationText = label;
-    let place = '';
-    let streets = label;
-    const split = label.indexOf(' · ');
-    if (split >= 0) {
-      place = label.slice(0, split);
-      streets = label.slice(split + 3);
-    } else if (placeNames.has(label) || (!label.includes(' & ') && !roadNames.has(label))) {
-      place = label;
-      streets = '';
-    }
-    const nodes = [];
-    if (place) {
-      const el = document.createElement('div');
-      el.className = 'location-place';
-      el.textContent = place;
-      nodes.push(el);
-    }
-    if (streets) {
-      const row = document.createElement('div');
-      row.className = 'location-signs';
-      if (streets.startsWith('near ')) {
-        streets = streets.slice(5);
-        const near = document.createElement('span');
-        near.className = 'location-near';
-        near.textContent = 'near';
-        row.appendChild(near);
-      }
-      for (const name of streets.split(' & ')) {
-        const sign = document.createElement('span');
-        sign.className = 'street-sign';
-        sign.textContent = name;
-        row.appendChild(sign);
-      }
-      nodes.push(row);
-    }
-    elLocation.replaceChildren(...nodes);
+  // ---- The menu -------------------------------------------------------------------------------------------------
+
+  const menu = byId('menu');
+  const panes = [...menu.querySelectorAll('[data-pane]')];
+  const tabs = [...menu.querySelectorAll('.menu-tabs [data-tab]')];
+  let menuOpen = false;
+
+  function showTab(name) {
+    menu.dataset.tab = name;
+    for (const tab of tabs) tab.setAttribute('aria-current', String(tab.dataset.tab === name));
+    for (const pane of panes) pane.hidden = pane.dataset.pane !== name;
+    mapSystem.toggleFullMap(menuOpen && name === 'map');
+    showPlace();
+    const pane = panes.find((p) => !p.hidden);
+    (pane.querySelector('.active') || pane.querySelector('button:not([hidden])'))?.focus({ preventScroll: true });
   }
+
+  function stepTab(step) {
+    const i = tabs.findIndex((tab) => tab.dataset.tab === menu.dataset.tab);
+    showTab(tabs[(i + step + tabs.length) % tabs.length].dataset.tab);
+  }
+
+  function openMenu(tab = menu.dataset.tab) {
+    if (!menuOpen) {
+      menuOpen = true;
+      menu.classList.remove('hidden');
+      document.body.classList.add('menu-open');
+      elHint?.classList.remove('visible');
+      controllerManager.resetInput();
+      touchControls.setEnabled(false);
+      gamepadControls.setEnabled(false);
+    }
+    showTab(tab);
+  }
+
+  function closeMenu() {
+    if (!menuOpen) return;
+    menuOpen = false;
+    menu.classList.add('hidden');
+    document.body.classList.remove('menu-open');
+    if (menu.contains(document.activeElement)) document.activeElement.blur();
+    mapSystem.toggleFullMap(false);
+    controllerManager.resetInput();
+    touchControls.setEnabled(true);
+    gamepadControls.setEnabled(true);
+  }
+
+  // Arrow keys & D-pad: to the nearest control that way
+  function moveFocus(direction) {
+    const all = [...menu.querySelectorAll('button, a, input')].filter((el) => el.offsetParent);
+    const from = document.activeElement;
+    if (!all.includes(from)) return all[0]?.focus();
+    const centre = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    const a = centre(from);
+    const horizontal = direction === 'left' || direction === 'right';
+    const sign = direction === 'left' || direction === 'up' ? -1 : 1;
+    let best = null, bestScore = Infinity;
+    for (const el of all) {
+      if (el === from) continue;
+      const b = centre(el);
+      const along = sign * (horizontal ? b.x - a.x : b.y - a.y);
+      const across = Math.abs(horizontal ? b.y - a.y : b.x - a.x);
+      const score = along + across * 3;
+      if (along > 4 && score < bestScore) {
+        best = el;
+        bestScore = score;
+      }
+    }
+    best?.focus();
+  }
+
+  tabs.forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
+  byId('btn-menu').addEventListener('click', () => openMenu());
+  byId('menu-close').addEventListener('click', closeMenu);
+
+  // While the menu is open its keys come before the game's, which don't hear them (capture phase)
+  const arrows = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  window.addEventListener('keydown', (e) => {
+    if (!menuOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.stopPropagation();
+    if (isTypingInField(e)) {
+      if (e.code === 'Escape' || e.code === 'Enter') e.target.blur();
+      return;
+    }
+    if (arrows[e.code]) {
+      e.preventDefault();
+      moveFocus(arrows[e.code]);
+    } else if (e.repeat) {
+      return;
+    } else if (e.code === 'Escape') closeMenu();
+    else if (e.code === 'KeyM') menu.dataset.tab === 'map' ? closeMenu() : showTab('map');
+    else if (e.code === 'KeyQ') stepTab(-1);
+    else if (e.code === 'KeyE') stepTab(1);
+    else if (e.code === 'KeyT' && menu.dataset.tab === 'map') teleportToPlace();
+    else toggleKey(e.code);
+  }, true);
+
+  // ---- Destinations ---------------------------------------------------------------------------------------------
 
   function teleportTo(x, z, heading = Math.PI) {
     const destination = controllerManager.teleportActiveTo(x, z, heading);
@@ -242,166 +269,177 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     gamepadControls.reset();
     cameraSystem.resetForTeleport();
     selectCamera('chase', true);
-    mapSystem.waypoint = {
-      x: destination.x,
-      z: destination.z,
-      name: getLocationLabel(destination.x, destination.z)
-    };
+    mapSystem.waypoint = null;
     return destination;
   }
 
-  const mapSystem = new NYCMapSystem({
-    controllerManager,
-    cameraSystem,
-    allBlocks,
-    onToggle: (open) => {
-      controllerManager.resetInput();
-      touchControls.setEnabled(!open);
-      gamepadControls.setEnabled(!open);
-      const mapHint = document.getElementById('fullmap-hover-info');
-      if (open && touchControls.available && mapHint) {
-        mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
-      }
-    },
-    onTeleport: teleportTo
-  });
+  const mapSystem = new NYCMapSystem({ controllerManager, allBlocks, onSelect: selectPlace });
+
+  // Picks a point on the map as the destination: { x, z, landmark }, and `teleport`, the key of the preset arrival there
+  function selectPlace({ x, z, landmark = null, name = null, teleport = null }) {
+    if (landmark) teleport ??= Object.keys(TELEPORT_LANDMARKS).find((key) => TELEPORT_LANDMARKS[key] === landmark.id) || null;
+    mapSystem.waypoint = { x, z, name: name || (landmark ? landmark.short : getLocationLabel(x, z)), landmark, teleport };
+    showPlace();
+    byId('map-go').focus({ preventScroll: true });
+  }
+
+  function teleportToPlace() {
+    const place = mapSystem.waypoint;
+    if (!place) return;
+    // The presets arrive on a street facing the sight
+    const arrival = TELEPORT_LOCATIONS[place.teleport] || place;
+    teleportTo(arrival.x, arrival.z, arrival.heading);
+    closeMenu();
+  }
 
   teleportButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.getAttribute('data-teleport');
-      const loc = TELEPORT_LOCATIONS[key];
-      if (loc) {
-        teleportTo(loc.x, loc.z, loc.heading);
-      }
-      closePopovers();
+      const landmark = NYC_LANDMARKS.find((l) => l.id === TELEPORT_LANDMARKS[key]) || null;
+      const at = landmark || TELEPORT_LOCATIONS[key];
+      selectPlace({ x: at.x, z: at.z, landmark, name: landmark ? null : btn.textContent, teleport: key });
+      mapSystem.centerOn(at.x, at.z);
     });
   });
 
-  const openMapBtn = document.getElementById('btn-open-map');
-  if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
-
-  if (hudToggleBtn) {
-    hudToggleBtn.addEventListener('click', () => {
-      document.body.classList.toggle('hud-minimized');
-      const isMin = document.body.classList.contains('hud-minimized');
-      hudToggleBtn.setAttribute('aria-pressed', String(isMin));
-      hudToggleBtn.setAttribute('aria-label', isMin ? 'Show HUD' : 'Hide HUD');
-      hudToggleBtn.title = isMin ? 'Show the HUD [H]' : 'Clean view: hide the HUD [H]';
-      if (isMin) closePopovers();
-    });
+  // The destination's name, whereabouts and distance over the map
+  function showPlace() {
+    const place = mapSystem.waypoint;
+    byId('map-place').hidden = !place;
+    if (!place) return;
+    const here = controllerManager.getActiveEntity().position;
+    const label = getLocationLabel(place.x, place.z);
+    const where = place.landmark ? place.landmark.district : label === place.name ? null : label;
+    byId('map-place-name').textContent = place.landmark ? place.landmark.name : place.name;
+    byId('map-place-detail').textContent = [where, formatDistance(Math.hypot(place.x - here.x, place.z - here.z))].filter(Boolean).join(', ');
+    byId('map-go-label').textContent = `${travelVerbs[controllerManager.activeMode]} there`;
   }
 
-  // Global keyboard shortcuts for modes (1-4), cameras (V / 5-0), and HUD (H)
+  byId('map-go').addEventListener('click', closeMenu);
+  byId('map-teleport').addEventListener('click', teleportToPlace);
+
+  // ---- Options --------------------------------------------------------------------------------------------------
+
+  function setOption(id, on) {
+    const button = byId(id);
+    button.setAttribute('aria-pressed', String(on));
+    button.querySelector('.value').textContent = on ? 'On' : 'Off';
+  }
+
+  function toggleHud() {
+    setOption('opt-hud', !document.body.classList.toggle('hud-off'));
+  }
+
+  function toggleFps() {
+    elFps.hidden = !elFps.hidden;
+    setOption('opt-fps', !elFps.hidden);
+    try { localStorage.setItem('nyc-fps', elFps.hidden ? 'off' : 'on'); } catch { /* Storage is optional. */ }
+  }
+
+  function toggleSound() {
+    if (!audioSystem.supported) return;
+    audioSystem.setEnabled(!audioSystem.enabled);
+    notify(audioSystem.enabled ? 'Sound on' : 'Sound off');
+  }
+
+  function toggleKey(code) {
+    if (code === 'KeyH') toggleHud();
+    else if (code === 'KeyP') toggleFps();
+    else if (code === 'KeyN') toggleSound();
+  }
+
+  byId('opt-hud').addEventListener('click', toggleHud);
+  byId('opt-fps').addEventListener('click', toggleFps);
+  const soundButton = byId('opt-sound');
+  soundButton.addEventListener('click', toggleSound);
+  function updateSoundButton() {
+    soundButton.disabled = !audioSystem.supported;
+    setOption('opt-sound', audioSystem.supported && audioSystem.enabled);
+  }
+  audioSystem.onStateChange = updateSoundButton;
+  updateSoundButton();
+  try { if (localStorage.getItem('nyc-fps') === 'on') toggleFps(); } catch { /* Storage is optional. */ }
+
+  // ---- Shortcuts while playing ------------------------------------------------------------------------------------
+
+  const modeKeys = { Digit1: 'person', Digit2: 'car', Digit3: 'cyclist', Digit4: 'helicopter' };
+  const cameraKeys = { Digit5: 'chase', Digit6: 'action', Digit7: 'pov', Digit8: 'fifthAve', Digit9: 'timesSquare', Digit0: 'chryslerGCT' };
   window.addEventListener('keydown', (e) => {
-    if (isTypingInField(e)) return;
-    switch (e.code) {
-      case 'Digit1':
-        selectMode('person');
-        break;
-      case 'Digit2':
-        selectMode('car');
-        break;
-      case 'Digit3':
-        selectMode('cyclist');
-        break;
-      case 'Digit4':
-        selectMode('helicopter');
-        break;
-      case 'Digit5':
-        selectCamera('chase', true);
-        break;
-      case 'Digit6':
-        selectCamera('action', true);
-        break;
-      case 'Digit7':
-        selectCamera('pov', true);
-        break;
-      case 'Digit8':
-        selectCamera('fifthAve', true);
-        break;
-      case 'Digit9':
-        selectCamera('timesSquare', true);
-        break;
-      case 'Digit0':
-        selectCamera('chryslerGCT', true);
-        break;
-      case 'KeyV':
-        cycleCamera(e.shiftKey ? -1 : 1);
-        break;
-      case 'KeyH':
-        if (hudToggleBtn) hudToggleBtn.click();
-        break;
-      case 'KeyN':
-        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) audioSystem.setEnabled(!audioSystem.enabled);
-        break;
-      case 'KeyB':
-        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !mapSystem.isFullMapOpen) audioSystem.honk(controllerManager.getActiveEntity());
-        break;
-    }
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || isTypingInField(e)) return;
+    if (modeKeys[e.code]) selectMode(modeKeys[e.code]);
+    else if (cameraKeys[e.code]) selectCamera(cameraKeys[e.code], true);
+    else if (e.code === 'KeyV') cycleCamera(e.shiftKey ? -1 : 1);
+    else if (e.code === 'KeyB') audioSystem.honk(controllerManager.getActiveEntity());
+    else if (e.code === 'KeyM') openMenu('map');
+    else if (e.code === 'Escape') openMenu();
+    else toggleKey(e.code);
   });
 
   window.addEventListener('resize', () => {
-    placeModeIndicator();
     if (mapSystem.isFullMapOpen) {
       mapSystem.resizeFullCanvas();
       mapSystem.renderFullMap();
     }
   });
 
-  // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
-  selectMode(controllerManager.activeMode);
-  selectCamera('chase', true);
-  selectTime('golden', true);
-  // the web fonts change the buttons' widths once they arrive
-  if (document.fonts) document.fonts.ready.then(placeModeIndicator);
+  // ---- Readouts -------------------------------------------------------------------------------------------------
 
-  const soundButton = document.getElementById('btn-sound');
-  function updateSoundButton() {
-    if (!soundButton) return;
-    soundButton.disabled = !audioSystem.supported;
-    soundButton.setAttribute('aria-pressed', String(audioSystem.enabled));
-    soundButton.setAttribute('aria-label', audioSystem.enabled ? 'Mute sound' : 'Enable sound');
-    soundButton.title = audioSystem.supported ? `${audioSystem.enabled ? 'Mute' : 'Enable'} sound [N]` : 'Web Audio is unavailable';
-    soundButton.querySelector('use').setAttribute('href', audioSystem.enabled ? '#i-sound' : '#i-sound-off');
+  // Where you are: the street corner, under the place's name if it has one
+  const roadNames = new Set(ROADS.map((r) => r.name));
+  const placeNames = new Set(NYC_LANDMARKS.map((l) => l.name));
+  let locationText = '';
+  function renderLocation(label) {
+    if (!elLocation || label === locationText) return;
+    locationText = label;
+    let [place, streets] = label.split(' · ');
+    if (!streets && !placeNames.has(label) && (label.includes(' & ') || roadNames.has(label))) [place, streets] = ['', label];
+    elLocation.replaceChildren(...[[place, 'location-place'], [streets, 'location-streets']].filter(([text]) => text).map(([text, className]) => {
+      const el = document.createElement('div');
+      el.className = className;
+      el.textContent = text;
+      return el;
+    }));
   }
-  soundButton?.addEventListener('click', () => audioSystem.setEnabled(!audioSystem.enabled));
-  audioSystem.onStateChange = updateSoundButton;
-  updateSoundButton();
 
   let frameCount = 0;
   let fpsTimer = 0;
-  if (elFps) elFps.textContent = '60';
+  let updates = 0;
 
   // Every frame, `rawDt` seconds after the last one
   function update(rawDt) {
     mapSystem.update();
+    if (++updates === 2) showControls(); // the first frame is still behind the loading screen
+
+    // On the follow cameras the player's whereabouts, on the scenic ones the camera's own
+    const activeEnt = controllerManager.getActiveEntity();
+    const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
+    if (!menuOpen) compass.update(cameraSystem.currentPos, cameraSystem.currentLookAt, where, mapSystem.waypoint);
 
     // Telemetry uses wall time, not the clamped simulation step, so slow frames and high-refresh displays report
     // their actual frame rate (updates DOM every 250ms).
     frameCount++;
     fpsTimer += Math.max(0, rawDt);
     if (fpsTimer >= 0.25) {
-      const currentFps = Math.round(frameCount / fpsTimer);
+      if (!elFps.hidden) elFps.textContent = `${Math.round(frameCount / fpsTimer)} fps`;
       frameCount = 0;
       fpsTimer = 0;
 
-      const activeEnt = controllerManager.getActiveEntity();
-      const mode = controllerManager.activeMode;
-      const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);
-      const altFt = Math.max(0, Math.round(activeEnt.position.y * 3.281));
-
-      if (elFps) {
-        elFps.textContent = String(currentFps);
-        elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
-      }
-      if (elSpeed) elSpeed.textContent = String(mph);
-      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, mph / (topSpeedMph[mode] || 80))})`;
-      if (elAltitude) elAltitude.textContent = altFt.toLocaleString('en-US');
-      // The street corner of the player on the follow cameras, of the camera itself on the scenic ones
-      const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
+      if (elSpeed) elSpeed.textContent = String(Math.round(Math.abs(activeEnt.speed) * 2.237));
+      if (elAltitude) elAltitude.textContent = Math.max(0, Math.round(activeEnt.position.y * 3.281)).toLocaleString('en-US');
       renderLocation(getLocationLabel(where.x, where.z));
+
+      const goal = mapSystem.waypoint;
+      if (goal && !menuOpen && Math.hypot(goal.x - activeEnt.position.x, goal.z - activeEnt.position.z) < ARRIVAL_DISTANCE) {
+        notify(`You have arrived: ${goal.name}`);
+        mapSystem.waypoint = null;
+      }
     }
   }
+
+  // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
+  selectMode(controllerManager.activeMode);
+  selectCamera('chase', true);
+  selectTime('golden', true);
 
   return { gamepadControls, update };
 }
