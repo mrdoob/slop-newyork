@@ -97,9 +97,7 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
-  // ?retina draws every pixel of a high-density display, by upscaling further: the scene keeps its resolution
-  const PIXEL_RATIO = new URLSearchParams(window.location?.search).has('retina') ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-  renderer.setPixelRatio(PIXEL_RATIO);
+  renderer.setPixelRatio(1.0);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
@@ -252,7 +250,7 @@ async function initApp() {
   await showLoadingStage('Setting up visual effects, map and interface...', 'ui');
   // Everything before the upscaling renders at 3/4 of the resolution (the scene with MSAA) and FidelityFX Super
   // Resolution 1 reconstructs the full resolution, which cuts the GPU frame time by about a third.
-  const RENDER_SCALE = 0.75 / PIXEL_RATIO;
+  const RENDER_SCALE = 0.75;
   cityUniforms.uMipBias.value = Math.log2(RENDER_SCALE);
 
   // SSR traces the glossy surfaces with metalness (the ones the materials make mirror their surroundings) and fades out
