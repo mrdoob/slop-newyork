@@ -4,6 +4,7 @@ import {
   smoothstep, mix, max, dot, renderGroup, diffuseContribution
 } from 'three/tsl';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
+import { SoftSunShadowNode } from './soft-shadows.js';
 
 // Light worked out from a height map of the city's buildings, on the CPU, and looked up by the lighting:
 // - The shadows past the reach of the shadow maps, at any distance, for one texture fetch: for every 4 m of ground, the
@@ -134,6 +135,10 @@ const distantSunlight = Fn(() => {
 class CitySunLightNode extends SunLightNode {
   static get type() {
     return 'CitySunLightNode';
+  }
+
+  setupShadowNode() {
+    return new SoftSunShadowNode(this.light);
   }
 
   setupDirect() {
