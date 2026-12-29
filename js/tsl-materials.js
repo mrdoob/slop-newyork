@@ -12,6 +12,7 @@ import {
   varying,
   positionGeometry,
   positionLocal,
+  positionPrevious,
   positionWorld,
   positionView,
   positionViewDirection,
@@ -53,7 +54,6 @@ import {
   atan,
   texture,
   rotateUV,
-  mrt,
   If,
   sqrt,
   specularColor,
@@ -1621,6 +1621,15 @@ class TreeNodeMaterial extends THREE.MeshStandardNodeMaterial {
   }
 }
 
+// Marks `position` (a positionNode's result) as also last frame's, for the velocity the pre-pass writes: three.js starts
+// from the raw geometry otherwise, which sends the reflections of these surfaces looking far from where they were.
+// Their own movement within a frame (sway, a person's step) is too small to matter there.
+const withPreviousPosition = Fn(([position], builder) => {
+  const moved = position.toVar();
+  if (builder.needsPreviousData()) positionPrevious.assign(moved);
+  return moved;
+});
+
 // Prevailing wind (xz, blowing from the west-north-west across Manhattan)
 const TREE_WIND = vec2(0.86, 0.51);
 
@@ -1675,7 +1684,7 @@ function createTreeMaterial(leafAtlas) {
     const bob = sin(time.mul(2.1).add(g.x.mul(0.9)).add(g.z.mul(0.7)).add(phase)).mul(0.05).mul(aTree.z).mul(strength);
     // leaves flutter, every card on its own
     const flutter = sin(time.mul(8.0).add(aTree.w.mul(37.0)).add(g.y.mul(2.0))).mul(0.03).mul(isLeaf).mul(aTree.z).mul(strength.add(0.25));
-    return p.add(sway).add(vec3(0.0, bob, 0.0)).add(normalLocal.mul(flutter));
+    return withPreviousPosition(p.add(sway).add(vec3(0.0, bob, 0.0)).add(normalLocal.mul(flutter)));
   })();
 
   // Coverage: leaf cards from the atlas; bark is opaque from outside (its back faces are dropped)
@@ -1915,7 +1924,6 @@ function createParkLampPoolMaterial() {
     return color(0xffc890).mul(falloff.mul(night).mul(0.32));
   })();
   mat.opacityNode = float(1.0);
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the walks & lawns underneath
   return mat;
 }
 
@@ -1927,7 +1935,6 @@ function createParkLampPoolMaterial() {
 function createTunnelShadeMaterial() {
   const mat = new THREE.MeshBasicNodeMaterial({ color: 0x000000, transparent: true, depthWrite: false });
   mat.opacityNode = Fn(() => float(0.22).add(smoothstep(0.0, 1.0, uv().x).mul(0.76)))();
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the road underneath
   return mat;
 }
 
@@ -2382,7 +2389,7 @@ function createRoadSurfaceMaterial() {
     return mix(wetRough, float(0.1), puddle);
   })();
 
-  // Bare iron is a metal. Water's Fresnel (F0 = 0.02): weights SSR & trades diffuse for reflection in pools (fully),
+  // Bare iron is a metal. Water's Fresnel (F0 = 0.02): trades diffuse for reflection in pools (fully),
   // damp stains (partly) and the wet film (barely)
   const waterMetal = clamp(waterFresnel.mul(1.6), 0.0, 0.85).mul(max(puddle, max(damp.mul(0.35), film.mul(0.15))));
   mat.metalnessNode = mix(waterMetal, mhPolish, isManhole.mul(float(1.0).sub(puddle)));
@@ -2470,7 +2477,6 @@ function createRoadPaintMaterial() {
     depthWrite: false,
     metalness: 0.0
   });
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the asphalt (and its puddles) underneath
 
   const paint = attribute('paint', 'vec3');
   const side = attribute('side', 'vec2');
@@ -3639,14 +3645,6 @@ function getSmokeCloudTexture() {
  *   expands (`scaleNode`), curls downwind (`positionNode`), and rotates (`rotateUV`) with soft
  *   sunlit top rims and cool urban-canyon self-shadowing.
  */
-// Transparent decal/effect planes & sprites preserve the underlying road/scene G-buffer in MRT (zero RGB & zero alpha on normal,
-// ssrRough & specular)
-const _transparentEffectMRT = mrt({
-  normal: vec4(0.0, 0.0, 0.0, 0.0),
-  ssrRough: vec4(0.0, 0.0, 0.0, 0.0),
-  specular: vec4(0.0, 0.0, 0.0, 0.0)
-});
-
 function createSteamMaterial() {
   const smokeMap = getSmokeCloudTexture();
 
@@ -3654,7 +3652,6 @@ function createSteamMaterial() {
     transparent: true,
     depthWrite: false
   });
-  mat.mrtNode = _transparentEffectMRT;
 
   const aOrigin = attribute('aSmokeOrigin', 'vec3');
   const aWind = attribute('aSmokeWind', 'vec3');
@@ -3731,7 +3728,6 @@ function createGodRayMaterial() {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending
   });
-  mat.mrtNode = _transparentEffectMRT;
 
   mat.colorNode = Fn(() => {
     return mix(cityUniforms.uSunColor, cityUniforms.uSkyHorizonColor, 0.35);
@@ -3776,12 +3772,6 @@ function createContactShadowMaterial() {
 
   mat.colorNode = Fn(() => color(0x020305))();
   mat.opacityNode = shadowOpacity;
-  // Smoothly occlude wet-road SSR under the vehicle footprint proportional to shadow opacity (0 at quad edges)
-  mat.mrtNode = mrt({
-    normal: vec4(0.0, 0.0, 0.0, 0.0),
-    ssrRough: vec4(0.0, 1.0, 0.0, shadowOpacity.mul(0.88)),
-    specular: vec4(0.0, 0.0, 0.0, 0.0)
-  });
 
   return mat;
 }
@@ -3799,7 +3789,6 @@ function createCarFlareMaterial() {
     fog: false,
     blending: THREE.AdditiveBlending
   });
-  mat.mrtNode = _transparentEffectMRT;
   const p = attribute('flarePos', 'vec4');
   mat.positionNode = p.xyz;
   mat.scaleNode = vec2(p.w, p.w);
@@ -3849,5 +3838,5 @@ export {
   createGodRayMaterial,
   createContactShadowMaterial,
   createCarFlareMaterial,
-  _transparentEffectMRT as transparentEffectMRT
+  withPreviousPosition
 };

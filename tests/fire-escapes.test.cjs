@@ -430,7 +430,7 @@ const {
     'three/webgpu': threeStub,
     'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries },
     'three/tsl': tslStub,
-    './tsl-materials.js': { filteredPulse: filteredPulseStub }
+    './tsl-materials.js': { filteredPulse: filteredPulseStub, withPreviousPosition: (position) => position }
   },
   filename: 'js/fire-escapes.js'
 });
