@@ -11,6 +11,7 @@ const controllersSource = readFileSync(join(__dirname, '../js/controllers.js'), 
 const pedestrianSystemSource = ['traffic.js', 'pedestrian-system.js']
   .map((file) => readFileSync(join(__dirname, '../js', file), 'utf8')).join('\n');
 const polygonCollision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const vehiclePhysics = loadModule(readFileSync(join(__dirname, '../js/vehicle-physics.js'), 'utf8'));
 
 // THREE stand-ins for PersonCrowd and PersonRig without a GPU. The shaders are only built here, never run: any node
 // takes any method, swizzle or call and gives a node back.
@@ -352,7 +353,8 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
       './pedestrians.js': {},
       './vehicle-lights.js': {},
       './landmarks.js': {},
-      './building-collision.js': polygonCollision
+      './building-collision.js': polygonCollision,
+      './vehicle-physics.js': vehiclePhysics
     }
   });
 
