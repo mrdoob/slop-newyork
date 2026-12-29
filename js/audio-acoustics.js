@@ -88,9 +88,12 @@ class CityAcoustics {
     for (let ray = -1; ray <= 1; ray++) {
       const ox = sideX * ray, oz = sideZ * ray;
       let depth = 0;
+      const ax = listener.x + ox, az = listener.z + oz, bx = source.x + ox, bz = source.z + oz;
+      const minX = Math.min(ax, bx), maxX = Math.max(ax, bx), minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
       for (const c of this.buildings) {
-        depth = Math.max(depth, thickness(c, listener.x + ox, listener.y, listener.z + oz,
-          source.x + ox, source.y + height, source.z + oz));
+        // Most of the neighbourhood is nowhere near the path
+        if (c.maxX < minX || c.minX > maxX || c.maxZ < minZ || c.minZ > maxZ) continue;
+        depth = Math.max(depth, thickness(c, ax, listener.y, az, bx, source.y + height, bz));
         if (depth > 10) break;
       }
       blocked += 1 - Math.exp(-depth * 0.45);

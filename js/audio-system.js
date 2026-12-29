@@ -1,7 +1,20 @@
-import { createSynthResources, createMotorVoice, setControlRate } from './audio-synthesis.js';
-import { createEventResources, playEvent, createWindVoice } from './audio-events.js';
+import { createSynthResources, hydrateResources, createMotorVoice, setControlRate } from './audio-synthesis.js';
+import { createEventResources, playEvent, createAmbience } from './audio-events.js';
 import { CityAudioSources } from './audio-sources.js';
 import { CityAcoustics } from './audio-acoustics.js';
+
+const HRTF_RANGE = 40; // Beyond it, front and back are hard to tell apart in a street anyway
+const HRTF_MOTORS = 3;
+const HRTF_GAIN = 1.22; // An HRTF panner is this much louder than an equal-power one
+const ROLLOFF = 1.15;
+// Positions step at the 10 Hz control rate: a glide about as long as the step keeps near passes from fluttering.
+// The listener glides alike, so that what moves with the camera stays put.
+const GLIDE = 0.09;
+
+// Reference distance and range (m) of the one-shot sounds
+const EVENT_REACH = {
+  crash: [4, 50], horn: [8, 140], chirp: [6, 110], airbrake: [4, 45], talk: [2, 30], footstep: [1.8, 22], signal: [1.8, 35]
+};
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const smooth = (param, value, now, time = 0.035, immediate = false) => {
@@ -10,68 +23,130 @@ const smooth = (param, value, now, time = 0.035, immediate = false) => {
   else param.setTargetAtTime(value, now, time);
 };
 
+// Schedules only the changes that can be heard: most of the parameters hold still most of the time.
+class Control {
+  constructor(param, epsilon) {
+    this.param = param;
+    this.epsilon = epsilon;
+    this.target = NaN;
+  }
+
+  set(value, now, time, immediate = false) {
+    if (Math.abs(value - this.target) < this.epsilon) return;
+    smooth(this.param, value, now, time, immediate);
+    this.target = value;
+  }
+}
+
 // Direct sound is muffled behind buildings; the shared reflection path keeps some diffuse sound around corners.
 // All voices share one short convolution and the existing collision grid, with no mesh traversal or per-voice reverb.
 class SpatialEmitter {
-  constructor(context, dry, reflections, acoustics, refDistance, height = 0, directional = false) {
+  constructor(context, dry, reflections, acoustics, refDistance, { height = 0, directional = false, hrtf = true } = {}) {
+    this.context = context;
     this.height = height;
     this.acoustics = acoustics;
+    this.refDistance = refDistance;
+    this.directional = directional;
     this.nextObstruction = 0;
     this.obstruction = 0;
     this.input = context.createGain();
     this.input.gain.value = 0;
+    this.level = new Control(this.input.gain, 0.002);
     this.filter = context.createBiquadFilter();
     setControlRate(this.filter.frequency, this.filter.detune, this.filter.Q, this.filter.gain);
     this.filter.type = 'lowpass';
     this.filter.Q.value = 0.5;
-    this.panner = context.createPanner();
+    this.cutoff = new Control(this.filter.frequency, 20);
+    this.dry = dry;
+    this.send = context.createGain();
+    setControlRate(this.send.gain);
+    this.send.gain.value = 0;
+    this.sendLevel = new Control(this.send.gain, 0.002);
+    this.input.connect(this.filter);
+    this.filter.connect(this.send).connect(reflections);
+    this.path = this.createPath(hrtf);
+    this.fading = null;
+  }
+
+  createPath(hrtf) {
+    const panner = this.context.createPanner();
     setControlRate(
-      this.panner.positionX, this.panner.positionY, this.panner.positionZ,
-      this.panner.orientationX, this.panner.orientationY, this.panner.orientationZ
+      panner.positionX, panner.positionY, panner.positionZ,
+      panner.orientationX, panner.orientationY, panner.orientationZ
     );
-    this.panner.panningModel = 'HRTF';
-    this.panner.distanceModel = 'inverse';
-    this.panner.refDistance = refDistance;
-    this.panner.rolloffFactor = 1.15;
-    this.panner.maxDistance = 500;
-    if (directional) {
-      this.panner.coneInnerAngle = 120;
-      this.panner.coneOuterAngle = 260;
-      this.panner.coneOuterGain = 0.6;
+    panner.panningModel = hrtf ? 'HRTF' : 'equalpower';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = this.refDistance;
+    panner.rolloffFactor = ROLLOFF;
+    panner.maxDistance = 500;
+    if (this.directional) {
+      panner.coneInnerAngle = 120;
+      panner.coneOuterAngle = 260;
+      panner.coneOuterGain = 0.6;
     }
-    this.direct = context.createGain();
-    this.input.connect(this.filter).connect(this.panner);
-    this.panner.connect(this.direct).connect(dry);
-    this.panner.connect(reflections);
+    const gain = this.context.createGain();
+    gain.gain.value = 0;
+    setControlRate(gain.gain);
+    this.filter.connect(panner).connect(gain).connect(this.dry);
+    return { hrtf, panner, gain, end: 0, fresh: true, level: new Control(gain.gain, 0.004), x: new Control(panner.positionX, 0.01), y: new Control(panner.positionY, 0.01),
+      z: new Control(panner.positionZ, 0.01), headingX: new Control(panner.orientationX, 0.02), headingZ: new Control(panner.orientationZ, 0.02) };
+  }
+
+  // HRTF panning costs several times the rest of a voice, so only the nearest ones get it. Crossfade, as switching the
+  // model of a playing panner clicks.
+  setHRTF(hrtf, now) {
+    if (hrtf === this.path.hrtf || this.fading) return;
+    this.fading = this.path;
+    this.fading.end = now + 0.3;
+    this.fading.level.set(0, now, 0.05);
+    this.path = this.createPath(hrtf); // Silent until the next update, which fades it in
+  }
+
+  removePath(path) {
+    this.filter.disconnect(path.panner);
+    path.panner.disconnect();
+    path.gain.disconnect();
   }
 
   update(source, listener, now, range = 160, snap = false, immediate = false) {
+    if (this.fading && now >= this.fading.end) {
+      this.removePath(this.fading);
+      this.fading = null;
+    }
     const y = source.y + this.height;
     const distance = Math.hypot(source.x - listener.x, y - listener.y, source.z - listener.z);
-    smooth(this.panner.positionX, source.x, now, 0.035, snap);
-    smooth(this.panner.positionY, y, now, 0.035, snap);
-    smooth(this.panner.positionZ, source.z, now, 0.035, snap);
-    if (this.panner.coneOuterAngle < 360 && Number.isFinite(source.heading)) {
-      smooth(this.panner.orientationX, Math.sin(source.heading), now);
-      smooth(this.panner.orientationZ, Math.cos(source.heading), now);
+    const { path } = this;
+    const jump = snap || path.fresh;
+    path.fresh = false;
+    path.x.set(source.x, now, GLIDE, jump);
+    path.y.set(y, now, GLIDE, jump);
+    path.z.set(source.z, now, GLIDE, jump);
+    if (this.directional && Number.isFinite(source.heading)) {
+      path.headingX.set(Math.sin(source.heading), now, GLIDE, jump);
+      path.headingZ.set(Math.cos(source.heading), now, GLIDE, jump);
     }
     if (snap || now >= this.nextObstruction) {
       this.obstruction = this.acoustics.obstruction(source, listener, this.height);
       this.nextObstruction = now + 0.28 + (Math.abs(source.seed || 0) % 1) * 0.12;
     }
     const fade = clamp((range - distance) / (range * 0.3), 0, 1);
-    smooth(this.input.gain, (source.gain ?? 1) * fade * fade * (3 - 2 * fade), now, 0.035, immediate);
-    smooth(this.direct.gain, 1 - this.obstruction * 0.78, now, 0.12, immediate);
+    this.level.set((source.gain ?? 1) * fade * fade * (3 - 2 * fade), now, 0.035, immediate);
+    path.level.set((1 - this.obstruction * 0.78) * (path.hrtf ? 1 : HRTF_GAIN), now, jump ? 0.05 : 0.12, immediate);
+    // A street reflects sound from everywhere, so reflections fade slower than the direct sound: the farther
+    // something is, the more of it reaches the listener by way of the walls.
+    const attenuation = this.refDistance / (this.refDistance + ROLLOFF * Math.max(0, distance - this.refDistance));
+    this.sendLevel.set(Math.pow(attenuation, 0.65), now, 0.12, immediate);
     const airCutoff = 1800 + 14000 * Math.exp(-distance / 70);
-    smooth(this.filter.frequency, airCutoff * Math.pow(0.065, this.obstruction), now, 0.12, immediate);
+    this.cutoff.set(airCutoff * Math.pow(0.065, this.obstruction), now, 0.12, immediate);
     return distance;
   }
 
   dispose() {
+    if (this.fading) this.removePath(this.fading);
+    this.removePath(this.path);
     this.input.disconnect();
     this.filter.disconnect();
-    this.panner.disconnect();
-    this.direct.disconnect();
+    this.send.disconnect();
   }
 }
 
@@ -102,8 +177,9 @@ class CityAudioSystem {
     this.collisionSystems = [simulation.controllerManager, simulation.trafficSystem];
     this.onCollision = (impact) => this.crash(impact);
     for (const system of this.collisionSystems) system.setCollisionListener?.(this.onCollision);
-    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0 };
-    this.windParams = { speed: 0, altitude: 0, night: 0, traffic: 0, enclosure: 0 };
+    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0 };
+    this.ambienceParams = { speed: 0, altitude: 0, night: 0, traffic: 0, enclosure: 0, park: 0, water: 0 };
+    this.nextFarHorn = 0;
     this.footPosition = { x: 0, y: 0, z: 0, seed: 0 };
     this.onGesture = (event) => {
       if (event.type === 'keydown' && (event.repeat || event.metaKey || event.ctrlKey || /INPUT|TEXTAREA|SELECT/.test(event.target?.tagName))) return;
@@ -140,14 +216,13 @@ class CityAudioSystem {
 
   initialize() {
     const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
-    const context = this.context = new Context({ latencyHint: 'interactive' });
+    const context = this.context = new Context({ latencyHint: 'balanced' });
     const listener = context.listener;
     setControlRate(
       listener.positionX, listener.positionY, listener.positionZ,
       listener.forwardX, listener.forwardY, listener.forwardZ,
       listener.upX, listener.upY, listener.upZ
     );
-    this.resources = createEventResources(context, createSynthResources(context));
     this.mix = context.createGain();
     this.compressor = context.createDynamicsCompressor();
     this.compressor.threshold.value = -16;
@@ -159,18 +234,48 @@ class CityAudioSystem {
     this.master.gain.value = 0;
     this.mix.connect(this.compressor).connect(this.master).connect(context.destination);
     this.reflections = context.createGain();
-    this.reflections.gain.value = 0.02;
+    this.reflections.gain.value = 0.015;
+    this.reflections.channelCount = 1; // One mono input, two different responses
+    this.reflections.channelCountMode = 'explicit';
     this.reverb = context.createConvolver();
     this.reverb.normalize = false;
-    this.reverb.buffer = this.resources.impulse;
     this.reflectionFilter = context.createBiquadFilter();
     setControlRate(this.reflectionFilter.frequency, this.reflectionFilter.detune, this.reflectionFilter.Q, this.reflectionFilter.gain);
     this.reflectionFilter.type = 'lowpass';
     this.reflectionFilter.frequency.value = 2400;
     this.reflectionFilter.Q.value = 0.5;
     this.reflections.connect(this.reverb).connect(this.reflectionFilter).connect(this.mix);
-    this.wind = createWindVoice(context, this.resources, this.mix);
     context.onstatechange = () => this.onStateChange();
+    this.loading = this.load();
+  }
+
+  // The sounds take about half a second to synthesize, so a worker does it while the game keeps running
+  async load() {
+    const { context } = this;
+    let resources;
+    try {
+      this.worker = new Worker(new URL('./audio-worker.js', import.meta.url), { type: 'module' });
+      const samples = await new Promise((resolve, reject) => {
+        this.worker.onmessage = (event) => resolve(event.data);
+        this.worker.onerror = reject;
+        this.worker.postMessage(context.sampleRate);
+      });
+      if (this.disposed) return;
+      resources = hydrateResources(context, samples);
+    } catch (error) {
+      if (this.disposed) return;
+      console.warn('[audio] Synthesizing sounds on the main thread', error);
+      resources = createEventResources(context, createSynthResources(context));
+    }
+    this.worker?.terminate();
+    this.worker = null;
+    this.reverb.buffer = resources.impulse;
+    this.ambience = createAmbience(context, resources.ambience, this.mix);
+    this.resources = resources;
+  }
+
+  get playing() {
+    return this.ready && this.enabled && !!this.resources && this.context.state === 'running' && !document.hidden;
   }
 
   setEnabled(enabled) {
@@ -251,30 +356,40 @@ class CityAudioSystem {
 
   updatePool(pool, candidates, limit, now, dt, siren = false) {
     for (const slot of pool.values()) slot.selected = false;
-    let count = 0;
+    let count = 0, hrtfCount = 0;
     for (const source of candidates) {
       if (++count > limit) break;
       let slot = pool.get(source.id);
+      // Getting in or out of a vehicle changes its voice: retire the old one first
+      if (slot && slot.player !== source.player) continue;
       if (!slot) {
         // Retiring voices count against the budget, so rapid source changes cannot temporarily double the graph.
         if (pool.size >= limit) continue;
         const emitter = new SpatialEmitter(this.context, this.mix, this.reflections, this.acoustics,
-          siren ? 9 : source.kind === 'helicopter' ? 12 : 4, siren ? 0.9 : 0, siren);
-        slot = { emitter, voice: createMotorVoice(this.context, this.resources, siren ? 'siren' : source.kind, emitter.input),
-          distance: 0, x: source.x, y: source.y, z: source.z, fresh: true };
+          siren ? 9 : source.kind === 'helicopter' ? 12 : 4, { height: siren ? 0.9 : 0, directional: siren, hrtf: siren });
+        slot = { emitter, voice: createMotorVoice(this.context, this.resources, siren ? 'siren' : source.kind, emitter.input, source.player),
+          player: source.player, distance: 0, x: source.x, y: source.y, z: source.z, fresh: true };
         pool.set(source.id, slot);
       }
       slot.selected = true;
       slot.retire = 0;
       const jumped = Math.hypot(source.x - slot.x, source.y - slot.y, source.z - slot.z) > 35;
       const range = source.range;
+      // The camera sits behind the player's own vehicle, where equal-power panning sounds the same
+      if (!siren && !source.player && !slot.fresh) {
+        const hrtf = hrtfCount < HRTF_MOTORS && slot.distance < HRTF_RANGE * (slot.emitter.path.hrtf ? 1.25 : 1);
+        if (hrtf) hrtfCount++;
+        slot.emitter.setHRTF(hrtf, now);
+      }
       const distance = slot.emitter.update(source, this.listener, now, range, slot.fresh || jumped);
-      const radial = slot.fresh || jumped ? 0 : clamp((distance - slot.distance) / dt, -60, 60);
+      // Nor should a moving camera bend the pitch of the player's engine
+      const radial = slot.fresh || jumped || source.player ? 0 : clamp((distance - slot.distance) / dt, -60, 60);
       const params = this.motorParams;
       params.speed = source.speed;
       params.load = source.load;
       params.verticalSpeed = source.verticalSpeed;
       params.seed = source.seed;
+      params.sliding = source.sliding;
       params.doppler = clamp(343 / (343 + radial), 0.85, 1.18);
       slot.voice.update(params, now);
       slot.distance = distance;
@@ -303,8 +418,13 @@ class CityAudioSystem {
     const now = this.context.currentTime;
     const crash = kind === 'crash';
     const severity = clamp(options.severity ?? options.intensity ?? 1, 0, 1);
-    const ref = crash ? 4 + severity * 8 : kind === 'horn' ? 8 : kind === 'talk' ? 2 : 1.8;
-    const range = crash ? 50 + severity * 110 : kind === 'horn' ? 140 : kind === 'talk' ? 30 : kind === 'footstep' ? 22 : 35;
+    let [ref, range] = EVENT_REACH[kind];
+    if (crash) {
+      ref += severity * 8;
+      range += severity * 110;
+    } else if (kind === 'footstep') {
+      range -= 13 * this.sources.snapshot.traffic; // Traffic drowns out the steps of the people farther away
+    }
     if (Math.hypot(source.x - this.listener.x, source.y - this.listener.y, source.z - this.listener.z) > range) return false;
     if (crash || options.priority) {
       // Impacts are immediate, between the 10 Hz ambience updates. Reclaim finished events first, then let
@@ -333,16 +453,16 @@ class CityAudioSystem {
     }
     if (this.events.length >= this.limits.events) return false;
     const emitter = new SpatialEmitter(this.context, this.mix, this.reflections, this.acoustics,
-      ref, kind === 'talk' ? 1.5 : 0, kind === 'horn');
+      ref, { height: kind === 'talk' ? 1.5 : 0, directional: kind === 'horn', hrtf: kind !== 'footstep' && kind !== 'signal' });
     // Do not fade away the first few milliseconds of a crash: its spatial gain and filtering are ready at onset.
     emitter.update(source, this.listener, now, range, true, crash);
     const voice = playEvent(this.context, this.resources, kind, emitter.input, { seed: source.seed, ...options });
-    this.events.push({ kind, voice, emitter, id: source.id, range, severity, position: { ...source }, follow: kind === 'talk' || kind === 'horn' });
+    this.events.push({ kind, voice, emitter, id: source.id, range, severity, position: { ...source }, follow: kind === 'talk' || kind === 'horn' || kind === 'chirp' });
     return true;
   }
 
   crash(impact) {
-    if (!this.ready || !this.enabled || !this.haveListener || this.context?.state !== 'running' || document.hidden) return false;
+    if (!this.playing || !this.haveListener) return false;
     const { a, b, x, y, z, speed } = impact;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || a === b
       || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(speed) || speed <= 0.5) return false;
@@ -366,7 +486,7 @@ class CityAudioSystem {
     if (vehicle && separated && now - contact.horn > 1.5) {
       honked = this.emit('horn', { id: vehicle, x: vehicle.x, y: 0.7, z: vehicle.z,
         heading: vehicle.yaw + vehicle.yawOffset, seed: ++this.collisionSequence },
-      { intensity: 0.8, when: now + 0.12, priority: true });
+      { intensity: 0.8, when: now + 0.12, priority: true, bus: !!vehicle.bus });
       if (honked) contact.horn = this.lastHorn = now;
     }
     // Both pair orders share the gate. Sustained rubbing stays quiet, but a substantially stronger second hit
@@ -386,14 +506,30 @@ class CityAudioSystem {
   }
 
   honk(entity) {
-    if (!this.ready || !this.enabled || this.context?.state !== 'running' || entity?.type !== 'car') return;
+    if (!this.playing || entity?.type !== 'car') return;
     const now = this.context.currentTime;
     if (now - this.lastHorn < 0.8) return;
     if (this.emit('horn', { id: entity, ...entity.position, heading: entity.heading, seed: 4 }, { intensity: 0.7 })) this.lastHorn = now;
   }
 
+  // Somewhere blocks away a driver leans on the horn: no direct sound, only what the streets carry
+  farHorn(now) {
+    const gain = this.context.createGain();
+    gain.gain.value = 0.1 + Math.random() * 0.14;
+    const filter = this.context.createBiquadFilter();
+    setControlRate(filter.frequency, filter.detune, filter.Q, filter.gain);
+    filter.type = 'lowpass';
+    filter.frequency.value = 700 + Math.random() * 500;
+    filter.connect(gain).connect(this.reverb);
+    const options = { seed: Math.random() * 1000, bus: Math.random() < 0.2 };
+    playEvent(this.context, this.resources, 'horn', filter, options);
+    if (Math.random() < 0.35) playEvent(this.context, this.resources, 'horn', filter, { ...options, when: now + 0.6 + Math.random() * 0.3 });
+    this.farHornNodes?.forEach((node) => node.disconnect());
+    this.farHornNodes = [filter, gain];
+  }
+
   update(dt, elapsed, camera, night = false) {
-    if (!this.ready || !this.enabled || this.context?.state !== 'running' || document.hidden) return;
+    if (!this.playing) return;
     this.accumulator += dt;
     if (this.accumulator < 0.1) return;
     dt = Math.min(this.accumulator, 0.25);
@@ -410,7 +546,7 @@ class CityAudioSystem {
       const params = [listener.positionX, listener.positionY, listener.positionZ, listener.forwardX, listener.forwardY,
         listener.forwardZ, listener.upX, listener.upY, listener.upZ];
       for (let i = 0; i < params.length; i++) {
-        if (this.haveListener) smooth(params[i], values[i], now, 0.025);
+        if (this.haveListener) smooth(params[i], values[i], now, GLIDE);
         else params[i].setValueAtTime(values[i], now);
       }
     } else {
@@ -420,9 +556,9 @@ class CityAudioSystem {
     this.haveListener = true;
     this.acoustics.update(this.listener, now);
     const enclosure = this.acoustics.enclosure;
-    smooth(this.reflections.gain, 0.02 + enclosure * 0.22, now, 0.4);
+    smooth(this.reflections.gain, 0.015 + enclosure * 0.16, now, 0.4);
     smooth(this.reflectionFilter.frequency, 2400 + enclosure * 3400, now, 0.4);
-    smooth(this.master.gain, 0.65, now, 0.12);
+    smooth(this.master.gain, 0.8, now, 0.12);
     const sources = this.sources.collect(this.listener, elapsed);
     for (let i = this.events.length - 1; i >= 0; i--) {
       const event = this.events[i];
@@ -462,7 +598,7 @@ class CityAudioSystem {
             position.z = foot ? source.rightZ : source.leftZ;
             position.seed = source.seed;
             this.emit('footstep', position, { intensity: source.speed > 3 ? 0.65 : 0.4,
-              seed: source.seed + state.stepSequence++, speed: source.speed });
+              seed: source.seed + state.stepSequence++, speed: source.speed, soft: source.soft });
           }
         }
       }
@@ -494,19 +630,33 @@ class CityAudioSystem {
       const state = this.state(source, now);
       // a driver who sees the player about to hit it leans on the horn as it reacts
       if (source.warning && !state.warning && now - state.warned > 2) {
-        if (this.emit('horn', source, { intensity: 0.8, priority: true })) state.warned = this.lastHorn = now;
+        if (this.emit('horn', source, { intensity: 0.8, priority: true, bus: source.kind === 'bus' })) state.warned = this.lastHorn = now;
       }
       state.warning = source.warning;
+      if (source.acceleration < -5.5 && source.speed > 3 && !(now - state.chirped < 3)) {
+        if (this.emit('chirp', source, { intensity: 0.7, priority: true })) state.chirped = now;
+      }
+      // Buses set their brakes with a burst of air once they have stopped
+      if (source.speed > 1.5) state.rolling = true;
+      else if (state.rolling && source.speed < 0.15) {
+        state.rolling = false;
+        if (source.kind === 'bus') this.emit('airbrake', source, { intensity: 0.8, when: now + 0.1 + state.variation * 0.4 });
+      }
       state.stopped = source.blocked ? state.stopped + dt : 0;
       if (state.stopped > 4 && now > state.horn && now - this.lastHorn > 3) {
-        if (this.emit('horn', source, { intensity: 0.55 })) {
+        if (this.emit('horn', source, { intensity: 0.55, bus: source.kind === 'bus' })) {
           state.horn = now + 18 + state.variation * 15;
           this.lastHorn = now;
         }
       }
     }
-    Object.assign(this.windParams, { speed: Math.min(sources.motion, 50), altitude: position.y, traffic: sources.traffic, night: night ? 1 : 0, enclosure });
-    this.wind.update(this.windParams, now);
+    if (now >= this.nextFarHorn) {
+      if (this.nextFarHorn && sources.city > 0.3 && Math.random() < sources.city) this.farHorn(now);
+      this.nextFarHorn = now + (night ? 16 : 7) + Math.random() * 16;
+    }
+    Object.assign(this.ambienceParams, { speed: Math.min(sources.motion, 50), altitude: position.y, traffic: sources.traffic, night: night ? 1 : 0, enclosure,
+      park: sources.park, water: sources.water });
+    this.ambience.update(this.ambienceParams, now);
   }
 
   dispose() {
@@ -516,7 +666,8 @@ class CityAudioSystem {
     document.removeEventListener('keydown', this.onGesture);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.reset();
-    this.wind?.dispose(true);
+    this.worker?.terminate();
+    this.ambience?.dispose();
     for (const node of [this.mix, this.compressor, this.master, this.reflections, this.reverb, this.reflectionFilter]) node?.disconnect();
     if (this.context) {
       this.context.onstatechange = null;

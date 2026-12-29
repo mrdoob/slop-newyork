@@ -1,6 +1,7 @@
-import { signalPhase, walkSignal } from './city-config.js';
+import { CENTRAL_PARK_BOUNDS, getIslandBoundsAtZ, signalPhase, walkSignal } from './city-config.js';
 
-const MOTOR_RANGE = 180;
+const MOTOR_RANGE = 180; // Counted as traffic; the city ambience stands for what is beyond the voices' own range
+const VOICE_RANGE = 125;
 const SIREN_RANGE = 220;
 const PEOPLE_RANGE = 45;
 const SIGNAL_RANGE = 35;
@@ -36,6 +37,16 @@ function roadLoad(speed, acceleration, maxAcceleration) {
   return unit(acceleration / maxAcceleration + unit(speed / 2) * (0.12 + 0.28 * unit(speed / 30) ** 2));
 }
 
+// How hard the tires of the player's car are sliding, 0 to 1: `skid` where the driving physics works it out, or else
+// a guess from vx and vz. These hold the sideways part of its velocity, which reaches some 2.2 m/s at the limit of grip.
+function tireSliding(entity, keys) {
+  if (Number.isFinite(entity.skid)) return unit(entity.skid);
+  const sideways = Math.hypot(entity.vx, entity.vz);
+  const throttle = unit(+keys.forward) || -unit(+keys.backward);
+  const braking = entity.speed * throttle < 0 ? Math.abs(throttle) * unit((Math.abs(entity.speed) - 5) / 12) * 0.4 : 0;
+  return Math.max(unit((sideways - 1.6) / 1.2), braking);
+}
+
 function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed = 0) {
   item.id = id;
   item.kind = kind;
@@ -50,6 +61,8 @@ function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed,
   item.seed = seed;
   item.blocked = blocked;
   item.warning = false;
+  item.acceleration = 0;
+  item.sliding = 0;
   item.gain = gain;
   item.range = range;
 }
@@ -98,7 +111,7 @@ class CityAudioSources {
     this.signals = new NearestSources(2);
     this.snapshot = {
       motors: this.motors.items, sirens: this.sirens.items,
-      people: this.people.items, signals: this.signals.items, traffic: 0, motion: 0
+      people: this.people.items, signals: this.signals.items, traffic: 0, motion: 0, park: 0, water: 0, city: 1
     };
   }
 
@@ -109,16 +122,17 @@ class CityAudioSources {
     return dx * dx + dy * dy + dz * dz;
   }
 
-  motor(id, kind, x, y, z, speed, load, heading, police, player, seed, blocked, gain = 1, range = kind === 'helicopter' ? 500 : 160, verticalSpeed = 0) {
+  motor(id, kind, x, y, z, speed, load, heading, police, player, seed, blocked, gain = 1, range = kind === 'helicopter' ? 500 : VOICE_RANGE, verticalSpeed = 0) {
     const d2 = this.distanceSq(x, y, z);
     if (!Number.isFinite(d2)) return;
     if (police && d2 <= SIREN_RANGE * SIREN_RANGE) {
       const siren = this.sirens.take(d2);
       if (siren) writeMotor(siren, id, 'siren', x, y, z, speed, load, heading, player, seed, blocked, 1, 200);
     }
-    const reach = kind === 'helicopter' ? range : MOTOR_RANGE;
-    if (d2 > reach * reach) return;
-    const item = this.motors.take(player ? -1 : d2);
+    if (d2 > range * range) return;
+    // Voices go to the loudest vehicles: a bus carries farther than a car, and a waiting car is easily masked
+    const loudness = (kind === 'bus' ? 1.6 : 1) * (speed < 0.5 ? 0.7 : 1);
+    const item = this.motors.take(player ? -1 : d2 / (loudness * loudness));
     if (!item) return;
     writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed);
     return item;
@@ -138,6 +152,7 @@ class CityAudioSources {
     item.seed = rig.seed;
     item.phase = rig.phase;
     item.player = player;
+    item.soft = player && this.snapshot.park > 0 && y > 0.9; // Central Park's lawns are above the sidewalks
     item.conversation = player ? null : id.conversation || null;
     const left = rig.feet[0], right = rig.feet[1];
     item.leftX = left.px; item.leftY = left.py; item.leftZ = left.pz;
@@ -159,14 +174,28 @@ class CityAudioSources {
       const item = this.motor(v, v.bus ? 'bus' : v.engine, v.x, 0.7, v.z,
         v.speed, roadLoad(v.speed, v.acc, v.driver.a), v.yaw + v.yawOffset, !!v.isPolice, false, seedAt(seedOffset + i), blocked);
       // (a driver dodging the player, see traffic.js react)
-      if (item) item.warning = !!v.warning;
+      if (item) {
+        item.warning = !!v.warning;
+        item.acceleration = v.acc;
+      }
     }
+  }
+
+  // How deep into Central Park and how close to the rivers the listener is
+  surroundings({ x, z }) {
+    const cp = CENTRAL_PARK_BOUNDS;
+    this.snapshot.park = unit(Math.min(x - cp.minX, cp.maxX - x, z - cp.minZ, cp.maxZ - z) / 120);
+    const { westX, eastX } = getIslandBoundsAtZ(z);
+    const inland = Math.min(x - westX, eastX - x);
+    this.snapshot.water = 1 - unit(inland / 70);
+    this.snapshot.city = unit((inland + 400) / 400); // Fades out over the harbor
   }
 
   collect(listenerPosition, elapsed) {
     this.listener = listenerPosition;
     this.motors.items.length = this.sirens.items.length = this.people.items.length = this.signals.items.length = 0;
     this.snapshot.traffic = 0;
+    this.surroundings(listenerPosition);
     const active = this.controllers.getActiveEntity();
     const keys = this.controllers.keys;
     this.snapshot.motion = active.type === 'person' ? active.rig.speed
@@ -189,9 +218,10 @@ class CityAudioSources {
         const verticalSpeed = player && helicopter ? helicopterVerticalSpeed(entity) : 0;
         const load = player ? helicopter ? helicopterLoad(entity, keys, verticalSpeed) : driveLoad(keys, entity.speed, kind === 'cyclist') : 0;
         const gain = player ? 1 : helicopter ? 0.22 : 0.5;
-        const range = helicopter ? (player ? 500 : 200) : 160;
-        this.motor(entity, kind, x, y + (helicopter ? 2.66 : 0.7), z, player ? entity.speed : 0, load, entity.heading,
+        const range = helicopter ? (player ? 500 : 200) : VOICE_RANGE;
+        const item = this.motor(entity, kind, x, y + (helicopter ? 2.66 : 0.7), z, player ? entity.speed : 0, load, entity.heading,
           false, player, seedAt(i), false, gain, range, verticalSpeed);
+        if (item && player && kind === 'sedan') item.sliding = tireSliding(entity, keys);
       }
     }
 

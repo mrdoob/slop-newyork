@@ -36,7 +36,7 @@ function makeBuffer(ctx, duration, synthesize, peak = 0.6) {
   return buffer;
 }
 
-function footstep(ctx, seed) {
+function footstep(ctx, seed, soft = false) {
   const random = randomSource(seed);
   const soleTime = 0.024 + random() * 0.035;
   const scuffTime = soleTime + 0.025 + random() * 0.025;
@@ -58,6 +58,8 @@ function footstep(ctx, seed) {
     for (const contact of contacts) {
       if (t > contact.time) fragments += Math.exp(-(t - contact.time) * contact.decay) * contact.level;
     }
+    // Park ground gives way: a dull thud and the rustle of grass, without the hard heel
+    if (soft) return (bands[0] * 0.9 + body * 0.4) * heel + (bands[0] * 0.5 + body * 0.45) * roll + grit * drag * 0.3;
     // Short, differently coloured heel and sole contacts, followed by irregular concrete grit. No pitched kick.
     return (bands[0] * 0.25 + body * 0.9 + grit * 0.55) * heel
       + (bands[0] * 0.3 + body * 0.65 + grit * 0.15) * roll
@@ -175,6 +177,45 @@ function horn(ctx, duration, seed) {
   }, 0.7);
 }
 
+// The compressed air a bus dumps as its brakes set
+function airBrake(ctx, seed) {
+  const random = randomSource(seed);
+  const hold = 0.16 + random() * 0.14;
+  const coefficient = 1 - Math.exp(-TAU * 1500 / ctx.sampleRate), top = 1 - Math.exp(-TAU * 7500 / ctx.sampleRate);
+  let low = 0, air = 0;
+  return makeBuffer(ctx, 0.95, (t) => {
+    const noise = random() * 2 - 1;
+    low += (noise - low) * coefficient;
+    air += (noise - low - air) * top;
+    const release = Math.max(0, t - hold);
+    const valve = Math.exp(-t * 260) * 0.8;
+    // The jet starves as the reservoir empties, so it loses its top before its body
+    const dump = (1 - Math.exp(-t * 420)) * Math.exp(-release * 6.5);
+    return air * (dump + valve) + low * dump * 0.18;
+  }, 0.55);
+}
+
+// A driver's emergency stop: the tires bite, squeal at a falling pitch and let go
+function tireChirp(ctx, seed) {
+  const random = randomSource(seed);
+  const duration = 0.7 + random() * 0.35;
+  const tires = Array.from({ length: 3 }, () => ({ frequency: 760 + random() * 420, phase: random(), rate: 11 + random() * 14 }));
+  const lowCoefficient = 1 - Math.exp(-TAU * 500 / ctx.sampleRate), highCoefficient = 1 - Math.exp(-TAU * 2600 / ctx.sampleRate);
+  let low = 0, scrub = 0;
+  return makeBuffer(ctx, duration, (t) => {
+    const noise = random() * 2 - 1;
+    low += (noise - low) * lowCoefficient;
+    scrub += (noise - low - scrub) * highCoefficient;
+    let squeal = 0;
+    for (const tire of tires) {
+      tire.phase += tire.frequency * (1 - 0.2 * t / duration + 0.02 * Math.sin(t * tire.rate * 5) + scrub * 0.05) / ctx.sampleRate;
+      const phase = TAU * tire.phase;
+      squeal += (Math.sin(phase) + 0.4 * Math.sin(phase * 2) + 0.18 * Math.sin(phase * 3)) * (0.75 + 0.25 * Math.sin(t * tire.rate));
+    }
+    return (squeal * 0.3 + scrub * 0.9) * smoothstep(t / 0.05) * smoothstep((duration - t) / 0.22);
+  }, 0.5);
+}
+
 function crashBody(ctx, seed) {
   const random = randomSource(seed);
   const coefficients = [35, 200 + random() * 60, 800].map((frequency) => 1 - Math.exp(-TAU * frequency / ctx.sampleRate));
@@ -256,22 +297,135 @@ function crashDebris(ctx, seed) {
   }, 0.55);
 }
 
-function gustBuffer(ctx) {
-  // Low-rate, looping control signal: uneven overlapping gusts with a smooth seam, rather than a sine LFO.
-  const sampleRate = 8000, duration = 24;
-  const buffer = ctx.createBuffer(1, sampleRate * duration, sampleRate);
-  const data = buffer.getChannelData(0), random = randomSource(349);
-  const fast = Array.from({ length: 48 }, () => random()), slow = Array.from({ length: 12 }, () => random());
-  const interpolate = (knots, position) => {
-    const index = Math.floor(position), t = position - index;
-    const a = knots[(index + knots.length - 1) % knots.length], b = knots[index % knots.length];
-    const c = knots[(index + 1) % knots.length], d = knots[(index + 2) % knots.length];
+const AMBIENCE_RATE = 24000; // Nothing in these beds reaches 12 kHz, and they are the longest buffers.
+
+// A stereo loop. `synthesize` returns a filter chain for one channel: its state runs through the end of the loop
+// before it writes the start, so that the seam is an ordinary sample transition.
+function ambienceLoop(ctx, duration, seed, synthesize, rms) {
+  const buffer = ctx.createBuffer(2, duration * AMBIENCE_RATE, AMBIENCE_RATE);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel), random = randomSource(seed + channel * 57);
+    const noise = Float32Array.from(data, () => random() * 2 - 1);
+    const sample = synthesize(channel, random);
+    for (let i = data.length - AMBIENCE_RATE / 4; i < data.length; i++) sample(noise[i], i / data.length);
+    let energy = 0, peak = 0;
+    for (let i = 0; i < data.length; i++) {
+      data[i] = sample(noise[i], i / data.length);
+      energy += data[i] * data[i];
+      peak = Math.max(peak, Math.abs(data[i]));
+    }
+    const scale = Math.min(rms / Math.sqrt(energy / data.length), 0.95 / peak);
+    for (let i = 0; i < data.length; i++) data[i] *= scale;
+  }
+  return buffer;
+}
+
+const onePole = (frequency) => 1 - Math.exp(-TAU * frequency / AMBIENCE_RATE);
+
+// Smooth random curve through looping knots
+function wander(random, count) {
+  const knots = Array.from({ length: count }, () => random());
+  return (phase) => {
+    const position = phase * count, index = Math.floor(position), t = position - index;
+    const a = knots[(index + count - 1) % count], b = knots[index % count];
+    const c = knots[(index + 1) % count], d = knots[(index + 2) % count];
     return 0.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
   };
-  for (let i = 0; i < data.length; i++) {
-    const phase = i / data.length;
-    data[i] = 0.38 + 0.54 * clamp(interpolate(fast, phase * fast.length) * 0.36 + interpolate(slow, phase * slow.length) * 0.64);
+}
+
+// Uneven overlapping gusts, different in each ear, rather than a sine LFO
+function windLoop(ctx) {
+  return ambienceLoop(ctx, 24, 349, (channel, random) => {
+    const fast = wander(random, 48), slow = wander(random, 12);
+    const high = onePole(80);
+    let low = 0;
+    return (noise, phase) => {
+      low += (noise - low) * high;
+      return (noise - low) * (0.38 + 0.54 * clamp(fast(phase) * 0.36 + slow(phase) * 0.64));
+    };
+  }, 0.15);
+}
+
+// The hum that never stops in Manhattan: engines and ventilation below 200 Hz, and tire wash from the avenues
+// beyond the nearest cars, swelling as platoons leave the lights
+function cityLoop(ctx) {
+  return ambienceLoop(ctx, 17, 733, (channel, random) => {
+    const platoons = wander(random, 7), cars = wander(random, 23), rumble = wander(random, 11);
+    const a = onePole(45), b = onePole(170), c = onePole(420), d = onePole(1100);
+    let sub = 0, low = 0, mid = 0, wash = 0;
+    return (noise, phase) => {
+      sub += (noise - sub) * a;
+      low += (noise - sub - low) * b;
+      mid += (noise - mid) * c;
+      wash += (noise - mid - wash) * d;
+      return low * (2.6 + rumble(phase) * 1.6) + wash * (0.12 + 0.62 * clamp(platoons(phase)) ** 2 + 0.16 * clamp(cars(phase)));
+    };
+  }, 0.15);
+}
+
+// Small waves slapping the bulkhead: each breaks fast and drains slowly
+function waterLoop(ctx) {
+  return ambienceLoop(ctx, 13, 911, (channel, random) => {
+    const waves = Array.from({ length: 17 }, (_, i) => ({
+      start: (i + random() * 0.8) / 17, attack: 0.10 + random() * 0.16, decay: 0.35 + random() * 0.5, level: 0.3 + random() * 0.7
+    }));
+    const a = onePole(240), b = onePole(1500), c = onePole(4500);
+    let low = 0, body = 0, spray = 0;
+    return (noise, phase) => {
+      low += (noise - low) * a;
+      body += (noise - low - body) * b;
+      spray += (noise - body - spray) * c;
+      let slap = 0;
+      for (const wave of waves) {
+        const t = ((phase - wave.start + 1) % 1) * 13;
+        if (t < 3) slap += wave.level * (1 - Math.exp(-t / wave.attack)) * Math.exp(-t / wave.decay);
+      }
+      return low * 0.35 + body * (0.12 + slap * 0.9) + spray * slap * slap * 0.22;
+    };
+  }, 0.13);
+}
+
+// House sparrows chirp in uneven bouts; now and then a robin sings a slower, rounder phrase
+function birdLoop(ctx) {
+  const duration = 19, random = randomSource(1207);
+  const buffer = ctx.createBuffer(2, duration * AMBIENCE_RATE, AMBIENCE_RATE);
+  const channels = [buffer.getChannelData(0), buffer.getChannelData(1)];
+  const note = (start, length, from, to, bend, level, pan, warble = 0) => {
+    const count = Math.round(length * AMBIENCE_RATE), first = Math.round(start * AMBIENCE_RATE);
+    const left = Math.cos((pan + 1) * Math.PI / 4) * level, right = Math.sin((pan + 1) * Math.PI / 4) * level;
+    const delay = Math.round(pan * 12); // Up to half a millisecond between the ears
+    let phase = 0;
+    for (let i = 0; i < count; i++) {
+      const t = i / count;
+      phase += TAU * (from + (to - from) * t + bend * Math.sin(Math.PI * t) + warble * Math.sin(t * length * TAU * 38)) / AMBIENCE_RATE;
+      const value = (Math.sin(phase) + 0.12 * Math.sin(phase * 2)) * Math.sin(Math.PI * t) ** 1.4;
+      channels[0][(first + i + Math.max(0, delay)) % channels[0].length] += value * left;
+      channels[1][(first + i + Math.max(0, -delay)) % channels[1].length] += value * right;
+    }
+  };
+  for (let bird = 0; bird < 6; bird++) {
+    const pan = random() * 1.8 - 0.9, level = 0.15 + random() ** 2 * 0.85, pitch = 3300 + random() * 1100;
+    let time = random() * 4;
+    while (time < duration) {
+      for (let chirps = 1 + Math.floor(random() * 5); chirps > 0; chirps--) {
+        const length = 0.055 + random() * 0.06;
+        note(time, length, pitch * (0.92 + random() * 0.1), pitch * (0.78 + random() * 0.16), 900 + random() * 700, level * (0.7 + random() * 0.3), pan);
+        time += length + 0.09 + random() * 0.24;
+      }
+      time += 1.2 + random() * 4.5;
+    }
   }
+  for (const [start, pan, level] of [[3.5, -0.5, 0.5], [12.2, 0.6, 0.35]]) {
+    let time = start;
+    for (let i = 0; i < 9; i++) {
+      const pitch = 2100 + random() * 900, length = 0.13 + random() * 0.12;
+      note(time, length, pitch, pitch * (0.85 + random() * 0.35), 250, level, pan, 60);
+      time += length + (i % 3 === 2 ? 0.34 : 0.05);
+    }
+  }
+  let peak = 0;
+  for (const data of channels) for (const value of data) peak = Math.max(peak, Math.abs(value));
+  for (const data of channels) for (let i = 0; i < data.length; i++) data[i] *= 0.6 / peak;
   return buffer;
 }
 
@@ -296,6 +450,7 @@ export function createEventResources(ctx, resources) {
   return {
     ...resources,
     footsteps: Array.from({ length: 8 }, (_, i) => footstep(ctx, i + 1)),
+    softFootsteps: Array.from({ length: 5 }, (_, i) => footstep(ctx, i + 41, true)),
     syllables: speakers.map((speaker, voice) => Array.from({ length: 4 }, (_, i) => speechFragment(ctx, speaker, i + voice * 4 + 20))),
     horns: [0.22, 0.37, 0.55].map((duration, i) => horn(ctx, duration, 17 + i)),
     crashes: {
@@ -303,7 +458,9 @@ export function createEventResources(ctx, resources) {
       metal: Array.from({ length: 3 }, (_, i) => crashMetal(ctx, i + 401)),
       debris: Array.from({ length: 3 }, (_, i) => crashDebris(ctx, i + 501))
     },
-    gusts: gustBuffer(ctx),
+    airBrakes: [0, 1].map((i) => airBrake(ctx, i + 601)),
+    chirps: [0, 1, 2].map((i) => tireChirp(ctx, i + 701)),
+    ambience: { wind: windLoop(ctx), city: cityLoop(ctx), water: waterLoop(ctx), birds: birdLoop(ctx) },
     signalTick: signal(ctx, false),
     signalWalk: signal(ctx, true)
   };
@@ -313,7 +470,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
   const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35 };
+  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -365,7 +522,8 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
 
   if (kind === 'footstep') {
     const speed = clamp(Math.abs(finite(options.speed)) / 8);
-    play(resources.footsteps[Math.floor(random() * resources.footsteps.length)], start, 0.9 + random() * 0.17 + speed * 0.13);
+    const steps = options.soft ? resources.softFootsteps : resources.footsteps;
+    play(steps[Math.floor(random() * steps.length)], start, 0.9 + random() * 0.17 + speed * 0.13);
   } else if (kind === 'talk') {
     const identity = randomSource(finite(options.voiceSeed, finite(options.seed, 1)));
     const voice = resources.syllables[Math.floor(identity() * resources.syllables.length)];
@@ -380,7 +538,12 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
       variant = (variant + 1 + Math.floor(random() * (voice.length - 1))) % voice.length;
     }
   } else if (kind === 'horn') {
-    play(resources.horns[Math.floor(random() * resources.horns.length)], start, 0.94 + random() * 0.12);
+    play(resources.horns[Math.floor(random() * resources.horns.length)], start,
+      // A bus sounds a deeper pair of trumpets
+      (0.94 + random() * 0.12) * (options.bus ? 0.74 : 1));
+  } else if (kind === 'airbrake' || kind === 'chirp') {
+    const buffers = kind === 'chirp' ? resources.chirps : resources.airBrakes;
+    play(buffers[Math.floor(random() * buffers.length)], start, 0.92 + random() * 0.16);
   } else if (kind === 'crash') {
     const severity = clamp(finite(options.severity, intensity));
     const variant = Math.floor(random() * resources.crashes.body.length);
@@ -406,85 +569,75 @@ function smoothParameter(parameter, timeConstant, epsilon = 0.0001) {
   };
 }
 
-export function createWindVoice(ctx, resources, output) {
+// The background: wind, city hum, water and birds. One stereo loop each, whose movement is in the samples; water and
+// birds only run where they can be heard.
+export function createAmbience(ctx, resources, output) {
   const master = ctx.createGain();
   master.gain.setValueAtTime(0, ctx.currentTime);
   master.gain.setTargetAtTime(1, ctx.currentTime, 0.8);
   master.connect(output);
-  const nodes = [master], sources = [], channels = [];
-  let disposed = false, remaining = 4;
-  const disconnect = () => {
-    for (const node of nodes) node.disconnect();
+  const layers = {};
+  const start = (name, cutoff) => {
+    const source = ctx.createBufferSource(), gain = ctx.createGain();
+    source.buffer = resources[name];
+    source.loop = true;
+    gain.gain.value = 0;
+    const layer = { source, gain, level: smoothParameter(gain.gain, 0.8), silent: NaN };
+    if (cutoff) {
+      const filter = layer.filter = ctx.createBiquadFilter();
+      setControlRate(filter.frequency, filter.detune, filter.Q, filter.gain);
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      filter.Q.value = 0.4;
+      layer.cutoff = smoothParameter(filter.frequency, 0.8, 1);
+      source.connect(filter).connect(gain);
+    } else source.connect(gain);
+    gain.connect(master);
+    source.start(ctx.currentTime, Math.random() * source.buffer.duration);
+    return layers[name] = layer;
   };
-  for (let i = 0; i < 2; i++) {
-    const noise = ctx.createBufferSource();
-    noise.buffer = resources.noise;
-    noise.loop = true;
-    const highpass = ctx.createBiquadFilter();
-    setControlRate(highpass.frequency, highpass.detune, highpass.Q, highpass.gain);
-    highpass.type = 'highpass';
-    highpass.frequency.value = 80;
-    highpass.Q.value = 0.5;
-    const lowpass = ctx.createBiquadFilter();
-    setControlRate(lowpass.frequency, lowpass.detune, lowpass.Q, lowpass.gain);
-    lowpass.type = 'lowpass';
-    lowpass.frequency.value = 1550;
-    lowpass.Q.value = 0.4;
-    const air = ctx.createGain();
-    air.gain.value = 0.010;
-    const rumbleFilter = ctx.createBiquadFilter();
-    setControlRate(rumbleFilter.frequency, rumbleFilter.detune, rumbleFilter.Q, rumbleFilter.gain);
-    rumbleFilter.type = 'lowpass';
-    rumbleFilter.frequency.value = 480;
-    rumbleFilter.Q.value = 0.5;
-    const rumble = ctx.createGain();
-    rumble.gain.value = 0.006;
-    const pan = ctx.createStereoPanner();
-    pan.pan.value = i ? 0.7 : -0.7;
-    const gust = ctx.createBufferSource();
-    gust.buffer = resources.gusts;
-    gust.loop = true;
-    gust.playbackRate.value = i ? 0.79 : 1;
-    const modulation = ctx.createGain();
-    modulation.gain.value = 0;
-    noise.connect(highpass).connect(lowpass).connect(air).connect(modulation).connect(pan).connect(master);
-    highpass.connect(rumbleFilter).connect(rumble).connect(modulation);
-    gust.connect(modulation.gain);
-    channels.push({
-      air: smoothParameter(air.gain, 0.6),
-      rumble: smoothParameter(rumble.gain, 1),
-      cutoff: smoothParameter(lowpass.frequency, 0.8, 1)
-    });
-    sources.push(noise, gust);
-    nodes.push(noise, highpass, lowpass, air, rumbleFilter, rumble, pan, gust, modulation);
-    for (const source of [noise, gust]) source.onended = () => { if (--remaining === 0) disconnect(); };
-    noise.start(ctx.currentTime, i * resources.noise.duration * 0.43);
-    gust.start(ctx.currentTime, i * resources.gusts.duration * 0.37);
-  }
+  const stop = (name) => {
+    const { source, filter, gain } = layers[name];
+    source.stop();
+    for (const node of [source, filter, gain]) node?.disconnect();
+    delete layers[name];
+  };
+  const optional = (name, level, now) => {
+    let layer = layers[name];
+    if (level < 0.001) {
+      if (!layer) return;
+      layer.level(0, now);
+      if (!(now < layer.silent + 5)) {
+        if (Number.isNaN(layer.silent)) layer.silent = now;
+        else stop(name);
+      }
+      return;
+    }
+    layer ??= start(name);
+    layer.silent = NaN;
+    layer.level(level, now);
+  };
+  start('wind', 1550);
+  start('city', 1600);
   return {
-    update({ speed = 0, altitude = 0, night = 0, traffic = 0, enclosure = 0 } = {}, now = ctx.currentTime) {
-      if (disposed) return;
-      now = Math.max(ctx.currentTime, finite(now, ctx.currentTime));
+    update({ speed = 0, altitude = 0, night = 0, traffic = 0, enclosure = 0, park = 0, water = 0 }, now) {
       const motion = clamp(Math.abs(finite(speed)) / 55);
       const exposure = Math.sqrt(clamp(altitude / 300));
-      const quiet = 1 - clamp(Number(night)) * 0.3;
+      const quiet = 1 - clamp(night) * 0.3;
+      // Walls shelter ambient wind; the rush from riding or flying still follows the player's motion.
       const shelter = 1 - clamp(enclosure) * 0.65;
-      for (const channel of channels) {
-        // Walls shelter ambient wind; the rush from riding or flying still follows the player's motion.
-        channel.air((0.010 * shelter + motion * 0.012 + exposure * 0.015) * quiet, now);
-        channel.cutoff(1550 + motion * 700 + exposure * 850, now);
-        channel.rumble((0.003 + clamp(traffic) * 0.020) * quiet * (1 - exposure * 0.5), now);
-      }
+      layers.wind.level((0.020 * shelter + motion * 0.05 + exposure * 0.045) * quiet, now);
+      layers.wind.cutoff(1550 + motion * 700 + exposure * 850, now);
+      // Rooftops and helicopters hear the whole city, duller; the middle of the park is almost out of its reach.
+      layers.city.level((0.035 + clamp(traffic) * 0.075) * quiet * (1 - clamp(park) * 0.55) * (1 - exposure * 0.35), now);
+      layers.city.cutoff(1600 - exposure * 900 - clamp(park) * 700, now);
+      const ground = 1 - clamp(altitude / 60);
+      optional('water', clamp(water) * ground * 0.16, now);
+      optional('birds', clamp(park) * ground * (1 - clamp(night)) * 0.07, now);
     },
-    dispose(immediate = false) {
-      if (disposed) return;
-      disposed = true;
-      const now = ctx.currentTime;
-      const fade = !immediate && ctx.state === 'running' ? 0.08 : 0;
-      master.gain.cancelScheduledValues(now);
-      master.gain.setTargetAtTime(0, now, 0.015);
-      for (const source of sources) source.stop(now + fade);
-      if (!fade) disconnect();
+    dispose() {
+      for (const name of Object.keys(layers)) stop(name);
+      master.disconnect();
     }
   };
 }
