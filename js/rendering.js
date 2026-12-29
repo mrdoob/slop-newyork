@@ -22,10 +22,13 @@ import { createBuildingReflections } from './building-reflections.js';
 
 /** `streetLight`, `heightMap` & `shade`: the light worked out from the height map of the city (street-light.js, city-light.js) */
 function createRendering({ renderer, scene, camera, lightingSystem, streetLight, heightMap, shade }) {
-  // Everything before the upscaling renders at 3/4 of the resolution (the scene with MSAA) and FidelityFX Super
-  // Resolution 1 reconstructs the full resolution, which cuts the GPU frame time by about a third.
-  const RENDER_SCALE = 0.75;
-  cityUniforms.uMipBias.value = Math.log2(RENDER_SCALE);
+  // Everything before the upscaling renders at a lower resolution (the scene with MSAA) and FidelityFX Super Resolution 1
+  // reconstructs that of the display.
+  // The scene gets a pixel to a CSS pixel on a high-density display (half its resolution, the most that FSR 1 is made for),
+  // and 3/4 of one on others.
+  const pixelRatio = () => Math.min(window.devicePixelRatio || 1, 2);
+  const renderScale = (ratio) => Math.min(0.75, 1 / ratio);
+  const RENDER_SCALE = renderScale(pixelRatio());
 
   // SSR traces the glossy surfaces with metalness (the ones the materials make mirror their surroundings) and fades out
   // with distance and roughness, so it spends its rays on visible reflections.
@@ -39,7 +42,6 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
 
   // Ground Truth Ambient Occlusion: contact shading under cars and people and along the foot of every wall
   const aoPass = ao(gBufferDepth, gBufferNormal, camera);
-  aoPass.resolutionScale = 0.5 * RENDER_SCALE; // half of the scene's resolution: no sharper at more, and the cost doubles
   aoPass.radius.value = 2.0;
   // Edge-aware filter for GTAO's per-pixel noise pattern (no TRAA to resolve it over time)
   const occlusion = denoise(aoPass.getTextureNode(), { depth: gBufferDepth, normal: gBufferNormal, camera });
@@ -60,8 +62,6 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
     camera,
     binaryRefine: true // refines the hits of the few coarse steps below, which keeps reflection edges precise
   });
-  // Reflections at the scene's own resolution, which keeps them sharp (about 3 ms more than half of it on an M1)
-  ssrPass.resolutionScale = RENDER_SCALE;
   ssrPass.blurQuality = 1;
   ssrPass.maxDistance.value = 42;
   ssrPass.thickness.value = 0.85;
@@ -109,7 +109,8 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
   scenePass.contextNode = context(lightingPass.contextNode, { invariant: true }); // on the G-buffer's very depth
 
   const colorGrade = createPostProcessing(renderer, scenePass.getTextureNode());
-  const upscaled = fsr1(rtt(colorGrade.outputNode, null, null, { depthBuffer: false, resolutionScale: RENDER_SCALE })).getTextureNode();
+  const graded = rtt(colorGrade.outputNode, null, null, { depthBuffer: false });
+  const upscaled = fsr1(graded).getTextureNode();
   // Plain textures don't tell the scene pass to wait for the effects, so the final pass names them first. The G-buffer goes
   // before GTAO, which would have it clear to white.
   const outputNode = Fn(() => {
@@ -125,7 +126,20 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
   const renderPipeline = new THREE.RenderPipeline(renderer, outputNode);
   renderPipeline.outputColorTransform = false; // already in colorGrade
 
-  return { renderPipeline, colorGrade, passes: [gBuffer, lightingPass, scenePass] };
+  /** For the display that the window is on. Call it when the window changes: it may have moved to another display. */
+  function updateResolution() {
+    const ratio = pixelRatio();
+    const scale = renderScale(ratio);
+    renderer.setPixelRatio(ratio);
+    for (const node of [gBuffer, lightingPass, scenePass, edges, litScene, reflections, graded]) node?.setResolutionScale(scale);
+    aoPass.resolutionScale = 0.5 * scale; // half of the scene's resolution: no sharper at more, and the cost doubles
+    ssrPass.resolutionScale = scale; // the scene's own, which keeps reflections sharp (about 3 ms more than half of it on an M1)
+    colorGrade.bloomPass.setResolutionScale(0.35 / ratio); // as wide a glow on every display
+    cityUniforms.uMipBias.value = Math.log2(scale);
+  }
+  updateResolution();
+
+  return { renderPipeline, colorGrade, updateResolution, passes: [gBuffer, lightingPass, scenePass] };
 }
 
 export { createRendering };
