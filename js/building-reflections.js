@@ -66,12 +66,18 @@ function createBuildingReflections({ camera, lighting, map, heights, shade, dept
         const p = origin.add(direction.mul(half)).toConst();
         If(lookUp(heights, p.xz).greaterThan(p.y), () => { far.assign(half); }).Else(() => { near.assign(half); });
       });
-      const p = origin.add(direction.mul(far)).toConst(), before = origin.add(direction.mul(near)).toConst();
-      const top = lookUp(heights, p.xz).toConst();
+      const inWall = origin.add(direction.mul(far)).toConst(), before = origin.add(direction.mul(near)).toConst();
+      const top = lookUp(heights, inWall.xz).toConst();
       const onRoof = top.lessThan(before.y).toConst();
       // The side of the cell that it came in by. The streets, and so most walls, run along the axes.
-      const throughX = lookUp(heights, vec2(p.x, before.z)).greaterThan(p.y).toConst();
+      const throughX = lookUp(heights, vec2(inWall.x, before.z)).greaterThan(inWall.y).toConst();
       const normal = onRoof.select(vec3(0, 1, 0), throughX.select(vec3(direction.x.sign().negate(), 0, 0), vec3(0, 0, direction.z.sign().negate()))).toConst();
+      // Where it meets that side exactly: what is left of the search's last step would make the windows' edges jagged
+      const corner = vec2(map.minX, map.minZ).toConst();
+      const side = inWall.xz.sub(corner).div(map.cell).floor().add(direction.xz.lessThan(0).select(1, 0)).mul(map.cell).add(corner).toConst();
+      const exact = onRoof.select(top.sub(origin.y).div(direction.y), throughX.select(side.x.sub(origin.x).div(direction.x), side.y.sub(origin.z).div(direction.z)));
+      far.assign(exact.clamp(near.sub(0.5), far));
+      const p = origin.add(direction.mul(far)).toConst();
       const dark = lookUp(shade, p.xz.add(normal.xz.mul(map.cell))).toConst();
       const lit = smoothstep(dark.sub(2), dark.add(2), p.y.add(2)).mul(max(normal.dot(sun), 0));
       const light = sunlight.mul(lit).add(skylight.mul(mix(0.25, 0.8, smoothstep(0, 70, p.y)))).toConst();
