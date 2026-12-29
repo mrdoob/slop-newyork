@@ -26,9 +26,9 @@ const SCREEN_GAIN = 4;
 const SCREEN_LIGHT_PARTS = 4; // frames in which the whole volume follows the pictures
 const PATCH = 9; // m, the largest piece of screen that shines from its centre
 
-/** The tallest building over every cell, from the buildings' colliders */
+/** The tallest building over every cell, from the buildings' colliders or, of those that have any, their `tiers` */
 function createHeightMap(colliders) {
-  const buildings = colliders.filter((c) => c.maxY > 4 && !((c.minY ?? 0) > 1));
+  const buildings = colliders.filter((c) => c.maxY > 4 && !((c.minY ?? 0) > 1)).flatMap((c) => c.tiers ?? c);
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   for (const c of buildings) {
     minX = Math.min(minX, c.minX); maxX = Math.max(maxX, c.maxX);

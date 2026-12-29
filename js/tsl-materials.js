@@ -1131,8 +1131,6 @@ function createPreWarBuildingMaterial(opts = {}) {
     windowRatioY = 0.58,
     litProbability = 0.36,
     warmth = 0.82,
-    crownGlowHeight = 9999.0,
-    crownGlowColor = 0xffe0a3,
     seed = 42.0,
     boxLocal = false,
     footprintLocal = false,
@@ -1140,7 +1138,7 @@ function createPreWarBuildingMaterial(opts = {}) {
     cornerPier = 1.2 // solid masonry at both ends of every wall above the shopfronts (box-local mode)
   } = opts;
 
-  const cacheKey = `${stoneColor}_${trimColor}_${windowWidth}_${floorHeight}_${litProbability}_${warmth}_${crownGlowHeight}_${seed}_${boxLocal}_${footprintLocal}_${cornerPier}_${brickShare}`;
+  const cacheKey = `${stoneColor}_${trimColor}_${windowWidth}_${floorHeight}_${litProbability}_${warmth}_${seed}_${boxLocal}_${footprintLocal}_${cornerPier}_${brickShare}`;
   if (_preWarCache.has(cacheKey)) {
     return _preWarCache.get(cacheKey);
   }
@@ -1154,12 +1152,10 @@ function createPreWarBuildingMaterial(opts = {}) {
   const cStone = uniform(new THREE.Color(stoneColor));
   const cTrim = uniform(new THREE.Color(trimColor));
   const cGlass = uniform(new THREE.Color(windowGlassColor));
-  const cCrown = uniform(new THREE.Color(crownGlowColor));
   const uWindowWidth = uniform(windowWidth);
   const uFloorHeight = uniform(floorHeight);
   const uLitProbability = uniform(litProbability);
   const uWarmth = uniform(warmth);
-  const uCrownGlowHeight = uniform(crownGlowHeight);
   const uSeed = uniform(seed);
   const uBrickShare = uniform(brickShare);
   const cSoot = color(0x4a4236);
@@ -1454,11 +1450,7 @@ function createPreWarBuildingMaterial(opts = {}) {
       .mul(glazing)
       .mul(cityUniforms.uInteriorGlow);
 
-    const crownMask = smoothstep(uCrownGlowHeight, uCrownGlowHeight.add(26.0), vCoord).mul(float(1.0).sub(isRoof.mul(0.5)));
-    const crownFlood = cCrown.mul(crownMask).mul(cityUniforms.uInteriorGlow).mul(0.55);
-
-    const emission = mix(winEmit, entrance.emissive, entrance.mask);
-    return emission.add(crownFlood);
+    return mix(winEmit, entrance.emissive, entrance.mask);
   })();
 
   _preWarCache.set(cacheKey, mat);

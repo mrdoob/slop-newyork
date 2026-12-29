@@ -38,7 +38,6 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
-  renderer.setPixelRatio(1.0);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
@@ -173,6 +172,7 @@ async function initApp() {
   const { renderPipeline, colorGrade } = rendering;
   window.addEventListener('resize', () => {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
+    rendering.updateResolution();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
   const ui = createInterface({ controllerManager, cameraSystem, lightingSystem, colorGrade, audioSystem, allBlocks: cityBlocks.allBlocks });
