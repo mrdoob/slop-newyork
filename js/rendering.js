@@ -24,9 +24,9 @@ import { createBuildingReflections } from './building-reflections.js';
 function createRendering({ renderer, scene, camera, lightingSystem, streetLight, heightMap, shade }) {
   // Everything before the upscaling renders at a lower resolution (the scene with MSAA) and FidelityFX Super Resolution 1
   // reconstructs that of the display.
-  // For comparison: the full resolution, for which FSR 1 only sharpens.
-  const pixelRatio = () => 1;
-  const renderScale = () => 1;
+  // For comparison: 3/4 of a pixel of the scene to a CSS pixel, on every display.
+  const pixelRatio = () => Math.min(window.devicePixelRatio || 1, 2);
+  const renderScale = (ratio) => 0.75 / ratio;
   const RENDER_SCALE = renderScale(pixelRatio());
 
   // SSR traces the glossy surfaces with metalness (the ones the materials make mirror their surroundings) and fades out
