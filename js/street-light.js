@@ -134,17 +134,20 @@ function createStreetLight(map, shade) {
   const bounce = Fn(() => sunlight.mul(vec3(...ALBEDO)).mul(sampleVolume(1)).mul(inReach))();
 
   let pending = 0, next = 0, version = -1, traced = false;
-  const cellNow = new THREE.Vector2();
+  const cellNow = new THREE.Vector2(), sunNow = new THREE.Vector3();
 
   function update(renderer, camera, light) {
     middle.value.set(camera.x, camera.z);
     sunlight.value.copy(light.color).multiplyScalar(light.intensity);
     cellNow.set(Math.floor(camera.x / CELL), Math.floor(camera.z / CELL));
+    sunNow.copy(light.position).normalize();
     const jump = !traced || cellNow.distanceTo(center.value) > SIZE / 8;
-    if (shade.version !== version || !cellNow.equals(center.value) || !traced) {
+    // The shade is ready before the sun is where it is going, as the time of day changes
+    const moved = sunNow.distanceToSquared(sun.value) > 1e-6;
+    if (shade.version !== version || moved || !cellNow.equals(center.value) || !traced) {
       version = shade.version;
       center.value.copy(cellNow);
-      sun.value.copy(light.position).normalize();
+      sun.value.copy(sunNow);
       pending = SLABS;
       traced = true;
     }
