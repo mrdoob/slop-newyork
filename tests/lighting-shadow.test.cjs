@@ -748,7 +748,6 @@ function loadLighting(globals = {}) {
     uSunColor: { value: new Color() },
     uSkyTopColor: { value: new Color() },
     uSkyHorizonColor: { value: new Color() },
-    uSkySunDir: { value: new Vector3() },
     uInteriorGlow: { value: 0 },
     uRoadWetness: { value: 0 }
   };

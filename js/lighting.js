@@ -409,7 +409,6 @@ class LightingSystem {
     cityUniforms.uSunColor.value.copy(s.lightColor).multiplyScalar(Math.min(1, s.lightIntensity));
     cityUniforms.uSkyTopColor.value.copy(s.skyTop);
     cityUniforms.uSkyHorizonColor.value.copy(s.skyHorizon);
-    cityUniforms.uSkySunDir.value.copy(s.lightDir);
     cityUniforms.uInteriorGlow.value = s.interiorGlow;
     cityUniforms.uRoadWetness.value = s.roadWetness;
 
