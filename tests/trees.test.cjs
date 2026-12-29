@@ -387,8 +387,8 @@ function makeBruteForceOracle(sites) {
   };
   const MAX_DIST = [3000, 1600, 950];
   const LOW_CUTOFF = 1150;
-  const LOD_NEAR = 35;
-  const LOD_MID = 110;
+  const LOD_NEAR = 26;
+  const LOD_MID = 75;
   const LOD_HYSTERESIS = 6;
   const N = sites.length;
   const px = new Float32Array(N);

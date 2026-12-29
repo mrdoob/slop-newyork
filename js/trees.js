@@ -67,11 +67,11 @@ function buildSprays(rng) {
       const pts = twig(f * 0.05, 0, f * 1.25 + R(-0.1, 0.1), R(0.66, 0.8) * (1 - Math.abs(f) * 0.4), f * 0.3);
       twigs.push({ type: 'twig', pts, w0: 0.011, w1: 0.004 });
       let side = rng() < 0.5 ? 1 : -1;
-      for (let t = R(0.12, 0.2); t < 0.97; t += R(0.085, 0.12)) {
+      for (let t = R(0.08, 0.14); t < 0.97; t += R(0.07, 0.1)) {
         const { p, a } = at(pts, t);
         side = -side;
         const la = a + side * R(0.5, 1.15);
-        const len = R(0.105, 0.16) * (1 - t * 0.2);
+        const len = R(0.115, 0.175) * (1 - t * 0.2);
         const stalk = len * R(0.3, 0.5);
         const q = [p[0] + Math.sin(la) * stalk, p[1] + Math.cos(la) * stalk];
         const layer = rng();
@@ -94,7 +94,7 @@ function buildSprays(rng) {
       const pts = twig(0, 0, f * 1.1 + R(-0.1, 0.1), R(0.56, 0.68) * (1 - Math.abs(f) * 0.3), f * 0.3);
       prims.push({ type: 'twig', pts, w0: 0.009, w1: 0.004 });
       let side = rng() < 0.5 ? 1 : -1;
-      for (let t = R(0.1, 0.16); t <= 1.0; t += R(0.14, 0.19)) {
+      for (let t = R(0.06, 0.12); t <= 1.0; t += R(0.09, 0.125)) {
         const { p, a } = at(pts, Math.min(t, 1));
         side = -side;
         const fa = a + side * R(0.35, 0.9);
@@ -104,7 +104,7 @@ function buildSprays(rng) {
         for (let s = 0.1; s < 0.98; s += 0.075) {
           const r = at(rachis, s);
           for (const sd of [-1, 1]) {
-            prims.push({ type: 'oval', p: r.p, a: r.a + sd * R(0.95, 1.35), len: R(0.032, 0.044), wid: 0.42, t: Math.min(1, t + s * 0.3), layer });
+            prims.push({ type: 'oval', p: r.p, a: r.a + sd * R(0.95, 1.35), len: R(0.04, 0.054), wid: 0.46, t: Math.min(1, t + s * 0.3), layer });
           }
         }
         const end = at(rachis, 1);
@@ -124,10 +124,10 @@ function buildSprays(rng) {
       const pts = twig(f * 0.06, 0, f * 1.5 + R(-0.1, 0.1), R(0.5, 0.76) * (1 - Math.abs(f) * 0.4), f * 0.4, 14);
       twigs.push({ type: 'twig', pts, w0: 0.009, w1: 0.003 });
       let side = rng() < 0.5 ? 1 : -1;
-      for (let t = R(0.06, 0.1); t < 0.97; t += R(0.085, 0.115)) {
+      for (let t = R(0.05, 0.08); t < 0.97; t += R(0.058, 0.08)) {
         const { p, a } = at(pts, t);
         side = -side;
-        leaves.push({ type: 'oval', p, a: a + side * R(0.55, 1.15), len: R(0.095, 0.13) * (1 - t * 0.2), wid: 0.6, skew: side * 0.12, t, layer: rng() });
+        leaves.push({ type: 'oval', p, a: a + side * R(0.55, 1.15), len: R(0.115, 0.155) * (1 - t * 0.2), wid: 0.62, skew: side * 0.12, t, layer: rng() });
       }
       const tip = at(pts, 1);
       leaves.push({ type: 'oval', p: tip.p, a: tip.a, len: 0.08, wid: 0.5, t: 1, layer: 1 });
@@ -428,29 +428,29 @@ function coverageMips(level0, size, tiles, cutoff = 128) {
 const SPECIES = [
   { // 0: London plane: tall clear trunk and leader with heavy ascending limbs, a broad rounded crown of big leaves
     name: 'plane', tiles: [0, 3],
-    trunk: { r: 0.3, top: 8.6, lean: 0.04, segs: 8 },
+    trunk: { r: 0.36, top: 8.6, lean: 0.04, segs: 8 },
     limbs: { n: 9, y: [3.3, 8.1], tilt: [1.12, 0.3], len: [4.7, 2.5], r: 0.55, up: 0.07, out: 0, droop: 0, jitter: 0.12, segs: 6 },
     branches: { n: 6, t: [0.25, 0.98], angle: [0.5, 0.95], len: [0.6, 0.36], up: 0.06, out: 0.02, droop: 0, jitter: 0.14, segs: 4 },
     twigs: { n: 4, t: [0.25, 1.0], angle: [0.6, 1.1], len: [1.05, 0.6], up: 0.02, out: 0, droop: 0.06, jitter: 0.16, segs: 2 },
-    cards: { perTwig: 3, scale: [1.0, 1.35], droop: 0.12 },
+    cards: { perTwig: 3, scale: [1.2, 1.6], droop: 0.12 },
     tints: [0x4b6630, 0x587237, 0x405a2a]
   },
   { // 1: Honey locust: slim trunk forking into spreading, zigzag limbs, an open layered crown of feathery fronds
     name: 'locust', tiles: [1],
-    trunk: { r: 0.19, top: 5.6, lean: 0.07, segs: 7 },
+    trunk: { r: 0.24, top: 5.6, lean: 0.07, segs: 7 },
     limbs: { n: 8, y: [2.6, 5.3], tilt: [1.2, 0.35], len: [4.2, 2.9], r: 0.6, up: 0.05, out: 0, droop: 0, jitter: 0.2, segs: 6 },
     branches: { n: 5, t: [0.25, 0.98], angle: [0.55, 1.05], len: [0.58, 0.38], up: 0.03, out: 0.03, droop: 0.02, jitter: 0.18, segs: 4 },
     twigs: { n: 4, t: [0.25, 1.0], angle: [0.55, 1.05], len: [0.95, 0.6], up: 0, out: 0, droop: 0.08, jitter: 0.16, segs: 2 },
-    cards: { perTwig: 3, scale: [1.0, 1.35], droop: 0.15 },
+    cards: { perTwig: 3, scale: [1.2, 1.6], droop: 0.15 },
     tints: [0x667a34, 0x73863c, 0x5a6f30]
   },
   { // 2: American elm: trunk forking low into upright limbs that arch outward, a tall vase with drooping twigs
     name: 'elm', tiles: [2],
-    trunk: { r: 0.28, top: 4.3, lean: 0.03, segs: 6 },
-    limbs: { n: 7, y: [3.0, 4.1], tilt: [0.6, 0.08], len: [6.5, 7.0], r: 0.56, up: 0, out: 0.075, droop: 0, jitter: 0.1, segs: 7 },
+    trunk: { r: 0.34, top: 4.3, lean: 0.03, segs: 6 },
+    limbs: { n: 9, y: [2.9, 4.1], tilt: [0.6, 0.08], len: [6.5, 7.0], r: 0.56, up: 0, out: 0.075, droop: 0, jitter: 0.1, segs: 7 },
     branches: { n: 8, t: [0.2, 1.0], angle: [0.5, 1.05], len: [0.44, 0.24], up: 0, out: 0.05, droop: 0.07, jitter: 0.12, segs: 4 },
     twigs: { n: 4, t: [0.2, 1.0], angle: [0.5, 1.2], len: [1.25, 0.8], up: 0, out: 0, droop: 0.16, jitter: 0.16, segs: 2 },
-    cards: { perTwig: 3, scale: [1.05, 1.4], droop: 0.35 },
+    cards: { perTwig: 3, scale: [1.35, 1.8], droop: 0.35 },
     tints: [0x45602d, 0x516b33, 0x3c5528]
   }
 ];
@@ -802,7 +802,8 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
   // The leaves deepest in the crown are dark and behind others from all sides: drawing them costs, and doesn't show
   const visible = (share) => {
     const least = cards.map((c) => c.open).sort((a, b) => a - b)[Math.floor(cards.length * (1 - share))];
-    return cards.filter((c) => c.open >= least);
+    // The outermost first, so that they hide the others before those are shaded
+    return cards.filter((c) => c.open >= least).sort((a, b) => b.open - a.open);
   };
 
   const aoAt = (p) => crown.barkAO(p);
@@ -812,7 +813,7 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
       if (lod === 0) addTube(gb, b, [9, 6, 4, 3][b.level], [1, 1, 2, 2][b.level], aoAt, swayWeight);
       else if (b.level <= 1) addTube(gb, b, [5, 3][b.level], [3, 3][b.level], aoAt, swayWeight);
     }
-    const used = lod === 0 ? visible(0.68) : visible(0.75).filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.35 }));
+    const used = lod === 0 ? visible(0.7) : visible(0.8).filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.35 }));
     for (const c of used) addCard(gb, c, lod === 0);
     const g = gb.build();
     g.userData = { species: sp.name, variant, lod, cards: used.length, triangles: gb.idx.length / 3 };
@@ -824,8 +825,8 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
 // 5. TREE FIELD: per-tree level of detail, with spatial cells culled separately in the view and shadow passes
 // =====================================================================================================================
 const TREE_CELL_SIZE = 200;
-const LOD_NEAR = 35; // full detail within (m)
-const LOD_MID = 110; // fewer, larger cards within; impostors beyond
+const LOD_NEAR = 26; // full detail within (m)
+const LOD_MID = 75; // fewer, larger cards within; impostors beyond
 const LOD_HYSTERESIS = 6;
 // Draw distance per tier (0 park & plaza, 1 avenue & esplanade, 2 cross-street); at street level everything beyond
 // LOW_CUTOFF is behind the buildings anyway
