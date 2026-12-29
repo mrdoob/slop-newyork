@@ -229,6 +229,7 @@ test('setupSceneCulling leaves far static opaque meshes, lights, sky and transpa
   scene.add(root);
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: false });
   mesh.geometry.boundingSphere = { clone: () => ({ applyMatrix4: () => ({ center: { x: 0, y: 0, z: 0 }, radius: 50 }) }) };
+  mesh.geometry.attributes.position = { count: 3 };
   const sky = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: false, depthWrite: false });
   const decal = new THREE.Mesh(new THREE.BufferGeometry(), { transparent: true, depthWrite: false });
   const light = new THREE.Group();

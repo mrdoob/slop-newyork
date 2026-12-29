@@ -129,3 +129,18 @@ test('the shader warm-up, before the first update, asks for no result', () => {
   const { query } = setup();
   query.onBeforeRender({ isOccluded: () => assert.fail('no pass has rendered yet') });
 });
+
+test('meshes with the same userData.occlusionGroup share a query, wherever they are', () => {
+  const { setupOcclusionCulling } = loadModule(
+    readFileSync(join(__dirname, '../js/occlusion-culling.js'), 'utf8'),
+    { imports: { 'three/webgpu': THREE, './scene-culling.js': { G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER } } }
+  );
+  const meshes = [0, 900, 1800].map((x) => {
+    const mesh = new Mesh({ boundingBox: new Box3(new Vector3(x, 0, 0), new Vector3(x + 10, 1, 10)) });
+    if (x < 1000) mesh.userData.occlusionGroup = 'cell';
+    return { mesh, reach: 500 };
+  });
+  const queries = [];
+  setupOcclusionCulling({ add: (o) => queries.push(o) }, meshes);
+  assert.equal(queries.length, 2);
+});

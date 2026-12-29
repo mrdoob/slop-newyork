@@ -2,9 +2,10 @@ import * as THREE from 'three/webgpu';
 import { G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER } from './scene-culling.js';
 
 // Occlusion culling for the static city: at street level the first row of buildings hides most of what is in view.
-// The static meshes are grouped by place and size, and the G-buffer pass (deferred.js) ends by drawing the bounding box of
-// each group in view with an occlusion query: a box without a single visible pixel hides its group from the G-buffer and
-// scene passes. The boxes write no colour or depth. A query's result arrives a frame or more later, so:
+// The static meshes are grouped by place and size (or by their userData.occlusionGroup), and the G-buffer pass
+// (deferred.js) ends by drawing the bounding box of each group in view with an occlusion query: a box without a single
+// visible pixel hides its group from the G-buffer and scene passes. The boxes write no colour or depth. A query's result
+// arrives a frame or more later, so:
 // - boxes are a little larger than what they hold, and a group is hidden only after a few results in a row;
 // - a group shows again with the first result that says so, whenever its box leaves the view, and on camera cuts.
 // Shadows are unaffected: the shadow cameras render layer 0, which hidden meshes stay on.
@@ -33,7 +34,7 @@ function setupOcclusionCulling(scene, meshes) {
     const cell = CELL * 2 ** scale;
     const x = Math.floor((_box.min.x + _box.max.x) / 2 / cell);
     const z = Math.floor((_box.min.z + _box.max.z) / 2 / cell);
-    const key = `${scale},${x},${z}`;
+    const key = mesh.userData.occlusionGroup || `${scale},${x},${z}`;
     let group = groups.get(key);
     if (!group) groups.set(key, (group = { meshes: [], box: new THREE.Box3(), reach: 0, query: null, results: 0, seen: 0, hidden: false }));
     group.meshes.push({ mesh, mask: 0 });
