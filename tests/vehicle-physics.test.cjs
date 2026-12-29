@@ -184,9 +184,12 @@ function trafficHarness(vehicles) {
   const context = { ...physics, vehicles, contactA: {}, contactB: {}, vehicleHit: {}, impacted: [], collisionStep: 0, clock: 0,
     clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)),
     shove(v, dx, dz) { v.x += dx; v.z += dz; },
-    reportCollision() {}, spawnCollisionSparks() {}, changeLanes() {},
+    reportCollision() {}, spawnCollisionSparks() {}, changeLanes() {}, goRound() {}, roomBehind: () => 0,
     accelerate(v) { v.acc = -3; }, steer() {}, enter() {}, leave() {} };
-  vm.runInNewContext(['CRASH_SPEED', 'SLIDE_FRICTION', 'SHOVE_REACH'].map(trafficConst).join('\n'), context);
+  vm.runInNewContext(['CRASH_SPEED', 'SLIDE_FRICTION', 'SHOVE_REACH', 'PEDAL_RISE', 'BRAKE_RISE'].map(trafficConst).join('\n'), context);
+  for (const name of ['playerBody', 'knockPlayer']) {
+    context[name] = vm.runInNewContext(`(${trafficSource.match(new RegExp(`^function ${name}\\([^]*?\\n\\}`, 'm'))[0]})`, context);
+  }
   for (const name of ['readTrafficBody', 'writeTrafficVelocity', 'impact', 'touch', 'crunch', 'collideWithPlayer', 'collideTraffic',
     'drive', 'knock', 'lampState']) {
     const source = trafficSource.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}`))?.[0];
@@ -198,7 +201,7 @@ function trafficHarness(vehicles) {
 
 function trafficCar(z, speed = 0, impactTime = 0) {
   return { x: 0, z, prevX: 0, prevZ: z, yaw: 0, yawOffset: 0, yawRate: 0, yawVel: 0, shaken: 0, blink: 0, blinkPhase: 0,
-    driver: { a: 2, b: 3, bMax: 8 }, acc: 0,
+    driver: { a: 2, b: 2.4, bLine: 3, bMax: 8 }, acc: 0, pace: 0.5, reaction: 0.8, ready: 0, pedal: 0, backing: 0, drift: 0,
     half: 2.25, halfWidth: 0.86, tx: 0, tz: 1, speed, vx: 0, vz: 0, impactTime, pitchVel: 0, rollVel: 0,
     edge: { len: 100 }, s: z, conn: null, axle: 1.38, dl: 0, dlv: 0, nose: 0,
     laneTimer: 10, gap: Infinity, leaderSpeed: 0, wait: 0 };
