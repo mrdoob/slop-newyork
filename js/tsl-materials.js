@@ -1849,9 +1849,10 @@ function createTreeImpostorMaterial(atlas, outlines) {
     vAcross.assign(across.mul(0.5).add(0.5));
 
     // For the camera the card stands through the tree's axis. For the sun it stands behind the crown, out of the way of the
-    // light that falls on the other one.
+    // light that falls on the other one, but above the ground, which under a high sun is less far behind. Along the light, moving
+    // it leaves the shadow where it is.
     const point = middle.add(right.mul(across.mul(halfWidth))).add(up.mul(height.sub(forward.xz.length().mul(foot))));
-    const behind = smoothstep(0.0, foot.mul(1.2), point.y).mul(halfWidth).add(0.5);
+    const behind = clamp(point.y.sub(1.0).div(max(forward.y, 0.05)), halfWidth.negate(), halfWidth.add(0.5));
     const placed = select(perspective, point, point.sub(forward.mul(behind)));
     return withPreviousPosition(turned(placed.mul(scale)).add(place.xyz));
   })();
