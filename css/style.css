@@ -655,6 +655,11 @@ body.menu-open #hud-fps { visibility: hidden; }
 
 .touch-action > [aria-hidden] { font-size: 22px; line-height: 1; }
 
+/* In the car, the jump & climb button is the handbrake */
+body[data-mode='car'] .touch-action { width: 76px; height: 76px; }
+body:not([data-mode='car']) .touch-action > .icon,
+body[data-mode='car'] .touch-arrow { display: none; }
+
 .touch-action.is-pressed {
   color: #17140a;
   background: var(--taxi);
@@ -674,7 +679,8 @@ body.touch-enabled .location {
   text-align: center;
 }
 
-/* The climb buttons sit above the readout */
+/* The buttons sit above the readout */
+body[data-mode='car'] .touch-actions,
 body[data-mode='helicopter'] .touch-actions { padding-bottom: 5rem; }
 
 body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }

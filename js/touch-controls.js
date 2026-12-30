@@ -1,6 +1,13 @@
 // Touch input stays separate from the keyboard, so releasing a finger never releases a held key.
 const DEAD_ZONE = 0.15;
 const MAX_RADIUS = 44;
+// What the buttons do in each mode; those without a label are hidden
+const BUTTON_LABELS = {
+  person: { up: 'Jump' },
+  car: { up: 'Handbrake' },
+  cyclist: {},
+  helicopter: { up: 'Ascend', down: 'Descend' }
+};
 
 class TouchControls {
   constructor(controllerManager) {
@@ -94,13 +101,14 @@ class TouchControls {
   }
 
   setMode(mode) {
-    if (!['person', 'car', 'cyclist', 'helicopter'].includes(mode)) return;
+    const labels = BUTTON_LABELS[mode];
+    if (!labels) return;
     this.reset();
     if (!this.root) return;
-    const labels = { up: mode === 'helicopter' ? 'Ascend' : 'Jump', down: 'Descend' };
     for (const button of this.buttons) {
       const action = button.getAttribute('data-touch-action');
-      button.hidden = (action === 'up' && mode !== 'person' && mode !== 'helicopter') || (action === 'down' && mode !== 'helicopter');
+      button.hidden = !labels[action];
+      if (button.hidden) continue;
       button.setAttribute('aria-label', labels[action]);
       const label = this.root.querySelector(`[data-touch-label="${action}"]`);
       if (label) label.textContent = labels[action];
