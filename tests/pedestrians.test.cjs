@@ -244,14 +244,13 @@ const pedestriansModule = loadModule(pedestriansSource, {
   imports: {
     './ragdoll.js': ragdollModule,
     './random.js': random,
-    './tsl-materials.js': { withPreviousPosition: (position) => position },
+    './tsl-materials.js': { withPreviousPosition: (position) => position, bumpNormal: () => node },
     'three/webgpu': { Vector3, Quaternion, Matrix4, BufferAttribute, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Mesh },
     'three/tsl': tslStub,
     'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries }
   }
 });
 const { PERSON_BONES, PersonCrowd, PersonRig, buildPersonGeometry } = pedestriansModule;
-const STRIDE = 34; // 15 bones x 2 vec4s, 3 appearance vec4s, the info vec4
 
 test('PersonCrowd keeps 1 warm-up instance for 2 updates, then hides empty LODs', () => {
   const crowd = new PersonCrowd(8, { farDistance: 34 });
@@ -263,8 +262,10 @@ test('PersonCrowd keeps 1 warm-up instance for 2 updates, then hides empty LODs'
     crowd.end();
     assert.equal(crowd.meshes[0].visible, true, `warm-up frame ${frame} near visible`);
     assert.equal(crowd.meshes[0].count, 1);
-    assert.equal(crowd.meshes[1].visible, true, `warm-up frame ${frame} far visible`);
+    assert.equal(crowd.meshes[1].visible, true, `warm-up frame ${frame} mid visible`);
     assert.equal(crowd.meshes[1].count, 1);
+    assert.equal(crowd.meshes[2].visible, true, `warm-up frame ${frame} far visible`);
+    assert.equal(crowd.meshes[2].count, 1);
   }
 
   crowd.begin();
@@ -273,18 +274,20 @@ test('PersonCrowd keeps 1 warm-up instance for 2 updates, then hides empty LODs'
   assert.equal(crowd.meshes[0].count, 0);
   assert.equal(crowd.meshes[1].visible, false);
   assert.equal(crowd.meshes[1].count, 0);
+  assert.equal(crowd.meshes[2].visible, false);
+  assert.equal(crowd.meshes[2].count, 0);
 
-  crowd.begin();
-  crowd.add(rig, 12);
-  crowd.end();
-  assert.equal(crowd.meshes[0].visible, true);
-  assert.equal(crowd.meshes[0].count, 1);
-  assert.equal(crowd.meshes[1].visible, false);
-  assert.equal(crowd.meshes[1].count, 0);
+  for (const [distance, level] of [[5, 0], [20, 1], [60, 2]]) {
+    crowd.begin();
+    crowd.add(rig, distance);
+    crowd.end();
+    assert.deepEqual(Array.from(crowd.meshes, (m) => m.count), [0, 1, 2].map((l) => (l === level ? 1 : 0)), `someone ${distance} m away`);
+    assert.deepEqual(Array.from(crowd.meshes, (m) => m.visible), [0, 1, 2].map((l) => l === level));
+  }
 });
 
 test('buildPersonGeometry assigns constant partId across every triangle so flat/interpolated part varyings never bleed', () => {
-  for (const detail of [1, 0]) {
+  for (const detail of [2, 1, 0]) {
     const geo = buildPersonGeometry(detail);
     const skin = geo.getAttribute('skin').array;
     const idx = geo.getIndex().array;
