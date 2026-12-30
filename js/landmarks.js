@@ -68,16 +68,6 @@ function buildLandmarks(scene) {
   const metlifeSignMat = new THREE.MeshBasicNodeMaterial({ map: metlifeSignTex });
 
   // Shared canonical landmark facade TSL materials (avoids compiling 13 separate WGSL pipelines)
-  const LIMESTONE = {
-    stoneColor: 0xdad0bc,
-    trimColor: 0xa89e8a,
-    windowGlassColor: 0x1a2836,
-    windowWidth: 2.5,
-    floorHeight: 3.6,
-    litProbability: 0.58,
-    warmth: 0.82,
-    seed: 19.31
-  };
   const MARBLE_STONE = {
     stoneColor: 0xe6e0d4,
     trimColor: 0xa09888,
@@ -108,37 +98,23 @@ function buildLandmarks(scene) {
     reflectivity: 0.88,
     seed: 58.2
   };
-  const landmarkLimestoneMat = createPreWarBuildingMaterial(LIMESTONE);
   const landmarkMarbleStoneMat = createPreWarBuildingMaterial(MARBLE_STONE);
   const landmarkSilverCurtainMat = createCurtainWallMaterial(SILVER_CURTAIN);
   const landmarkBronzeCurtainMat = createCurtainWallMaterial(BRONZE_CURTAIN);
   // Their box-local twins: box-shaped parts are re-emitted as facade boxes at the end (see below)
   const boxLocalTwins = new Map([
-    [landmarkLimestoneMat, createPreWarBuildingMaterial({ ...LIMESTONE, boxLocal: true })],
     [landmarkMarbleStoneMat, createPreWarBuildingMaterial({ ...MARBLE_STONE, boxLocal: true })],
     [landmarkSilverCurtainMat, createCurtainWallMaterial({ ...SILVER_CURTAIN, boxLocal: true })],
     [landmarkBronzeCurtainMat, createCurtainWallMaterial({ ...BRONZE_CURTAIN, boxLocal: true })]
   ]);
 
   // -------------------------------------------------------------------------------------------------------------------
-  // Every landmark is modelled around a local origin, then fitted onto its real lot (city-config.js LANDMARK_SITES: the
+  // The walls of most landmarks are surveyed buildings & their setbacks (towers.js); here are their crowns & fronts, in metres.
+  // The others are modelled around a local origin, then fitted onto their real lots (city-config.js LANDMARK_SITES: the
   // OpenStreetMap outline's grid-aligned box): scaled up to its real height (as wide as the real outline allows, about
   // the model's centre) and moved so its centre stands on the outline's centre. Its colliders follow.
   // -------------------------------------------------------------------------------------------------------------------
-  function tiersOf(objs) {
-    const tiers = [];
-    for (const o of objs) {
-      o.updateMatrixWorld(true);
-      o.traverse((mesh) => {
-        if (!mesh.isMesh) return;
-        const { min, max } = new THREE.Box3().setFromObject(mesh);
-        // Without the railings, fins & spires
-        if (Math.min(max.x - min.x, max.z - min.z) > 8) tiers.push({ minX: min.x, maxX: max.x, minZ: min.z, maxZ: max.z, maxY: max.y });
-      });
-    }
-    return tiers;
-  }
-  function fitToSite(objs, site, c0, { height, horizontal, stretch = false, setbacks = false, offset = [0, 0] } = {}) {
+  function fitToSite(objs, site, c0, { height, horizontal, offset = [0, 0] } = {}) {
     if (!site) return;
     const box = new THREE.Box3();
     for (const o of objs) {
@@ -148,17 +124,8 @@ function buildLandmarks(scene) {
     const size = box.getSize(new THREE.Vector3());
     const c = box.getCenter(new THREE.Vector3());
     const sy = height ? height / size.y : 1;
-    let sx;
-    let sz;
-    if (stretch) {
-      // fill the site's box exactly (parks & plazas)
-      sx = site.w / size.x;
-      sz = site.d / size.z;
-    } else {
-      // as tall as the real building, but never wider than its real outline (+6%) in either direction
-      const fit = Math.min(site.w / size.x, site.d / size.z) * 1.06;
-      sx = sz = horizontal ?? Math.min(sy, fit);
-    }
+    // as tall as the real building, but never wider than its real outline (+6%) in either direction
+    const sx = horizontal ?? Math.min(sy, Math.min(site.w / size.x, site.d / size.z) * 1.06), sz = sx;
     const tx = site.x + offset[0];
     const tz = site.z + offset[1];
     for (const o of objs) {
@@ -177,21 +144,8 @@ function buildLandmarks(scene) {
       k.maxZ = Math.max(z0, z1);
       k.maxY *= sy;
     }
-    // The colliders are a few boxes around it all. The light needs to know where the tower steps back (see createHeightMap)
-    if (setbacks) for (let i = c0; i < colliders.length; i++) colliders[i].tiers = i === c0 ? tiersOf(objs) : [];
   }
   const site = (name) => LANDMARK_SITES[name];
-  // A site spanning several real outlines (Grand Central + the MetLife Building over it)
-  const unionSite = (...names) => {
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const n of names) {
-      const t = LANDMARK_SITES[n];
-      if (!t) continue;
-      x0 = Math.min(x0, t.x - t.w / 2); x1 = Math.max(x1, t.x + t.w / 2);
-      z0 = Math.min(z0, t.z - t.d / 2); z1 = Math.max(z1, t.z + t.d / 2);
-    }
-    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 };
-  };
   // A park block's curb island as a site (Bryant Park & the library)
   const blockSite = (parkName) => {
     const b = BLOCKS.filter((q) => q.parkName === parkName && !q.median).sort((p, q) => q.area - p.area)[0];
@@ -202,92 +156,44 @@ function buildLandmarks(scene) {
   // 1. EMPIRE STATE BUILDING (Col 2, Row 5: 5th Ave & 34th St)
   // =========================================================================
   {
-    const c0 = colliders.length;
-    const b = getBlockBounds(2, 5);
+    // The tower's setbacks are the survey's (towers.js). Its crown starts on the 86th floor, 320 m up, in the middle of the shaft
+    const crown = site('Empire State Building'), up = 1.409;
     const esb = new THREE.Group();
-    esb.position.set(b.cx, 0, b.cz);
-
-    const esbMat = landmarkLimestoneMat;
-
-    // Five floors fill the whole lot, 128 x 57 m, and the tower rises from the middle of their roof
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(101.4, 18, 45.2), esbMat);
-    podium.position.y = 9;
-    podium.castShadow = true;
-    podium.receiveShadow = true;
-    esb.add(podium);
-
-    const portal = new THREE.Mesh(new THREE.BoxGeometry(3.2, 14, 12), limestoneTrimMat);
-    portal.position.set(50.9, 7, 0);
-    esb.add(portal);
-
-    const tier1 = new THREE.Mesh(new THREE.BoxGeometry(74, 38, 38), esbMat);
-    tier1.position.y = 18 + 19;
-    tier1.castShadow = true;
-    tier1.receiveShadow = true;
-    esb.add(tier1);
-
-    const tier2 = new THREE.Mesh(new THREE.BoxGeometry(56, 28, 35), esbMat);
-    tier2.position.y = 56 + 14;
-    tier2.castShadow = true;
-    tier2.receiveShadow = true;
-    esb.add(tier2);
-
-    const mainShaft = new THREE.Mesh(new THREE.BoxGeometry(37, 112, 32), esbMat);
-    mainShaft.position.y = 84 + 56;
-    mainShaft.castShadow = true;
-    mainShaft.receiveShadow = true;
-    esb.add(mainShaft);
-
-    for (const sx of [-20.4, 20.4]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.5, 96, 20), esbMat);
-      wing.position.set(sx, 84 + 48, 0);
-      wing.castShadow = true;
-      wing.receiveShadow = true;
-      esb.add(wing);
-    }
-
-    const tier3 = new THREE.Mesh(new THREE.BoxGeometry(32, 24, 26), esbMat);
-    tier3.position.y = 196 + 12;
-    tier3.castShadow = true;
-    esb.add(tier3);
-
-    const tier4 = new THREE.Mesh(new THREE.BoxGeometry(26, 18, 20), esbMat);
-    tier4.position.y = 220 + 9;
-    tier4.castShadow = true;
-    esb.add(tier4);
+    esb.position.set(crown.x + 0.5, 330 - 245 * up, crown.z + 2.5);
+    esb.scale.set(1.06, up, 1.06);
 
     // 86th-Floor Outdoor Observation Deck Terrace, Parapet Railing & Mullioned Glass Core
-    const obsTerrace = new THREE.Mesh(new THREE.BoxGeometry(23.8, 1.1, 17.8), limestoneTrimMat);
+    const obsTerrace = new THREE.Mesh(new THREE.BoxGeometry(40.4, 1.1, 25), limestoneTrimMat);
     obsTerrace.position.y = 238.4;
     esb.add(obsTerrace);
 
-    for (const pz of [-8.6, 8.6]) {
-      const railZ = new THREE.Mesh(new THREE.BoxGeometry(23.6, 1.25, 0.32), stainlessSteelMat);
+    for (const pz of [-12.3, 12.3]) {
+      const railZ = new THREE.Mesh(new THREE.BoxGeometry(40.2, 1.25, 0.32), stainlessSteelMat);
       railZ.position.set(0, 239.5, pz);
       esb.add(railZ);
     }
-    for (const px of [-11.6, 11.6]) {
-      const railX = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.25, 17.6), stainlessSteelMat);
+    for (const px of [-20, 20]) {
+      const railX = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.25, 24.6), stainlessSteelMat);
       railX.position.set(px, 239.5, 0);
       esb.add(railX);
     }
 
-    const obsDeck = new THREE.Mesh(new THREE.BoxGeometry(18.6, 6.4, 13.6), warmFloodMat);
+    const obsDeck = new THREE.Mesh(new THREE.BoxGeometry(36, 6.4, 20.6), warmFloodMat);
     obsDeck.position.y = 238.8 + 3.2;
     esb.add(obsDeck);
 
     // Architectural window mullions & upper cornice on 86th-floor observatory
-    for (let mx = -7.5; mx <= 7.5; mx += 3.0) {
-      const mullionZ = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.4, 13.95), darkBronzeFrameMat);
+    for (let mx = -15; mx <= 15; mx += 3.0) {
+      const mullionZ = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.4, 20.95), darkBronzeFrameMat);
       mullionZ.position.set(mx, 242.0, 0);
       esb.add(mullionZ);
     }
-    for (let mz = -5.0; mz <= 5.0; mz += 2.5) {
-      const mullionX = new THREE.Mesh(new THREE.BoxGeometry(18.95, 6.4, 0.45), darkBronzeFrameMat);
+    for (let mz = -7.5; mz <= 7.5; mz += 2.5) {
+      const mullionX = new THREE.Mesh(new THREE.BoxGeometry(36.35, 6.4, 0.45), darkBronzeFrameMat);
       mullionX.position.set(0, 242.0, mz);
       esb.add(mullionX);
     }
-    const obsCap = new THREE.Mesh(new THREE.BoxGeometry(19.8, 0.9, 14.8), limestoneTrimMat);
+    const obsCap = new THREE.Mesh(new THREE.BoxGeometry(37, 0.9, 21.6), limestoneTrimMat);
     obsCap.position.y = 245.2;
     esb.add(obsCap);
 
@@ -312,176 +218,89 @@ function buildLandmarks(scene) {
     esb.add(beacon);
 
     group.add(esb);
-    for (const [halfX, halfZ, maxY] of [[50.7, 22.6, 18], [37, 19, 56], [28, 17.5, 245]]) {
-      colliders.push({ minX: b.cx - halfX, maxX: b.cx + halfX, minZ: b.cz - halfZ, maxZ: b.cz + halfZ, maxY });
-    }
-    fitToSite([esb], site('Empire State Building'), c0, { height: 443, horizontal: 1.26, setbacks: true, offset: [1.1, 0] });
   }
 
   // =========================================================================
-  // 2. CHRYSLER BUILDING (Col 5, Row 3: Lexington Ave & 42nd St)
+  // 2. CHRYSLER BUILDING (Lexington Ave & 42nd St): its crown over the survey's setbacks (towers.js)
   // =========================================================================
   {
-    const c0 = colliders.length;
-    const b = getBlockBounds(5, 3);
+    const s0 = site('Chrysler Building');
     const chrysler = new THREE.Group();
-    chrysler.position.set(b.cx - 8, 0, b.cz + 6);
+    chrysler.position.set(s0.x + 0.2, 0, s0.z - 0.8);
 
-    const chryslerShaftMat = landmarkMarbleStoneMat;
-    const crownMat = chryslerCrownMat;
-
-    const base = new THREE.Mesh(new THREE.BoxGeometry(50, 24, 44), chryslerShaftMat);
-    base.position.y = 12;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    chrysler.add(base);
-
-    const step1 = new THREE.Mesh(new THREE.BoxGeometry(40, 24, 34), chryslerShaftMat);
-    step1.position.y = 24 + 12;
-    step1.castShadow = true;
-    step1.receiveShadow = true;
-    chrysler.add(step1);
-
-    const step2 = new THREE.Mesh(new THREE.BoxGeometry(31, 22, 28), chryslerShaftMat);
-    step2.position.y = 48 + 11;
-    step2.castShadow = true;
-    step2.receiveShadow = true;
-    chrysler.add(step2);
-
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(24, 102, 24), chryslerShaftMat);
-    shaft.position.y = 70 + 51;
-    shaft.castShadow = true;
-    shaft.receiveShadow = true;
-    chrysler.add(shaft);
-
-    // 61st floor Silver Eagle Gargoyles at all 4 corners
-    for (const gx of [-12.2, 12.2]) {
-      for (const gz of [-12.2, 12.2]) {
-        const gargoyle = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.8, 6), stainlessSteelMat);
-        gargoyle.position.set(gx * 1.06, 169, gz * 1.06);
-        gargoyle.rotation.x = gz > 0 ? Math.PI * 0.38 : -Math.PI * 0.38;
-        gargoyle.rotation.z = gx > 0 ? -Math.PI * 0.38 : Math.PI * 0.38;
-        chrysler.add(gargoyle);
+    // The eagles on the 61st floor, looking out from the corners
+    for (const gx of [-1, 1]) {
+      for (const gz of [-1, 1]) {
+        const eagle = new THREE.Mesh(new THREE.ConeGeometry(0.95, 4.6, 6), stainlessSteelMat);
+        eagle.position.set(gx * 14.2, 199, gz * 14.2);
+        eagle.rotation.set(gz * Math.PI * 0.42, 0, -gx * Math.PI * 0.42);
+        chrysler.add(eagle);
       }
     }
 
-    // 7-Tier Terraced Art Deco Sunburst Crown with radiating triangular clerestory windows
-    const numTiers = 7;
-    let curY = 172;
-    for (let t = 0; t < numTiers; t++) {
-      const u = t / numTiers;
-      const w = 22.8 * (1.0 - u * 0.72);
-      const h = 6.8 * (1.0 - u * 0.16);
-
-      const tierCore = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.82), crownMat);
-      tierCore.position.y = curY + h * 0.5;
-      chrysler.add(tierCore);
-
-      const tierCross = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, h, w), crownMat);
-      tierCross.position.y = curY + h * 0.5;
-      chrysler.add(tierCross);
-
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, 0.55, w + 0.7), stainlessSteelMat);
-      rib.position.y = curY + h;
-      chrysler.add(rib);
-
-      curY += h;
+    // Seven terraced arches on every side, each a vault through the crown: [width, foot, top], in metres. Triangular windows
+    // radiate along their rims
+    for (const [w, foot, top] of [[22.2, 226.5, 235], [20.4, 226, 242], [17.3, 234, 249], [13.9, 240, 256], [9.9, 247, 262], [8.1, 254, 267], [5.8, 260, 272]]) {
+      const half = w / 2, rise = half * 1.2, spring = top - rise, depth = w * 0.94, rim = Math.max(0.35, 1 - 4.6 / half);
+      const arch = (a, k) => [-Math.cos(a) * half * k, spring + Math.sin(a) * rise * k];
+      const STEPS = 20;
+      const front = { positions: [], uvs: [] }, steel = { positions: [], uvs: [] };
+      const quad = (part, a, b, c, d, uvs) => {
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          part.positions.push(...[a, b, c, d][k]);
+          part.uvs.push(...(uvs ? uvs[k] : [0, 0]));
+        }
+      };
+      for (let i = 0; i < STEPS; i++) {
+        const a0 = (i / STEPS) * Math.PI, a1 = ((i + 1) / STEPS) * Math.PI;
+        const [x0, y0] = arch(a0, 1), [x1, y1] = arch(a1, 1), [u0, v0] = arch(a0, rim), [u1, v1] = arch(a1, rim), z = depth / 2;
+        const uvs = [[i / STEPS, 0], [(i + 1) / STEPS, 0], [(i + 1) / STEPS, 1], [i / STEPS, 1]];
+        quad(front, [u1, v1, z], [u0, v0, z], [x0, y0, z], [x1, y1, z], [uvs[1], uvs[0], uvs[3], uvs[2]]);
+        quad(front, [u0, v0, -z], [u1, v1, -z], [x1, y1, -z], [x0, y0, -z], uvs);
+        quad(steel, [x0, y0, z], [x0, y0, -z], [x1, y1, -z], [x1, y1, z]);
+        quad(steel, [0, spring, z], [u0, v0, z], [u1, v1, z], [0, spring, z]);
+        quad(steel, [0, spring, -z], [u1, v1, -z], [u0, v0, -z], [0, spring, -z]);
+      }
+      for (const z of [-depth / 2, depth / 2]) {
+        const x = Math.sign(z) * half;
+        quad(steel, [-x, foot, z], [x, foot, z], [x, spring, z], [-x, spring, z]);
+        quad(steel, [x, foot, z], [x, foot, -z], [x, spring, -z], [x, spring, z]);
+      }
+      for (const [part, material] of [[front, chryslerCrownMat], [steel, stainlessSteelMat]]) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(part.positions, 3));
+        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(part.uvs, 2));
+        geometry.computeVertexNormals();
+        for (const turn of [0, Math.PI / 2]) {
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.rotation.y = turn;
+          mesh.castShadow = mesh.receiveShadow = true;
+          chrysler.add(mesh);
+        }
+      }
     }
 
-    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 1.35, 38, 12), stainlessSteelMat);
-    needle.position.y = curY + 18;
+    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 1.6, 50, 12), stainlessSteelMat);
+    needle.position.y = 294;
     chrysler.add(needle);
-
     const cBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 8), beaconMat);
-    cBeacon.position.y = curY + 37.5;
+    cBeacon.position.y = 319;
     chrysler.add(cBeacon);
-
     group.add(chrysler);
-    colliders.push({
-      minX: b.cx - 33,
-      maxX: b.cx + 17,
-      minZ: b.cz - 16,
-      maxZ: b.cz + 28,
-      maxY: 225
-    });
-    fitToSite([chrysler], site('Chrysler Building'), c0, { height: 319, setbacks: true });
   }
 
   // =========================================================================
-  // 3. ONE VANDERBILT (Col 3, Row 3: Vanderbilt Ave & 42nd St)
+  // 4. GRAND CENTRAL TERMINAL (42nd St & Park Ave): its front on 42nd Street; the walls are the survey's
   // =========================================================================
   {
-    const c0 = colliders.length;
-    const b = getBlockBounds(3, 3);
-    const vanderbilt = new THREE.Group();
-    vanderbilt.position.set(b.cx + 12, 0, b.cz + 5);
-
-    const ovMat = landmarkSilverCurtainMat;
-
-    const segments = [
-      { w: 40, d: 38, h: 68, y: 0, ox: 0, oz: 0 },
-      { w: 35, d: 33, h: 72, y: 66, ox: 1.0, oz: -1.0 },
-      { w: 29, d: 28, h: 62, y: 136, ox: -1.0, oz: 1.0 },
-      { w: 23, d: 22, h: 42, y: 196, ox: 0.5, oz: 0.5 },
-      { w: 15, d: 15, h: 24, y: 236, ox: 0, oz: 0 }
-    ];
-    for (const seg of segments) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(seg.w, seg.h, seg.d), ovMat);
-      m.position.set(seg.ox, seg.y + seg.h * 0.5, seg.oz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      vanderbilt.add(m);
-    }
-
-    // SUMMIT One Vanderbilt cantilevered glass sky-boxes & structural terracotta/steel fins
-    const summitCore = new THREE.Mesh(new THREE.BoxGeometry(24.6, 8.2, 23.2), warmFloodMat);
-    summitCore.position.set(0.5, 206, 0.5);
-    vanderbilt.add(summitCore);
-
-    for (let fx = -11; fx <= 11; fx += 2.75) {
-      const finZ = new THREE.Mesh(new THREE.BoxGeometry(0.42, 8.6, 23.8), stainlessSteelMat);
-      finZ.position.set(0.5 + fx, 206, 0.5);
-      vanderbilt.add(finZ);
-    }
-    for (let fz = -10; fz <= 10; fz += 2.5) {
-      const finX = new THREE.Mesh(new THREE.BoxGeometry(25.2, 8.6, 0.42), stainlessSteelMat);
-      finX.position.set(0.5, 206, 0.5 + fz);
-      vanderbilt.add(finX);
-    }
-
-    const ovSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.95, 30, 8), warmFloodMat);
-    ovSpire.position.y = 260 + 15;
-    vanderbilt.add(ovSpire);
-
-    group.add(vanderbilt);
-    colliders.push({
-      minX: b.cx - 10,
-      maxX: b.cx + 33,
-      minZ: b.cz - 15,
-      maxZ: b.cz + 25,
-      maxY: 260
-    });
-
-    fitToSite([vanderbilt], site('One Vanderbilt'), c0, { height: 427, setbacks: true });
-  }
-
-  // =========================================================================
-  // 4. GRAND CENTRAL TERMINAL, PARK AVE VIADUCT & METLIFE BUILDING (Col 4, Row 3)
-  // =========================================================================
-  {
-    const c0 = colliders.length;
-    const b = getBlockBounds(4, 3);
+    const terminal = site('Grand Central Terminal');
+    // Modelled 62 m wide, around a front 28 m south of its middle
     const gctGroup = new THREE.Group();
-    gctGroup.position.set(b.cx, 0, b.cz);
+    gctGroup.position.set(terminal.x, 0, terminal.z + 34.6 - 28 * 1.4);
+    gctGroup.scale.setScalar(1.4);
 
-    const gctBody = new THREE.Mesh(new THREE.BoxGeometry(62, 24, 28), landmarkMarbleStoneMat);
-    gctBody.position.set(0, 12, 14);
-    gctBody.castShadow = true;
-    gctBody.receiveShadow = true;
-    gctGroup.add(gctBody);
-
-    const gctRoof = new THREE.Mesh(new THREE.BoxGeometry(58, 3.5, 24), copperRoofMat);
-    gctRoof.position.set(0, 25.5, 14);
+    const gctRoof = new THREE.Mesh(new THREE.BoxGeometry(56, 5.4, 22), copperRoofMat);
+    gctRoof.position.set(0, 25.8, 13);
     gctGroup.add(gctRoof);
 
     // 3 Monumental Beaux-Arts Arched Windows on 42nd St with dark bronze muntin bars & paired Corinthian columns
@@ -539,121 +358,20 @@ function buildLandmarks(scene) {
     clockGlow.position.set(0, 25.8, 28.6);
     gctGroup.add(clockGlow);
 
-    const viaductDeck = new THREE.Mesh(new THREE.BoxGeometry(11, 1.8, 76), limestoneTrimMat);
-    viaductDeck.position.set(-55, 9.5, 38);
-    viaductDeck.castShadow = true;
-    viaductDeck.receiveShadow = true;
-    gctGroup.add(viaductDeck);
-
-    for (const vz of [8, 28, 52, 70]) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(9.5, 9.0, 3.5), limestoneTrimMat);
-      pier.position.set(-55, 4.5, vz);
-      pier.castShadow = true;
-      pier.receiveShadow = true;
-      gctGroup.add(pier);
-    }
-
-    const metlifeMat = landmarkBronzeCurtainMat;
-
-    const mlCenter = new THREE.Mesh(new THREE.BoxGeometry(44, 198, 24), metlifeMat);
-    mlCenter.position.set(0, 99, -12);
-    mlCenter.castShadow = true;
-    mlCenter.receiveShadow = true;
-    gctGroup.add(mlCenter);
-
-    const mlWingW = new THREE.Mesh(new THREE.BoxGeometry(16, 198, 16), metlifeMat);
-    mlWingW.position.set(-24, 99, -12);
-    mlWingW.rotation.y = Math.PI * 0.25;
-    mlWingW.castShadow = true;
-    gctGroup.add(mlWingW);
-
-    const mlWingE = new THREE.Mesh(new THREE.BoxGeometry(16, 198, 16), metlifeMat);
-    mlWingE.position.set(24, 99, -12);
-    mlWingE.rotation.y = Math.PI * 0.25;
-    mlWingE.castShadow = true;
-    gctGroup.add(mlWingE);
-
-    const signBand = new THREE.Mesh(new THREE.BoxGeometry(28.5, 6.8, 25.4), metlifeSignMat);
-    signBand.position.set(0, 191, -12);
-    gctGroup.add(signBand);
-
     group.add(gctGroup);
-    colliders.push({
-      minX: b.cx - 34,
-      maxX: b.cx + 34,
-      minZ: b.cz - 28,
-      maxZ: b.cz + 28,
-      maxY: 198
-    });
-    fitToSite([gctGroup], unionSite('Grand Central Terminal', 'MetLife Building'), c0, { height: 246 });
+
+    // The sign on both broad sides of the MetLife Building, under its roof
+    const metlife = site('MetLife Building');
+    const signBand = new THREE.Mesh(new THREE.BoxGeometry(34, 8.4, 43.4), metlifeSignMat);
+    signBand.position.set(metlife.x, 238, metlife.z + 11.1);
+    group.add(signBand);
   }
 
   // =========================================================================
   // 5. BRYANT PARK & NEW YORK PUBLIC LIBRARY (Col 2, Row 4: 5th Ave & 42nd St)
   // =========================================================================
   {
-    const c0 = colliders.length;
-    const b = getBlockBounds(2, 4);
     const bpGroup = new THREE.Group();
-    bpGroup.position.set(b.cx, 0, b.cz);
-
-    const nypl = new THREE.Mesh(new THREE.BoxGeometry(26, 21, 56), landmarkMarbleStoneMat);
-    nypl.position.set(20, 10.5, 0);
-    nypl.castShadow = true;
-    nypl.receiveShadow = true;
-    bpGroup.add(nypl);
-
-    const nyplRoof = new THREE.Mesh(new THREE.BoxGeometry(22, 3.2, 50), copperRoofMat);
-    nyplRoof.position.set(20, 22.5, 0);
-    bpGroup.add(nyplRoof);
-
-    // Beaux-Arts 5th Avenue Colonnaded Portico: recessed marble vestibule, 3 arched bronze/glass portals & 6 Corinthian columns
-    const porticoBack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 18.5, 22), landmarkMarbleStoneMat);
-    porticoBack.position.set(32.2, 9.25, 0);
-    porticoBack.castShadow = true;
-    porticoBack.receiveShadow = true;
-    bpGroup.add(porticoBack);
-
-    for (const pz of [-6.4, 0, 6.4]) {
-      const archFrame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 11.8, 4.2), darkBronzeFrameMat);
-      archFrame.position.set(33.3, 8.2, pz);
-      bpGroup.add(archFrame);
-
-      const archGlass = new THREE.Mesh(new THREE.BoxGeometry(1.25, 10.6, 3.2), warmFloodMat);
-      archGlass.position.set(33.35, 8.0, pz);
-      bpGroup.add(archGlass);
-    }
-
-    for (const cz of [-9.6, -5.8, -2.2, 2.2, 5.8, 9.6]) {
-      const column = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.66, 14.2, 12), limestoneTrimMat);
-      column.position.set(34.8, 9.5, cz);
-      column.castShadow = true;
-      column.receiveShadow = true;
-      bpGroup.add(column);
-    }
-
-    const porticoEntablature = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 22.4), limestoneTrimMat);
-    porticoEntablature.position.set(33.6, 17.6, 0);
-    porticoEntablature.castShadow = true;
-    bpGroup.add(porticoEntablature);
-
-    const porticoAttic = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.0, 16.0), limestoneTrimMat);
-    porticoAttic.position.set(33.4, 19.6, 0);
-    bpGroup.add(porticoAttic);
-
-    const stairs = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.4, 18), limestoneTrimMat);
-    stairs.position.set(35.5, 1.2, 0);
-    stairs.receiveShadow = true;
-    bpGroup.add(stairs);
-
-    for (const lz of [-10.5, 10.5]) {
-      const pedestal = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 2.2), limestoneTrimMat);
-      pedestal.position.set(35.8, 1.1, lz);
-      bpGroup.add(pedestal);
-      const lion = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 1.2), limestoneTrimMat);
-      lion.position.set(36.0, 2.8, lz);
-      bpGroup.add(lion);
-    }
 
     const lawnWall = new THREE.Mesh(new THREE.BoxGeometry(46, 0.85, 60), limestoneTrimMat);
     lawnWall.position.set(-14, 0.42, 0);
@@ -686,15 +404,66 @@ function buildLandmarks(scene) {
     carouselRoof.position.set(-12, 4.6, 21);
     bpGroup.add(carouselRoof);
 
+    // The library's walls & roofs are the survey's (towers.js), its portico on Fifth Avenue is a model
+    const nypl = site('Stephen A. Schwarzman Building');
+    const library = new THREE.Group();
+    library.position.set(nypl.x + 43.4 - 33.4, 0, nypl.z + 2.4);
+    library.scale.set(1, 1.08, 1.45);
+    // Beaux-Arts 5th Avenue Colonnaded Portico: recessed marble vestibule, 3 arched bronze/glass portals & 6 Corinthian columns
+    const porticoBack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 18.5, 22), landmarkMarbleStoneMat);
+    porticoBack.position.set(32.2, 9.25, 0);
+    porticoBack.castShadow = true;
+    porticoBack.receiveShadow = true;
+    library.add(porticoBack);
+
+    for (const pz of [-6.4, 0, 6.4]) {
+      const archFrame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 11.8, 4.2), darkBronzeFrameMat);
+      archFrame.position.set(33.3, 8.2, pz);
+      library.add(archFrame);
+
+      const archGlass = new THREE.Mesh(new THREE.BoxGeometry(1.25, 10.6, 3.2), warmFloodMat);
+      archGlass.position.set(33.35, 8.0, pz);
+      library.add(archGlass);
+    }
+
+    for (const cz of [-9.6, -5.8, -2.2, 2.2, 5.8, 9.6]) {
+      const column = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.66, 14.2, 12), limestoneTrimMat);
+      column.position.set(34.8, 9.5, cz);
+      column.castShadow = true;
+      column.receiveShadow = true;
+      library.add(column);
+    }
+
+    const porticoEntablature = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 22.4), limestoneTrimMat);
+    porticoEntablature.position.set(33.6, 17.6, 0);
+    porticoEntablature.castShadow = true;
+    library.add(porticoEntablature);
+
+    const porticoAttic = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.0, 16.0), limestoneTrimMat);
+    porticoAttic.position.set(33.4, 19.6, 0);
+    library.add(porticoAttic);
+
+    const stairs = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.4, 18), limestoneTrimMat);
+    stairs.position.set(35.5, 1.2, 0);
+    stairs.receiveShadow = true;
+    library.add(stairs);
+
+    for (const lz of [-10.5, 10.5]) {
+      const pedestal = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 2.2), limestoneTrimMat);
+      pedestal.position.set(35.8, 1.1, lz);
+      library.add(pedestal);
+      const lion = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 1.2), limestoneTrimMat);
+      lion.position.set(36.0, 2.8, lz);
+      library.add(lion);
+    }
+
+    group.add(library);
+
     group.add(bpGroup);
-    colliders.push({
-      minX: b.cx + 6,
-      maxX: b.cx + 35,
-      minZ: b.cz - 28,
-      maxZ: b.cz + 28,
-      maxY: 24
-    });
-    fitToSite([bpGroup], blockSite('Bryant Park'), c0, { height: 30, stretch: true });
+    // Its lot reaches to Fifth Avenue's sidewalk, and the lawn takes the western half
+    const lot = blockSite('Bryant Park'), scale = { x: lot.w / 75.25, y: 1.23, z: lot.d / 60 };
+    bpGroup.position.set(lot.x - 0.625 * scale.x, 0, lot.z);
+    bpGroup.scale.set(scale.x, scale.y, scale.z);
     bpGroup.updateMatrixWorld(true);
     const lb = new THREE.Box3().setFromObject(lawn);
     bryantParkLawn = { minX: lb.min.x, maxX: lb.max.x, minZ: lb.min.z, maxZ: lb.max.z, top: lb.max.y };
@@ -758,186 +527,25 @@ function buildLandmarks(scene) {
   }
 
   // =========================================================================
-  // 7. ROCKEFELLER CENTER / 30 ROCK (Col 2, Row 2: 5th-6th Ave, 45th-48th St)
+  // 7. ROCKEFELLER PLAZA & THE SEAGRAM BUILDING'S PLAZA; their towers are the survey's
   // =========================================================================
   {
-    const c0 = colliders.length;
-    const b = getBlockBounds(2, 2);
-    const rockGroup = new THREE.Group();
-    rockGroup.position.set(b.cx, 0, b.cz);
-
-    const rockMat = landmarkLimestoneMat;
-
-    // In metres, from the middle of the lot: a thin slab, 100 x 31 m, stands towards Rockefeller Plaza with its broad sides
-    // to 49th & 50th St, on a low base; behind it, the studios and the 16-storey annex on 6th Avenue
-    for (const [x0, x1, depth, height] of [
-      [-60.5, 81.5, 58, 26], // base
-      [-81.5, -48, 45, 66], // annex
-      [-48, -23, 50, 40], // studios
-      [-14, 66, 41, 118], [-23, 77, 31, 222], [-17, 68, 30.4, 259] // tower
-    ]) {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, height, depth), rockMat);
-      slab.position.set((x0 + x1) / 2, height / 2, 0);
-      slab.castShadow = true;
-      slab.receiveShadow = true;
-      rockGroup.add(slab);
-      if (depth !== 41) colliders.push({ minX: b.cx + x0, maxX: b.cx + x1, minZ: b.cz - depth / 2, maxZ: b.cz + depth / 2, maxY: height });
-    }
-    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259, horizontal: 1, setbacks: true });
-
+    const rock = site('30 Rockefeller Plaza');
     const prometheus = new THREE.Mesh(
       new THREE.TorusGeometry(2.6, 0.45, 10, 20),
       new THREE.MeshStandardNodeMaterial({ color: 0xffc845, metalness: 0.65, roughness: 0.22 })
     );
-    prometheus.position.set(94, 3.8, 0); // across the plaza from the tower
+    prometheus.position.set(rock.x + 94, 3.8, rock.z); // across the plaza from the tower
     prometheus.rotation.y = Math.PI * 0.5;
-    rockGroup.add(prometheus);
+    group.add(prometheus);
 
-    group.add(rockGroup);
-  }
-
-  // =========================================================================
-  // 8. CITIGROUP CENTER (Col 5, Row 1: Lexington Ave & 53rd St)
-  // =========================================================================
-  {
-    const c0 = colliders.length;
-    const b = getBlockBounds(5, 1);
-    const citiGroup = new THREE.Group();
-    citiGroup.position.set(b.cx, 0, b.cz);
-
-    const citiMat = landmarkSilverCurtainMat;
-
-    for (const [sx, sz] of [[-18, 0], [18, 0], [0, -18], [0, 18]]) {
-      const stilt = new THREE.Mesh(new THREE.BoxGeometry(7.5, 30, 7.5), stainlessSteelMat);
-      stilt.position.set(sx, 15, sz);
-      stilt.castShadow = true;
-      stilt.receiveShadow = true;
-      citiGroup.add(stilt);
-    }
-    const core = new THREE.Mesh(new THREE.BoxGeometry(16, 30, 16), stainlessSteelMat);
-    core.position.set(0, 15, 0);
-    core.castShadow = true;
-    core.receiveShadow = true;
-    citiGroup.add(core);
-
-    const citiShaft = new THREE.Mesh(new THREE.BoxGeometry(42, 145, 42), citiMat);
-    citiShaft.position.set(0, 30 + 72.5, 0);
-    citiShaft.castShadow = true;
-    citiShaft.receiveShadow = true;
-    citiGroup.add(citiShaft);
-
-    const wedgeShape = new THREE.Shape();
-    wedgeShape.moveTo(-21, 0);
-    wedgeShape.lineTo(21, 0);
-    wedgeShape.lineTo(-21, 34);
-    wedgeShape.closePath();
-
-    const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 42, bevelEnabled: false });
-    wedgeGeo.translate(0, 0, -21);
-    const citiCrown = new THREE.Mesh(wedgeGeo, stainlessSteelMat);
-    citiCrown.position.set(0, 175, 0);
-    citiGroup.add(citiCrown);
-
-    group.add(citiGroup);
-    colliders.push({
-      minX: b.cx - 21,
-      maxX: b.cx + 21,
-      minZ: b.cz - 21,
-      maxZ: b.cz + 21,
-      maxY: 209
-    });
-    fitToSite([citiGroup], site('Citigroup Center'), c0, { height: 279 });
-  }
-
-  // =========================================================================
-  // 9. FLATIRON BUILDING (Col 2, Row 7: 5th Ave / Broadway & 23rd St)
-  // =========================================================================
-  {
-    const c0 = colliders.length;
-    const b = getBlockBounds(2, 7);
-    const flatironGroup = new THREE.Group();
-    // Sits on the triangular island between Broadway (x = -42) and 5th Ave (x = 0)
-    flatironGroup.position.set(b.cx + 28, 0, b.cz - 4);
-
-    const flatironMat = landmarkMarbleStoneMat;
-
-    const triShape = new THREE.Shape();
-    triShape.moveTo(0, -26);
-    triShape.quadraticCurveTo(2.0, -26, 11, 24);
-    triShape.lineTo(-13, 24);
-    triShape.quadraticCurveTo(-2.5, -26, 0, -26);
-
-    const flatGeo = new THREE.ExtrudeGeometry(triShape, {
-      depth: 88,
-      bevelEnabled: true,
-      bevelThickness: 0.6,
-      bevelSize: 0.6,
-      bevelSegments: 2
-    });
-    flatGeo.rotateX(Math.PI * 0.5);
-    flatGeo.translate(0, 88, 0);
-
-    const flatironMesh = new THREE.Mesh(flatGeo, flatironMat);
-    flatironMesh.castShadow = true;
-    flatironMesh.receiveShadow = true;
-    flatironGroup.add(flatironMesh);
-
-    const corniceGeo = new THREE.ExtrudeGeometry(triShape, {
-      depth: 2.8,
-      bevelEnabled: true,
-      bevelThickness: 0.8,
-      bevelSize: 1.2,
-      bevelSegments: 2
-    });
-    corniceGeo.rotateX(Math.PI * 0.5);
-    corniceGeo.translate(0, 89.2, 0);
-    const corniceMesh = new THREE.Mesh(corniceGeo, limestoneTrimMat);
-    flatironGroup.add(corniceMesh);
-
-    group.add(flatironGroup);
-    colliders.push({ minX: b.cx + 15, maxX: b.cx + 39, minZ: b.cz - 30, maxZ: b.cz + 20, maxY: 90 });
-    fitToSite([flatironGroup], site('Flatiron Building'), c0, { height: 87 });
-  }
-
-  // =========================================================================
-  // 10. SEAGRAM BUILDING & GRANITE PLAZA (Col 4, Row 1: Park Ave & 53rd St)
-  // =========================================================================
-  {
-    const c0 = colliders.length;
-    const b = getBlockBounds(4, 1);
-    const seagramGroup = new THREE.Group();
-    seagramGroup.position.set(b.cx, 0, b.cz);
-
-    const seagramMat = landmarkBronzeCurtainMat;
-
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(42, 162, 36), seagramMat);
-    tower.position.set(8, 81, 0);
-    tower.castShadow = true;
-    tower.receiveShadow = true;
-    seagramGroup.add(tower);
-
-    const bustle = new THREE.Mesh(new THREE.BoxGeometry(24, 92, 26), seagramMat);
-    bustle.position.set(22, 46, 0);
-    bustle.castShadow = true;
-    bustle.receiveShadow = true;
-    seagramGroup.add(bustle);
-
+    const seagram = site('Seagram Building');
     const poolMat = new THREE.MeshStandardNodeMaterial({ color: 0x1e5266, roughness: 0.1, metalness: 0.7 });
-    for (const pz of [-14, 14]) {
+    for (const pz of [-18, 18]) {
       const pool = new THREE.Mesh(new THREE.BoxGeometry(14, 0.55, 12), poolMat);
-      pool.position.set(-22, 0.32, pz);
-      seagramGroup.add(pool);
+      pool.position.set(seagram.x - 42, 0.42, seagram.z + pz);
+      group.add(pool);
     }
-
-    group.add(seagramGroup);
-    colliders.push({
-      minX: b.cx - 13,
-      maxX: b.cx + 34,
-      minZ: b.cz - 18,
-      maxZ: b.cz + 18,
-      maxY: 162
-    });
-    fitToSite([seagramGroup], site('Seagram Building'), c0, { height: 157, offset: [-14, 0] });
   }
 
   // =========================================================================
@@ -1031,8 +639,8 @@ function buildLandmarks(scene) {
   }
 
   // Box-shaped facade parts (unrotated) become box-local facade boxes: every wall laid out in whole window bays between
-  // solid masonry corners, like the procedural blocks, so no window is cut by a corner. Rotated & non-box parts (MetLife
-  // wings, Flatiron prism, One WTC antiprism) keep the world-space window grid.
+  // solid masonry corners, like the procedural blocks, so no window is cut by a corner. Rotated & non-box
+  // parts (One WTC's antiprism) keep the world-space window grid.
   group.updateMatrixWorld(true);
   const facadeBoxes = new Map();
   const boxParts = [];
