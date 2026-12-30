@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate js/park-geodata.js and its gzip asset: Central Park's terrain, paths, bridges, rocks, trees and furniture.
+"""Generate js/park-geodata.bin.gz (read by js/park-geodata.js): Central Park's terrain, paths, bridges, rocks, trees and furniture.
 
 pip install numpy scipy shapely pyarrow rasterio
 python3 tools/build-park.py [--cache /tmp/park-data]
@@ -14,20 +14,13 @@ smooth surface through the elevation of the park's edge, level across each lake,
 
 import argparse
 import gzip
-import hashlib
 import json
 import math
 import os
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import struct
-import subprocess
 
 import numpy as np
-import pyarrow as pa
-import pyarrow.compute as pc
-import pyarrow.fs as pafs
-import pyarrow.parquet as pq
 import rasterio
 from rasterio.features import rasterize
 from rasterio.transform import Affine
@@ -39,11 +32,11 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 
-ROOT = Path(__file__).resolve().parent.parent
-RELEASE = 'overturemaps-us-west-2/release/2026-12-16.0/'
+from overture import ROOT, Frame, fetch, node
+
 THEMES = {
-    'land': 'theme=base/type=land', 'land_use': 'theme=base/type=land_use', 'water': 'theme=base/type=water',
-    'infrastructure': 'theme=base/type=infrastructure', 'segment': 'theme=transportation/type=segment'
+    'land': 'base/type=land', 'land_use': 'base/type=land_use', 'water': 'base/type=water',
+    'infrastructure': 'base/type=infrastructure', 'segment': 'transportation/type=segment'
 }
 BBOX = (-73.985, 40.762, -73.945, 40.803)
 DEM = ('https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NY_CMPG_2013/TIFF/'
@@ -60,68 +53,24 @@ CACHE.mkdir(parents=True, exist_ok=True)
 
 
 # ---- Frame & sources ------------------------------------------------------------------------------------------------
-def load_frame():
-    script = """
-console.log = () => {};
-const { toWorld } = await import('./tools/geo-base.mjs');
-const { GEO } = await import('./js/nyc-geodata.js');
-const lon = -73.965, lat = 40.782;
-process.stdout.write(JSON.stringify({ lon, lat, o: toWorld(lon, lat), e: toWorld(lon + 0.01, lat), n: toWorld(lon, lat + 0.01),
-  park: GEO.centralPark }));
-"""
-    return json.loads(subprocess.check_output(['node', '--no-warnings', '--input-type=module', '-e', script], cwd=ROOT))
-
-
-FRAME = load_frame()
-OX, OZ = FRAME['o']
-EX, EZ = (FRAME['e'][0] - OX) * 100, (FRAME['e'][1] - OZ) * 100
-UX, UZ = (FRAME['n'][0] - OX) * 100, (FRAME['n'][1] - OZ) * 100
-
-
-def to_world(g):
-    def f(p):
-        lon, lat = p[:, 0] - FRAME['lon'], p[:, 1] - FRAME['lat']
-        return np.column_stack([OX + lon * EX + lat * UX, OZ + lon * EZ + lat * UZ])
-    return shapely.transform(g, f)
+FRAME = Frame(-73.965, 40.782)
 
 
 def ring_polygon(flat):
     return Polygon(list(zip(flat[::2], flat[1::2])))
 
 
-PARK = ring_polygon(FRAME['park']['outline'])
+GEO_PARK = node("""
+const { GEO } = await import('./js/nyc-geodata.js');
+process.stdout.write(JSON.stringify(GEO.centralPark));
+""")
+PARK = ring_polygon(GEO_PARK['outline'])
 
 
-def fetch(name):
-    path = CACHE / f'{name}.parquet'
-    if not path.exists():
-        s3 = pafs.S3FileSystem(anonymous=True, region='us-west-2', proxy_options=os.environ.get('HTTPS_PROXY'))
-        west, south, east, north = BBOX
-
-        def read(p):
-            f = pq.ParquetFile(s3.open_input_file(p))
-            md, out = f.metadata, []
-            names = [md.schema.column(i).path for i in range(md.num_columns)]
-            index = {k: names.index('bbox.' + k) for k in ('xmin', 'xmax', 'ymin', 'ymax')}
-            for g in range(md.num_row_groups):
-                st = {k: md.row_group(g).column(i).statistics for k, i in index.items()}
-                if (st['xmin'].min > east or st['xmax'].max < west or st['ymin'].min > north or st['ymax'].max < south):
-                    continue
-                t = f.read_row_group(g)
-                b = t['bbox'].combine_chunks()
-                field = lambda k: pc.struct_field(b, k)
-                t = t.filter(pc.and_(pc.and_(pc.less(field('xmin'), east), pc.greater(field('xmax'), west)),
-                                     pc.and_(pc.less(field('ymin'), north), pc.greater(field('ymax'), south))))
-                if t.num_rows:
-                    out.append(t)
-            return out
-        files = [x.path for x in s3.get_file_info(pafs.FileSelector(RELEASE + THEMES[name]))]
-        with ThreadPoolExecutor(12) as pool:
-            tables = [t for ts in pool.map(read, files) for t in ts]
-        pq.write_table(pa.concat_tables(tables, promote_options='permissive'), path)
+def features(name):
     rows = []
-    for r in pq.read_table(path).to_pylist():
-        r['g'] = to_world(shapely.from_wkb(r['geometry']))
+    for r in fetch(THEMES[name], BBOX, CACHE / f'{name}.parquet'):
+        r['g'] = FRAME.to_world(shapely.from_wkb(r['geometry']))
         if r['g'].intersects(PARK):
             r['name'] = (r.get('names') or {}).get('primary') or ''
             r['tags'] = dict(r.get('source_tags') or [])
@@ -134,8 +83,7 @@ def fetch_elevation():
     if path.exists():
         return np.load(path)
     x, z = np.meshgrid(X0 + CELL * np.arange(NX), Z0 + CELL * np.arange(NZ))
-    dx, dz, det = x - OX, z - OZ, EX * UZ - UX * EZ
-    lon, lat = FRAME['lon'] + (dx * UZ - UX * dz) / det, FRAME['lat'] + (EX * dz - EZ * dx) / det
+    lon, lat = FRAME.to_lonlat(x, z)
     ca = os.environ.get('SSL_CERT_FILE')
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', **({'CURL_CA_BUNDLE': ca} if ca else {})):
         with rasterio.open('/vsicurl/' + DEM) as d:
@@ -148,7 +96,7 @@ def fetch_elevation():
     return h
 
 
-LAND, LAND_USE, WATER, INFRA, SEGMENTS = (fetch(n) for n in ('land', 'land_use', 'water', 'infrastructure', 'segment'))
+LAND, LAND_USE, WATER, INFRA, SEGMENTS = (features(n) for n in ('land', 'land_use', 'water', 'infrastructure', 'segment'))
 SEGMENTS = [s for s in SEGMENTS if s['subtype'] == 'road' and s['g'].geom_type == 'LineString']
 TRANSFORM = Affine(CELL, 0, X0 - CELL / 2, 0, CELL, Z0 - CELL / 2)
 
@@ -170,7 +118,7 @@ def sampler(grid):
 # ---- Terrain over the streets ---------------------------------------------------------------------------------------
 survey = fetch_elevation()
 inside = cover([PARK])
-lakes = [(w['name'], ring_polygon(w['ring'])) for w in FRAME['park']['water']]
+lakes = [(w['name'], ring_polygon(w['ring'])) for w in GEO_PARK['water']]
 ponds = [('', w['g']) for w in WATER if w['class'] in ('pond', 'water') and w['g'].geom_type == 'Polygon'
          and not any(w['g'].intersection(p).area > 0.3 * w['g'].area for _, p in lakes)
          and 'Fountain' not in w['name'] and w['g'].area > 100]
@@ -470,7 +418,7 @@ courts = [r for r in LAND_USE if r['class'] == 'pitch' and r['tags'].get('sport'
           ('baseball', 'softball', 'soccer', 'football', 'cricket', '') and r['g'].area < 1500]
 rink = next(e for e in json.loads((ROOT / 'tools/data/osm_centralpark.json').read_text())['elements']
             if e.get('tags', {}).get('name') == 'Wollman Rink')
-rink = to_world(Polygon([(p['lon'], p['lat']) for p in rink['geometry']]))
+rink = FRAME.to_world(Polygon([(p['lon'], p['lat']) for p in rink['geometry']]))
 points = lambda rows: [r['g'] if r['g'].geom_type == 'Point' else r['g'].centroid for r in rows]
 
 lines = []

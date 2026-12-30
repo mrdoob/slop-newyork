@@ -47,12 +47,12 @@ process.stdout.write(JSON.stringify({ sites: Object.values(GEO.landmarks).map(({
 """)
 
 
-def clean(g, tolerance=0.25):
+def clean(g, tolerance=0.45):
     """One valid (multi)polygon without slivers"""
     g = g.buffer(0.2, join_style='mitre').buffer(-0.2, join_style='mitre').buffer(-0.2, join_style='mitre').buffer(0.2, join_style='mitre')
     g = g.simplify(tolerance).buffer(0)
     return [Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area > 6]) for p in getattr(g, 'geoms', [g])
-            if p.geom_type == 'Polygon' and p.area > 3]
+            if p.geom_type == 'Polygon' and p.area > 8]
 
 
 frame = Frame(-73.98, 40.76)
@@ -129,11 +129,11 @@ for i, own in sorted(of_building.items()):
     levels = sorted({round(v, 1) for foot, head, _ in solids for v in (foot, head)})
     slabs = []
     for lo, hi in zip(levels, levels[1:]):
-        # Steps of less than a metre don't show
+        # Steps of less than two metres & small changes of the outline don't show
         g = unary_union([g for foot, head, g in solids if foot < (lo + hi) / 2 < head])
         if g.is_empty:
             continue
-        if slabs and slabs[-1][1] == lo and (hi - lo < 1 or slabs[-1][2].symmetric_difference(g).area < 0.02 * g.area + 2):
+        if slabs and slabs[-1][1] == lo and (hi - lo < 2 or slabs[-1][2].symmetric_difference(g).area < 0.04 * g.area + 4):
             slabs[-1][1] = hi
         else:
             slabs.append([lo, hi, g])

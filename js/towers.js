@@ -109,7 +109,7 @@ function buildTowerRoofs(towers) {
       roofFaces(roof, 0.22, (points, toward) => mesher.face(material, points, { toward }));
     }
   }
-  mesher.build(group, 'TowerRoofs', { cell: 1000 });
+  mesher.build(group, 'TowerRoofs', { cell: 2500 });
   return group;
 }
 

@@ -43,6 +43,10 @@ process.stdout.write(JSON.stringify({{ o: toWorld(lon, lat), e: toWorld(lon + 0.
             return np.column_stack([self.ox + lon * self.ex + lat * self.ux, self.oz + lon * self.ez + lat * self.uz])
         return shapely.transform(g, f)
 
+    def to_lonlat(self, x, z):
+        dx, dz, det = x - self.ox, z - self.oz, self.ex * self.uz - self.ux * self.ez
+        return self.lon + (dx * self.uz - self.ux * dz) / det, self.lat + (self.ex * dz - self.ez * dx) / det
+
 
 def fetch(theme, bbox, path):
     """The rows of a theme ('base/type=land') in bbox (west, south, east, north), kept in the parquet file `path`"""
