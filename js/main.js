@@ -83,7 +83,7 @@ async function initApp() {
   loading.mark('cityLight');
 
   await loading.show('Placing trees, streetlights and street furniture...', 'streetDetails');
-  const streetDetails = buildStreetDetails(scene, allColliders);
+  const streetDetails = buildStreetDetails(scene, renderer, allColliders);
   loading.mark('streetDetails');
   await loading.show('Creating traffic and pedestrian routes...', 'traffic');
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay

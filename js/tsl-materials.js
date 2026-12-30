@@ -9,7 +9,13 @@ import {
   color,
   uniform,
   attribute,
+  uniformArray,
+  int,
+  select,
   varying,
+  varyingProperty,
+  dFdx,
+  dFdy,
   positionGeometry,
   positionLocal,
   positionPrevious,
@@ -1617,11 +1623,17 @@ function createCarPaintMaterial(baseHex = 0xffc218) {
 
 // Sunlight shining through leaves (Barré-Brisebois & Bouchard's fast translucency approximation): looking against
 // the light, a leaf glows with the light it lets through. It takes the direct light's colour, so shadows (the crown's
-// own included) dim it like the sunlit side. Materials set `translucencyNode` (vec3, 0 where nothing shines through).
+// own included) dim it like the sunlit side. Materials set `translucencyNode` (vec3, 0 where nothing shines through), and
+// `selfShadowNode` (the share of direct light that gets through the crown) if they cast no shadows on themselves. What is
+// seen against the light is the far side of the crown, in the shade of all of it.
 class FoliageLightingModel extends THREE.PhysicalLightingModel {
   direct(lightData, builder) {
+    const { translucencyNode: translucency, selfShadowNode: selfShadow } = builder.material;
+    if (selfShadow) {
+      const farSide = smoothstep(0.3, -0.8, dot(positionViewDirection, lightData.lightDirection));
+      lightData = { ...lightData, lightColor: lightData.lightColor.mul(selfShadow).mul(farSide.mul(0.6).oneMinus()) };
+    }
     const { lightDirection, lightColor, reflectedLight } = lightData;
-    const translucency = builder.material.translucencyNode;
     if (translucency) {
       const scatter = normalize(lightDirection.add(normalView.mul(0.3)));
       const through = pow(clamp(dot(positionViewDirection, scatter.negate()), 0.0, 1.0), 3.0);
@@ -1639,6 +1651,7 @@ class TreeNodeMaterial extends THREE.MeshStandardNodeMaterial {
   constructor(parameters) {
     super(parameters);
     this.translucencyNode = null;
+    this.selfShadowNode = null;
   }
 
   setupLightingModel() {
@@ -1662,20 +1675,20 @@ const TREE_WIND = vec2(0.86, 0.51);
  * Instanced street & park tree material (js/trees.js): bark tubes and alpha-tested leaf cards in ONE draw per mesh.
  * Geometry attributes:
  * - uv: leaf-atlas coordinates on the cards; on the bark (metres round the stem, metres along it)
- * - normal: on the cards, crown-shell normals (out from the crown centre, blended with the card face), so a crown
- *   shades as one leafy volume and both sides of a card light alike (the back faces keep them unflipped)
+ * - normal: on the cards, out of their clump and out of the crown, blended with the card's face, so a crown shades as
+ *   leafy volumes and both sides of a card light alike (the back faces keep them unflipped)
  * - aTree (vec4): x = 1 on leaf cards / 0 on bark, y = crown occlusion (0 deep inside .. 1 on the outer shell),
  *   z = sway weight (0 on the trunk .. 1 at the twig tips & cards), w = per-card random (leaf flutter phase)
  * - aTreeData (instanced vec4): rgb = per-tree linear foliage tint, w = species index + per-tree random fraction
  *   (species 0 London plane: flaking camouflage bark, 1 honey locust & 2 elm: dark furrowed bark)
  * Leaf atlas texels: r = leaf brightness, g = per-leaf hue jitter, b = twig / stalk mask, a = coverage (its mipmaps
- * keep the coverage, so distant crowns stay full).
+ * keep the coverage, so distant crowns stay full). Its `normals` have the lean of each half of a leaf's blade.
  * Shading: per-tree tint with sun-yellowed & cooler leaves, deep leaves darker and occluded from the sky, sunlight
  * shining through the leaves toward the camera (FoliageLightingModel), alpha-to-coverage leaf edges on the MSAA scene
  * pass (alpha-tested in the shadow maps: dappled shadows). Wind: gusts rolling across the city sway the crowns
  * (shadows follow), branches bob and leaves flutter.
  */
-function createTreeMaterial(leafAtlas) {
+function createTreeMaterial({ texture: leafAtlas, normals: leafNormals }, { still = false } = {}) {
   const mat = new TreeNodeMaterial({
     side: THREE.DoubleSide,
     alphaToCoverage: true,
@@ -1692,7 +1705,7 @@ function createTreeMaterial(leafAtlas) {
   const leaf = texture(leafAtlas, uv());
 
   // Wind. positionLocal is already instanced (world space); positionGeometry is the tree's own frame (metres)
-  mat.positionNode = Fn(() => {
+  if (!still) mat.positionNode = Fn(() => {
     const p = positionLocal;
     const g = positionGeometry;
     const phase = rnd.mul(6.2832);
@@ -1717,38 +1730,191 @@ function createTreeMaterial(leafAtlas) {
   mat.alphaTest = 0.5;
 
   mat.colorNode = Fn(() => {
-    // Leaves: per-tree tint x atlas brightness, a share of sun-yellowed and of cooler leaves, brown twigs & stalks,
-    // darker deep in the crown
-    const tint = aData.xyz;
-    const base = tint.mul(leaf.r.mul(1.4));
-    const warm = smoothstep(0.62, 1.0, leaf.g).mul(0.55);
-    const cool = smoothstep(0.38, 0.0, leaf.g).mul(0.45);
-    const leafCol = mix(mix(base, base.mul(vec3(1.25, 1.08, 0.5)), warm), base.mul(vec3(0.8, 0.92, 1.05)), cool);
-    const foliage = mix(leafCol, color(0x4a3b2c), leaf.b).mul(crownAO.mul(0.45).add(0.55));
-
-    // Bark (uv in metres): furrowed grey-brown ridges, or the London plane's olive bark flaking to cream & tan
-    const bu = uv();
-    const n1 = noise2D(vec2(bu.x.mul(5.0), bu.y.mul(1.1)).add(rnd.mul(17.0)));
-    const n2 = noise2D(bu.mul(vec2(3.2, 1.9)).add(rnd.mul(31.0)));
-    const ridge = float(1.0).sub(abs(n1.sub(0.5).mul(2.0)));
-    const furrowed = mix(color(0x2e261f), color(0x5c5043), smoothstep(0.35, 0.9, ridge));
-    const planeBark = mix(mix(color(0x645e4b), color(0x948c73), smoothstep(0.56, 0.66, n2)), color(0x4a3f31), smoothstep(0.3, 0.22, n2));
-    const bark = mix(furrowed, planeBark, step(species, 0.5)).mul(crownAO.mul(0.4).add(0.6));
-
-    return vec4(mix(bark, foliage, isLeaf), alpha);
+    const texel = leaf.toVar();
+    const albedo = vec3(0.0).toVar();
+    If(isLeaf.greaterThan(0.5), () => {
+      // Leaves: per-tree tint x atlas brightness, a share of sun-yellowed and of cooler leaves, brown twigs & stalks,
+      // darker deep in the crown
+      const tint = aData.xyz;
+      const base = tint.mul(texel.r.mul(1.4));
+      const warm = smoothstep(0.62, 1.0, texel.g).mul(0.55);
+      const cool = smoothstep(0.38, 0.0, texel.g).mul(0.45);
+      const leafCol = mix(mix(base, base.mul(vec3(1.25, 1.08, 0.5)), warm), base.mul(vec3(0.8, 0.92, 1.05)), cool);
+      albedo.assign(mix(leafCol, color(0x4a3b2c), texel.b).mul(crownAO.mul(0.45).add(0.55)));
+    }).Else(() => {
+      // Bark (uv in metres): furrowed grey-brown ridges, or the London plane's olive bark flaking to cream & tan
+      const bu = uv();
+      const n1 = noise2D(vec2(bu.x.mul(5.0), bu.y.mul(1.1)).add(rnd.mul(17.0)));
+      const n2 = noise2D(bu.mul(vec2(3.2, 1.9)).add(rnd.mul(31.0)));
+      const ridge = float(1.0).sub(abs(n1.sub(0.5).mul(2.0)));
+      const furrowed = mix(color(0x2e261f), color(0x5c5043), smoothstep(0.35, 0.9, ridge));
+      const planeBark = mix(mix(color(0x645e4b), color(0x948c73), smoothstep(0.56, 0.66, n2)), color(0x4a3f31), smoothstep(0.3, 0.22, n2));
+      albedo.assign(mix(furrowed, planeBark, step(species, 0.5)).mul(crownAO.mul(0.4).add(0.6)));
+    });
+    return vec4(albedo, alpha);
   })();
 
   mat.roughnessNode = mix(float(0.93), float(0.72).sub(leaf.r.mul(0.1)), isLeaf);
 
-  // Card normals are crown-shell normals on both faces: no back-face flip
-  mat.normalNode = normalViewGeometry;
+  // Crown normals on both faces of the cards (no back-face flip), and every leaf leans off them its own way
+  mat.normalNode = Fn(() => {
+    const st = uv();
+    const dx = dFdx(st);
+    const dy = dFdy(st);
+    const px = dFdx(positionView);
+    const py = dFdy(positionView);
+    const handed = sign(dx.x.mul(dy.y).sub(dy.x.mul(dx.y)));
+    const right = px.mul(dy.y).sub(py.mul(dx.y)).mul(handed);
+    const up = py.mul(dx.x).sub(px.mul(dy.x)).mul(handed).negate(); // the atlas runs from the top down
+    const lean = texture(leafNormals, st).rg.mul(2.0).sub(1.0).mul(isLeaf).mul(LEAF_LEAN);
+    const unit = (v) => v.div(max(length(v), 1e-9));
+    return normalize(normalViewGeometry.add(unit(right).mul(lean.x)).add(unit(up).mul(lean.y)));
+  })();
 
   // Sky light: street-canyon occlusion, deep inside the crown far less
   mat.aoNode = crownAO.mul(0.75).add(0.25);
 
-  // Light through the leaves: yellow-green, strongest out on the thin shell
-  mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.2, 0.45)).mul(leaf.r.mul(1.5)).mul(crownAO.mul(0.8).add(0.2)).mul(isLeaf);
+  mat.translucencyNode = leafTranslucency(aData.xyz, leaf.r, crownAO).mul(isLeaf);
+  mat.receivedShadowPositionNode = foliageShadowPosition(isLeaf);
 
+  return mat;
+}
+
+const LEAF_LEAN = 0.9;
+
+// Light through the leaves: yellow-green, strongest out on the thin shell
+const leafTranslucency = (tint, brightness, crownAO) =>
+  tint.mul(vec3(1.0, 1.2, 0.45)).mul(brightness.mul(1.5)).mul(crownAO.mul(0.8).add(0.2));
+
+// Leaves take their shadows a little out of the crown, so that a card doesn't stipple itself and its neighbours with them
+const foliageShadowPosition = (isLeaf) => positionWorld.add(normalWorldGeometry.mul(isLeaf.mul(0.35)));
+
+/**
+ * A distant tree (js/tree-impostors.js): one instanced card that faces the camera, or the sun in the shadow maps, and shows
+ * the pictures of `atlas` (an ImpostorAtlas) nearest to the direction it is seen from.
+ * `outlines`: how wide the card is at its 4 heights, in each row of pictures, as a share of the pictures' width.
+ * Geometry attributes: position (x -1..1, y 0..1 & z the number of the height), aTreeData (as above), aTreePlace (instanced vec4: the foot of
+ * the tree & its turn about y) and aTreeScale (instanced vec3).
+ */
+function createTreeImpostorMaterial(atlas, outlines) {
+  const { azimuths, maxElevation, halfHeights, textures } = atlas;
+  const rows = halfHeights.length;
+  const lastRow = rows - 1;
+  const elevationOf = (row) => row / lastRow * maxElevation;
+  // The measures of the tree are uniforms, so that all the trees' materials have one and the same shader to compile
+  const middle = uniform(atlas.center);
+  const halfWidth = uniform(atlas.halfWidth);
+  // Half of each row's height, and how far its foot is below the middle of the picture
+  const rowData = uniformArray(halfHeights.map((h, row) => new THREE.Vector2(h, atlas.center.y * Math.cos(elevationOf(row)))), 'vec2');
+
+  const mat = new TreeNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true, alphaTest: 0.5, metalness: 0.0, roughness: 0.8 });
+  mat.shadowSide = THREE.DoubleSide;
+  const aData = attribute('aTreeData', 'vec4');
+  const place = attribute('aTreePlace', 'vec4');
+  const scale = attribute('aTreeScale', 'vec3');
+  // x = the picture, y = how far to the next one round, z = the row, with its fraction, w = height above the tree's foot
+  const vView = varyingProperty('vec4', 'vTreeView');
+  const outline = uniformArray(outlines.map((widths) => new THREE.Vector4(...widths)), 'vec4');
+  const vAcross = varyingProperty('float', 'vTreeAcross');
+
+  const turned = (v) => vec3(v.x.mul(cos(place.w)).add(v.z.mul(sin(place.w))), v.y, v.z.mul(cos(place.w)).sub(v.x.mul(sin(place.w))));
+  const turnedBack = (v) => vec3(v.x.mul(cos(place.w)).sub(v.z.mul(sin(place.w))), v.y, v.x.mul(sin(place.w)).add(v.z.mul(cos(place.w))));
+
+  mat.positionNode = Fn(() => {
+    // In the tree's own frame, unscaled
+    const perspective = cameraProjectionMatrix.element(3).w.lessThan(0.5);
+    const backward = vec3(cameraViewMatrix.element(0).z, cameraViewMatrix.element(1).z, cameraViewMatrix.element(2).z);
+    const toCamera = select(
+      perspective,
+      turnedBack(cameraPosition.sub(place.xyz)).div(scale).sub(middle),
+      turnedBack(backward).div(scale)
+    ).toVar();
+    const forward = normalize(toCamera).toVar();
+    const flat = max(length(toCamera.xz), 1e-6).toVar();
+    const right = vec3(toCamera.z, 0.0, toCamera.x.negate()).div(flat);
+    const up = cross(forward, right);
+    const turn = atan(toCamera.x, toCamera.z).mul(azimuths / (2 * Math.PI)).add(azimuths).toVar();
+    const row = clamp(atan(toCamera.y, flat).mul(lastRow / maxElevation), 0.0, lastRow).toVar();
+
+    // Tall enough for the pictures of both rows, lined up at the foot of the tree
+    const lower = int(floor(row)).toConst();
+    const upper = int(min(floor(row).add(1.0), lastRow)).toConst();
+    const a = rowData.element(lower);
+    const b = rowData.element(upper);
+    const at = int(positionGeometry.z);
+    const across = positionGeometry.x.mul(max(outline.element(lower).element(at), outline.element(upper).element(at))).toVar();
+    const height = mix(min(a.y.sub(a.x), b.y.sub(b.x)), max(a.y.add(a.x), b.y.add(b.x)), positionGeometry.y).toVar();
+    const foot = middle.y;
+    vView.assign(vec4(mod(floor(turn), azimuths), fract(turn), row, height));
+    vAcross.assign(across.mul(0.5).add(0.5));
+
+    // For the camera the card stands through the tree's axis. For the sun it stands behind the crown, out of the way of the
+    // light that falls on the other one, but above the ground, which under a high sun is less far behind. Along the light, moving
+    // it leaves the shadow where it is.
+    const point = middle.add(right.mul(across.mul(halfWidth))).add(up.mul(height.sub(forward.xz.length().mul(foot))));
+    const behind = clamp(point.y.sub(1.0).div(max(forward.y, 0.05)), halfWidth.negate(), halfWidth.add(0.5));
+    const placed = select(perspective, point, point.sub(forward.mul(behind)));
+    return withPreviousPosition(turned(placed.mul(scale)).add(place.xyz));
+  })();
+
+  // The two pictures of a row on either side of the camera
+  const pictureSize = uniform(atlas.tileSize);
+  const texel = vec2(0.5).div(pictureSize);
+  const level = Fn(() => {
+    const perMetre = pictureSize.y.div(rowData.element(int(vView.z)).x.mul(2.0));
+    const [dx, dy] = [dFdx, dFdy].map((d) => vec2(d(vAcross).mul(pictureSize.x), d(vView.w).mul(perMetre)));
+    return max(log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6)).mul(0.5), 0.0);
+  })().toVar();
+  const pictures = (row) => {
+    const { x: half, y: foot } = rowData.element(int(row));
+    const y = float(0.5).sub(vView.w.sub(foot).div(half.mul(2.0)));
+    const inside = step(0.0, y).mul(step(y, 1.0));
+    const at = clamp(vec2(vAcross, y), texel, vec2(1.0).sub(texel));
+    const grid = vec2(azimuths, rows);
+    const view = floor(vView.x.add(0.5));
+    const uvs = [view, mod(view.add(1.0), azimuths)].map((v) => vec2(v, row).add(at).div(grid));
+    return { inside, read: (map) => uvs.map((p) => texture(map, p).level(level)) };
+  };
+  const row = floor(vView.z);
+  const albedo = Fn(() => {
+    const between = fract(vView.z);
+    const sum = vec4(0.0).toVar();
+    const solid = float(0.0).toVar();
+    const add = (r, share) => {
+      const { inside, read } = pictures(r);
+      const [a, b] = read(textures.albedo).map((node) => node.toConst());
+      const weights = vec2(a.a.mul(vView.y.oneMinus()), b.a.mul(vView.y)).mul(inside).mul(share).toConst();
+      sum.addAssign(vec4(a.rgb.mul(weights.x).add(b.rgb.mul(weights.y)), weights.x.add(weights.y)));
+      solid.addAssign(max(a.a, b.a).mul(inside).mul(share));
+    };
+    add(row, between.oneMinus());
+    If(between.greaterThan(0.02), () => add(min(row.add(1.0), lastRow), between)); // from the street, all is in the lowest row
+    // What only one of the pictures shows stays solid while they blend
+    return vec4(sum.rgb.div(max(sum.a, 1e-4)), mix(sum.a, solid, 0.25));
+  })().toVar();
+  // This changes little from row to row: the nearest one will do. It is only read where there is something to see.
+  const surface = Fn(() => {
+    const value = vec4(0.5).toVar();
+    If(albedo.a.greaterThan(0.4), () => {
+      const [a, b] = pictures(floor(vView.z.add(0.5))).read(textures.surface);
+      value.assign(mix(a, b, vView.y));
+    });
+    return value;
+  })().toVar();
+  // Its alpha is 0 on wood, and from 0.3 to 1 on leaves, by how open their place in the crown is (tree-impostors.js)
+  const isLeaf = smoothstep(0.1, 0.3, surface.a);
+  const crownAO = mix(float(0.6), clamp(surface.a.sub(0.3).div(0.7), 0.0, 1.0), isLeaf);
+
+  // The pictures have a tint of 0.5
+  mat.colorNode = vec4(albedo.rgb.mul(mix(vec3(1.0), aData.xyz.mul(2.0), isLeaf)), albedo.a);
+  mat.roughnessNode = mix(float(0.93), float(0.65), isLeaf);
+  mat.normalNode = Fn(() => {
+    const n = turned(surface.xyz.mul(2.0).sub(1.0).div(scale));
+    return normalize(cameraViewMatrix.mul(vec4(n, 0.0)).xyz);
+  })();
+  mat.aoNode = crownAO.mul(0.75).add(0.25);
+  mat.translucencyNode = leafTranslucency(aData.xyz, float(0.6), crownAO).mul(isLeaf);
+  mat.selfShadowNode = smoothstep(0.0, 0.8, crownAO).mul(0.65).add(0.08); // by eye, next to the geometry
   return mat;
 }
 
@@ -3554,6 +3720,7 @@ export {
   createChryslerCrownMaterial,
   createCarPaintMaterial,
   createTreeMaterial,
+  createTreeImpostorMaterial,
   createParkPavingMaterial,
   createParkWallMaterial,
   createIronFenceMaterial,
