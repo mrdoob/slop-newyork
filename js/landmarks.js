@@ -255,11 +255,11 @@ function buildLandmarks(scene) {
         const a0 = (i / STEPS) * Math.PI, a1 = ((i + 1) / STEPS) * Math.PI;
         const [x0, y0] = arch(a0, 1), [x1, y1] = arch(a1, 1), [u0, v0] = arch(a0, rim), [u1, v1] = arch(a1, rim), z = depth / 2;
         const uvs = [[i / STEPS, 0], [(i + 1) / STEPS, 0], [(i + 1) / STEPS, 1], [i / STEPS, 1]];
-        quad(front, [u1, v1, z], [u0, v0, z], [x0, y0, z], [x1, y1, z], [uvs[1], uvs[0], uvs[3], uvs[2]]);
-        quad(front, [u0, v0, -z], [u1, v1, -z], [x1, y1, -z], [x0, y0, -z], uvs);
-        quad(steel, [x0, y0, z], [x0, y0, -z], [x1, y1, -z], [x1, y1, z]);
-        quad(steel, [0, spring, z], [u0, v0, z], [u1, v1, z], [0, spring, z]);
-        quad(steel, [0, spring, -z], [u1, v1, -z], [u0, v0, -z], [0, spring, -z]);
+        quad(front, [u0, v0, z], [u1, v1, z], [x1, y1, z], [x0, y0, z], uvs);
+        quad(front, [u1, v1, -z], [u0, v0, -z], [x0, y0, -z], [x1, y1, -z], [uvs[1], uvs[0], uvs[3], uvs[2]]);
+        quad(steel, [x0, y0, z], [x1, y1, z], [x1, y1, -z], [x0, y0, -z]);
+        quad(steel, [0, spring, z], [u1, v1, z], [u0, v0, z], [0, spring, z]);
+        quad(steel, [0, spring, -z], [u0, v0, -z], [u1, v1, -z], [0, spring, -z]);
       }
       for (const z of [-depth / 2, depth / 2]) {
         const x = Math.sign(z) * half;
