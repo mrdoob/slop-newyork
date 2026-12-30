@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { CROSSWALK } from './road-network.js';
+import { CROSSWALK, LANE } from './road-network.js';
 import { createRoadPaintMaterial } from './tsl-materials.js';
 
 // Road markings generated from the drivable road network (js/road-network.js), so the paint matches where traffic
@@ -166,7 +166,7 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
 
     // Wide one-way avenues: edge line, then a buffer and a green bike lane along the curb on the side left free
     if (!back && e.axis === 'ave' && lanes.length >= 4) {
-      for (const [edge, sign] of [[lanes[lanes.length - 1].o + 1.8, 1], [lanes[0].o - 1.8, -1]]) {
+      for (const [edge, sign] of [[lanes[lanes.length - 1].o + LANE / 2, 1], [lanes[0].o - LANE / 2, -1]]) {
         const curb = sign * e.half;
         if ((curb - edge) * sign < 3.5) continue;
         along(e, edge + sign * 0.2, 0.13, WHITE);
@@ -179,7 +179,7 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
     // street merely bends: a shape node of the centreline streets)
     for (const f of back ? [e, back] : [e]) {
       if (f.to.shape) continue;
-      const left = back ? Math.max(0, f.lanes[0] - 1.8) : -f.half;
+      const left = back ? Math.max(0, f.lanes[0] - LANE / 2) : -f.half;
       across(f, f.len - 0.35, left + 0.1, f.half - 0.1, 0.45, WHITE);
     }
 

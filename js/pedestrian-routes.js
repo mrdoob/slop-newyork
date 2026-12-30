@@ -1,3 +1,5 @@
+import { CROSSWALK } from './road-network.js';
+
 // Lazily connected sidewalk tracks; junctions stay on the same curb island. Crosswalk tracks are separate,
 // and pedestrian-system.js checks traffic permissions before entering them.
 function createPedestrianRoutes({ walkable, onSidewalk }, blockAt) {
@@ -70,8 +72,8 @@ function createPedestrianRoutes({ walkable, onSidewalk }, blockAt) {
       if (!road) continue;
       const avenue = side >= 2, sign = side % 2 === 0 ? 1 : -1;
       for (const line of avenue ? [sign * 0.75] : [-0.75, 0.75]) {
-        const a = { x: avenue ? road.x0 - road.half - 2 : n.x + sign * (n.hx + 1.25) + line,
-          z: avenue ? n.z + sign * (n.hz + 1.25) + line : road.z0 - road.half - 2 };
+        const a = { x: avenue ? road.x0 - road.half - 2 : n.x + sign * (n.hx + CROSSWALK / 2) + line,
+          z: avenue ? n.z + sign * (n.hz + CROSSWALK / 2) + line : road.z0 - road.half - 2 };
         const len = road.half * 2 + 4;
         const b = { x: a.x + (avenue ? len : 0), z: a.z + (avenue ? 0 : len) };
         if (!onSidewalk(a.x, a.z) || !onSidewalk(b.x, b.z) || !clear(a, b)) continue;

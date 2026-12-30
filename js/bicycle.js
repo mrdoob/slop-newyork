@@ -6,8 +6,8 @@ import { part, roundedBox } from './vehicles.js';
 // The player's bicycle: a city bike with a lugged steel frame, merged into one mesh per part that moves (the frame, each wheel, the
 // two cranks and the pedals), all with one material that tells paint, metal & rubber apart by part id.
 const BIKE_PARTS = { PAINT: 0, METAL: 1, RUBBER: 2, TAIL_LAMP: 3, HEAD_LAMP: 4 };
-const WHEEL = { radius: 0.354, tyre: 0.02, rim: 0.33, spokes: 28 };
-const AXLE_Y = 0.38;
+const WHEEL = { radius: 0.326, tyre: 0.018, rim: 0.304, spokes: 28 }; // 700 x 35C
+const AXLE_Y = 0.344;
 const AXLE_Z = 0.58;
 
 const at = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -25,7 +25,7 @@ function disc(radius, width, x, y, z, id, segments = 24) {
 
 // A fender: an arc round a wheel from angle `a0` to `a1` (0: forward, a quarter turn: up)
 function fender(z, a0, a1) {
-  const g = new THREE.CylinderGeometry(0.386, 0.386, 0.055, 14, 1, true, a0, a1 - a0);
+  const g = new THREE.CylinderGeometry(0.356, 0.356, 0.055, 14, 1, true, a0, a1 - a0);
   const inside = g.clone();
   inside.index.array.reverse();
   inside.attributes.normal.array.forEach((v, i, normals) => { normals[i] = -v; });
@@ -36,9 +36,9 @@ function fender(z, a0, a1) {
 /** Everything that doesn't turn. `frame` = { seat, bars, gripHalf, bracket }: where the rider sits, holds on and pedals. */
 function buildBicycleFrameGeometry({ seat, bars, gripHalf, bracket }) {
   const { PAINT, METAL, RUBBER, TAIL_LAMP, HEAD_LAMP } = BIKE_PARTS;
-  const seatCluster = at(0, 0.78, -0.235);
-  const headTop = at(0, 0.88, 0.415);
-  const headBottom = at(0, 0.74, 0.455);
+  const seatCluster = at(0, 0.744, -0.235);
+  const headTop = at(0, 0.844, 0.415);
+  const headBottom = at(0, 0.704, 0.455);
   const parts = [
     tube(seatCluster, headTop.clone().lerp(headBottom, 0.2), 0.016, PAINT),
     tube(bracket, headBottom.clone().lerp(headTop, 0.2), 0.02, PAINT),
@@ -60,19 +60,19 @@ function buildBicycleFrameGeometry({ seat, bars, gripHalf, bracket }) {
     tube(at(-0.045, bracket.y - 0.087, bracket.z), at(-0.045, AXLE_Y - 0.039, -AXLE_Z), 0.0045, METAL, 0.0045, 4),
     ...fender(-AXLE_Z, 0.95, 3.3),
     ...fender(AXLE_Z, 0.75, 2.6),
-    part(roundedBox(0.022, 0.016, 0.03, 0.01, 0.005).translate(0, 0.865, seatCluster.z - 0.055), TAIL_LAMP),
-    part(roundedBox(0.026, 0.022, 0.05, 0.012, 0.006).translate(0, 0.86, 0.47), HEAD_LAMP)
+    part(roundedBox(0.022, 0.016, 0.03, 0.01, 0.005).translate(0, 0.829, seatCluster.z - 0.055), TAIL_LAMP),
+    part(roundedBox(0.026, 0.022, 0.05, 0.012, 0.006).translate(0, 0.824, 0.47), HEAD_LAMP)
   ];
   for (const side of [-1, 1]) {
     const axle = side * 0.055;
-    const crown = at(side * 0.036, 0.735, 0.458);
+    const crown = at(side * 0.036, 0.699, 0.458);
     parts.push(
       tube(at(side * 0.02, bracket.y, bracket.z), at(axle, AXLE_Y, -AXLE_Z), 0.011, PAINT, 0.008),
       tube(at(side * 0.014, seatCluster.y - 0.02, seatCluster.z), at(axle, AXLE_Y, -AXLE_Z), 0.009, PAINT, 0.007),
       // fork blade, raked forward
       tube(at(0, headBottom.y, headBottom.z), crown, 0.014, PAINT),
-      tube(crown, at(axle, 0.52, 0.525), 0.013, PAINT, 0.011),
-      tube(at(axle, 0.52, 0.525), at(axle, AXLE_Y, AXLE_Z), 0.011, PAINT, 0.008),
+      tube(crown, at(axle, 0.484, 0.525), 0.013, PAINT, 0.011),
+      tube(at(axle, 0.484, 0.525), at(axle, AXLE_Y, AXLE_Z), 0.011, PAINT, 0.008),
       tube(at(side * 0.09, bars.y, bars.z + 0.03), at(side * (gripHalf - 0.05), bars.y + 0.004, bars.z), 0.011, METAL),
       tube(at(side * (gripHalf - 0.05), bars.y + 0.004, bars.z), at(side * (gripHalf + 0.06), bars.y, bars.z - 0.035), 0.0165, RUBBER),
       // brake lever

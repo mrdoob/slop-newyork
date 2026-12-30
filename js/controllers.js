@@ -49,7 +49,7 @@ const CAR_DRIVE = {
   speed: 36, reverseSpeed: 10.5, acceleration: 4.5,
   powerSpeed: 14.5, // Above 52 km/h, engine power limits acceleration.
   rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9,
-  wheelbase: 2.76, mass: 1700, grip: 9.5, cornering: 10.5, // Wheelbase (m), tire and steering acceleration limits (m/s²).
+  wheelbase: 3.07, mass: 1700, grip: 9.5, cornering: 10.5, // Wheelbase (m), tire and steering acceleration limits (m/s²).
   lock: 0.6, // rad: how far the front wheels turn
   // The angle between where a tire points and where it goes at which it grips most (rad), and what is left of its grip
   // sliding well past that
@@ -57,7 +57,7 @@ const CAR_DRIVE = {
   // Extra steering for the front tires' slip (rad), and how much more the rear tires grip than the front ones: past the
   // limit road cars run wide rather than spin
   steerSlip: 0.03, balance: 0.06,
-  loadShift: 0.2 // height of the center of mass over the wheelbase: how much weight braking moves onto the front wheels
+  loadShift: 0.18 // height of the center of mass over the wheelbase: how much weight braking moves onto the front wheels
 };
 
 // Share of its grip a tire turns into sideways force at slip angle `slip` (rad): rising to all of it at slipPeak,
@@ -98,7 +98,7 @@ const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'p
 function collisionBody(mode, radius, heading, margin = 0) {
   const car = mode === 'car';
   const sin = Math.sin(heading), cos = Math.cos(heading);
-  const hx = 0.86 + margin, hz = 2.18 + margin;
+  const hx = 0.93 + margin, hz = 2.7 + margin;
   return {
     car, sin, cos, hx, hz, radius: radius + margin,
     extX: car ? Math.abs(cos) * hx + Math.abs(sin) * hz : radius + margin,
@@ -607,10 +607,10 @@ class ThirdPersonControllerManager {
     }
 
     // 5. Ground contact shadow and paired headlight spotlights
-    const carShadowGeo = new THREE.PlaneGeometry(2.22, 5.05);
+    const carShadowGeo = new THREE.PlaneGeometry(2.38, 6.1);
     carShadowGeo.rotateX(-Math.PI * 0.5);
     const carShadow = new THREE.Mesh(carShadowGeo, createContactShadowMaterial());
-    carShadow.position.set(0, 0.02, 0.0);
+    carShadow.position.set(0, 0.02, (spec.zFront + spec.zRear) / 2);
     carShadow.renderOrder = 998;
     root.add(carShadow);
 
@@ -633,8 +633,8 @@ class ThirdPersonControllerManager {
       headLights,
       wheels,
       wheelBlur: taxiWheelMat.userData.wheelBlur,
-      position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
-      prevX: 3.6,
+      position: new THREE.Vector3(3.3, 0.0, SPAWN_Z + 12),
+      prevX: 3.3,
       prevZ: SPAWN_Z + 12,
       heading: 0,
       speed: 0,
@@ -673,10 +673,10 @@ class ThirdPersonControllerManager {
 
     // Where the rider sits, holds on & pedals
     const bikeFrame = {
-      seat: new THREE.Vector3(0, 0.98, -0.28),
-      bars: new THREE.Vector3(0, 0.98, 0.4),
+      seat: new THREE.Vector3(0, 0.944, -0.28),
+      bars: new THREE.Vector3(0, 0.944, 0.4),
       gripHalf: 0.22,
-      bracket: new THREE.Vector3(0, 0.34, -0.145),
+      bracket: new THREE.Vector3(0, 0.304, -0.145),
       crankLength: 0.17
     };
     const bikeMat = createBicycleMaterial();
@@ -685,7 +685,7 @@ class ThirdPersonControllerManager {
     const wheelGeo = buildBicycleWheelGeometry();
     const [frontWheel, rearWheel] = [0.58, -0.58].map((z) => {
       const wheel = new THREE.Mesh(wheelGeo, bikeMat);
-      wheel.position.set(0, 0.38, z);
+      wheel.position.set(0, 0.344, z);
       leanPivot.add(wheel);
       return wheel;
     });
@@ -941,7 +941,7 @@ class ThirdPersonControllerManager {
           const sin = carEntity ? sinH : Math.sin(entity.heading);
           const cos = carEntity ? cosH : Math.cos(entity.heading);
           const approachSpeed = -((sin * entity.speed + (entity.vx || 0)) * nx + (cos * entity.speed + (entity.vz || 0)) * nz);
-          const support = carEntity ? Math.abs(nx * cos - nz * sin) * 0.86 + Math.abs(nx * sin + nz * cos) * 2.18 : radius;
+          const support = carEntity ? Math.abs(nx * cos - nz * sin) * 0.93 + Math.abs(nx * sin + nz * cos) * 2.7 : radius;
           this.reportCollision(entity, c, 'building', pos.x - nx * support, pos.y + (heli ? 1.1 : 0.56), pos.z - nz * support,
             nx, 0, nz, approachSpeed);
         }
@@ -971,18 +971,18 @@ class ThirdPersonControllerManager {
     // where it touches: the corner furthest into the wall or, flush against it, the middle of the side
     let deepest = -Infinity;
     for (let k = 0; k < 4; k++) {
-      const x = k & 1 ? 0.86 : -0.86, z = k & 2 ? 2.18 : -2.18;
+      const x = k & 1 ? 0.93 : -0.93, z = k & 2 ? 2.7 : -2.7;
       deepest = Math.max(deepest, -((x * cos + z * sin) * nx + (z * cos - x * sin) * nz));
     }
     let cx = 0, cz = 0, total = 0;
     for (let k = 0; k < 4; k++) {
-      const x = k & 1 ? 0.86 : -0.86, z = k & 2 ? 2.18 : -2.18;
+      const x = k & 1 ? 0.93 : -0.93, z = k & 2 ? 2.7 : -2.7;
       const wx = x * cos + z * sin, wz = z * cos - x * sin;
       const weight = Math.max(0, 1 - (deepest + wx * nx + wz * nz) / 0.08);
       cx += wx * weight; cz += wz * weight; total += weight;
     }
     a.x = pos.x; a.z = pos.z;
-    a.mass = CAR_DRIVE.mass; a.halfW = 0.86; a.halfL = 2.18;
+    a.mass = CAR_DRIVE.mass; a.halfW = 0.93; a.halfL = 2.7;
     a.vx = sin * car.speed + (car.vx || 0);
     a.vz = cos * car.speed + (car.vz || 0);
     a.angularVel = car.angularVel || 0;
