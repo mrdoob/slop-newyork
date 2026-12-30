@@ -20,6 +20,7 @@ const CELL = 32;
 const Z_MIN = Math.floor(ISLAND_BOUNDS.minZ) - 20; // the detailed island, ~129th St to the Battery
 const Z_MAX = Math.ceil(ISLAND_BOUNDS.maxZ) + 20;
 const LANE_CLEAR = 1.2; // half width each lane keeps free of obstacles
+const LANE = 3.3; // lane width (11 ft)
 const CROSSWALK = 3.35; // depth between an intersection box and its stop lines
 const SHORE_MARGIN = 6;
 
@@ -110,10 +111,10 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   //    roadway), and the stretches of z (at least 30 m long) where at least one of its lanes is clear. Each stretch
   //    keeps its real direction: two-way stretches (Central Park West, West End Ave, York Ave...) carry half of the
   //    lanes each way
-  const laneOffsets = (half) => (half >= 10.0 ? [-7.2, -3.6, 0, 3.6, 7.2]
-    : half >= 8.5 ? [-5.4, -1.8, 1.8, 5.4]
-      : half >= 6.8 ? [-3.6, 0, 3.6]
-        : half >= 4.4 ? [-1.8, 1.8] : null);
+  const laneOffsets = (half) => (half >= 10.0 ? [-2 * LANE, -LANE, 0, LANE, 2 * LANE]
+    : half >= 8.5 ? [-1.5 * LANE, -LANE / 2, LANE / 2, 1.5 * LANE]
+      : half >= 6.8 ? [-LANE, 0, LANE]
+        : half >= 4.4 ? [-LANE / 2, LANE / 2] : null);
   const avenues = [];
   for (const ave of ALL_AVENUES) {
     if (ave.isHighway) continue;
@@ -159,7 +160,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     let byDir;
     if (ave.hasMedian) {
       // Park Ave: three lanes each way either side of the planted malls (lanes in the malls drop out below)
-      const both = { south: [-11.4, -7.8, -4.2], north: [4.2, 7.8, 11.4] };
+      const both = { south: [-4.2 - 2 * LANE, -4.2 - LANE, -4.2], north: [4.2, 4.2 + LANE, 4.2 + 2 * LANE] };
       byDir = { 1: both, '-1': both, 0: both };
     } else {
       // Real curb-to-curb roadways (CSCL): 21.3 m (8th, 3rd, 1st, 11th Aves) carry five lanes, 18.3 m (7th, 9th,
@@ -227,9 +228,9 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
       if (Math.abs(s.z - p.z) <= p.gap / 2 && (!st || Math.abs(s.z - p.z) < Math.abs(st.z - p.z))) st = s;
     }
     const twoWay = !st || st.dir === 0 || p.gap >= 20;
-    const pair = p.gap >= 17 ? [1.8, 5.4] : [1.8];
-    p.east = twoWay ? pair : st.dir > 0 ? [-1.8, 1.8] : [];
-    p.west = twoWay ? pair : st.dir < 0 ? [-1.8, 1.8] : [];
+    const pair = p.gap >= 17 ? [LANE / 2, 1.5 * LANE] : [LANE / 2];
+    p.east = twoWay ? pair : st.dir > 0 ? [-LANE / 2, LANE / 2] : [];
+    p.west = twoWay ? pair : st.dir < 0 ? [-LANE / 2, LANE / 2] : [];
   }
 
   // 4. Intersections: street ends on avenue corridors (merged within 6 m)
@@ -396,7 +397,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
         const lanes = laneOffsets(half) || [0];
         return { half, axis, fwd: l.dir > 0 ? lanes : [], back: l.dir < 0 ? lanes : [] };
       }
-      const each = half >= 8.5 ? [1.8, 5.4] : [1.8];
+      const each = half >= 8.5 ? [LANE / 2, 1.5 * LANE] : [LANE / 2];
       return { half, axis, fwd: each, back: each };
     }
     const DEG = Math.PI / 180;
@@ -509,7 +510,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     if (!o || o.divided) continue;
     for (const q of [r, o]) {
       const lanes = q.fwd.length ? q.fwd : q.back;
-      const right = lanes.map((x) => x - lanes[0] + 1.8); // as on a two-way street, from 1.8 m right of the centreline
+      const right = lanes.map((x) => x - lanes[0] + LANE / 2); // as on a two-way street, from half a lane right of the centreline
       if (q.fwd.length) q.fwd = right;
       else q.back = right;
       q.divided = true;
@@ -583,7 +584,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
       }
     }
     for (const [e, other] of partner) {
-      e.lanes = e.cand.map((o) => o - e.cand[0] + 1.8).filter((o) => laneOpen(e.x0, e.z0, e.dx, e.dz, e.span, o));
+      e.lanes = e.cand.map((o) => o - e.cand[0] + LANE / 2).filter((o) => laneOpen(e.x0, e.z0, e.dx, e.dz, e.span, o));
       e.half += other;
       if (e.half >= 7.25) e.axis = 'ave'; // as wide as a major road (see lanesOf)
       e.divided = true;
@@ -1180,4 +1181,4 @@ function curvePoint(c, s, out) {
   return out;
 }
 
-export { buildRoadNetwork, CROSSWALK };
+export { buildRoadNetwork, CROSSWALK, LANE };

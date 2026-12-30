@@ -542,13 +542,13 @@ const LANDMARK_SITES = GEO.landmarks;
 // Street-level arrivals shared by every travel mode. Heading 0 faces south (+z), PI north.
 const owtc = LANDMARK_SITES['One World Trade Center'];
 const TELEPORT_LOCATIONS = {
-  empire: { x: avenueX('5') + 3.6, z: streetZ(36), heading: 0 },
-  timessq: { x: avenueX('7') + 3.6, z: streetZ(46), heading: 0 },
-  chrysler: { x: avenueX('lex') + 3.6, z: streetZ(40), heading: Math.PI },
+  empire: { x: avenueX('5') + 3.3, z: streetZ(36), heading: 0 },
+  timessq: { x: avenueX('7') + 3.3, z: streetZ(46), heading: 0 },
+  chrysler: { x: avenueX('lex') + 3.3, z: streetZ(40), heading: Math.PI },
   grandcentral: { x: avenueX('park') - 8.0, z: streetZ(40), heading: Math.PI },
-  bryant: { x: avenueX('6') + 3.6, z: streetZ(41), heading: Math.PI * 0.5 },
-  flatiron: { x: avenueX('5') + 3.6, z: streetZ(25), heading: 0 },
-  centralpark: { x: avenueX('6') + 3.6, z: streetZ(57), heading: Math.PI },
+  bryant: { x: avenueX('6') + 3.3, z: streetZ(41), heading: Math.PI * 0.5 },
+  flatiron: { x: avenueX('5') + 3.3, z: streetZ(25), heading: 0 },
+  centralpark: { x: avenueX('6') + 3.3, z: streetZ(57), heading: Math.PI },
   // Westbound on 34th St past the Empire State, into the Golden Hour sun that sets straight down the cross streets
   henge: { x: (avenueX('madison') + avenueX('park')) * 0.5, z: streetZ(34) - 3.6, heading: -Math.PI * 0.5 },
   // West St & Vesey St: a clear view of the tower with room for every mode's chase camera.
