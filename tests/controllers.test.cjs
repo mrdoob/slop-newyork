@@ -303,7 +303,7 @@ test('releasing car steering settles smoothly and suspension leans outward', () 
 });
 
 // How far the rear tires slip sideways: the car turns about its rear axle, so its centre moves sideways without any slide
-const rearSlip = (car) => Math.atan2(Math.abs(car.vx * Math.cos(car.heading) - car.vz * Math.sin(car.heading) - 1.38 * car.angularVel),
+const rearSlip = (car) => Math.atan2(Math.abs(car.vx * Math.cos(car.heading) - car.vz * Math.sin(car.heading) - 1.535 * car.angularVel),
   Math.abs(car.speed));
 
 test('the handbrake slides the rear out, the brakes do not, and grip returns on release', () => {
@@ -616,8 +616,8 @@ test('rotated cars use their own separating axes at building corners', () => {
 
   ent.position.x = ent.position.z = -0.3;
   controller.resolveHorizontalCollision(ent.position, 1.35, ent);
-  assert.ok(Math.abs(ent.position.x + 0.86 * Math.SQRT1_2) < 1e-6);
-  assert.ok(Math.abs(ent.position.z + 0.86 * Math.SQRT1_2) < 1e-6, 'the shortest correction is perpendicular to the car side');
+  assert.ok(Math.abs(ent.position.x + 0.93 * Math.SQRT1_2) < 1e-6);
+  assert.ok(Math.abs(ent.position.z + 0.93 * Math.SQRT1_2) < 1e-6, 'the shortest correction is perpendicular to the car side');
 });
 
 test('teleports preserve clear rounded corners and separated rotated cars', () => {

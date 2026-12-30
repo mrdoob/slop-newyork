@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { buildRoadNetwork } from './road-network.js';
+import { buildRoadNetwork, CROSSWALK } from './road-network.js';
 import { createPedestrianSystem } from './pedestrian-system.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
@@ -89,8 +89,8 @@ function temperament(driver, pace) {
 // Car body kinds (BODY_SPECS keys) in street & highway traffic: half-length for spacing, half-width & axle for the
 // path, collision half-length & mass, and the engine voice (audio-sources.js)
 const CAR_KINDS = {
-  taxi: { half: 2.25, halfWidth: 0.86, axle: 1.38, halfL: 2.18, mass: 1600, engine: 'sedan' },
-  sedan: { half: 2.25, halfWidth: 0.86, axle: 1.38, halfL: 2.18, mass: 1600, engine: 'sedan' },
+  taxi: { half: 2.78, halfWidth: 0.93, axle: 1.53, halfL: 2.7, mass: 1800, engine: 'sedan' },
+  sedan: { half: 2.41, halfWidth: 0.86, axle: 1.4, halfL: 2.34, mass: 1600, engine: 'sedan' },
   suv: { half: 2.3, halfWidth: 0.92, axle: 1.4, halfL: 2.22, mass: 2100, engine: 'suv' },
   minivan: { half: 2.6, halfWidth: 0.92, axle: 1.52, halfL: 2.52, mass: 2000, engine: 'sedan' },
   pickup: { half: 2.86, halfWidth: 0.96, axle: 1.92, halfL: 2.78, mass: 2400, engine: 'suv' },
@@ -542,7 +542,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // 3. PEDESTRIAN SYSTEM
   // =========================================================================
   const player = { active: false, entity: null, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0,
-    halfW: 0.86, halfL: 2.18 };
+    halfW: 0.93, halfL: 2.7 };
   const nearEdges = [];
   const nearSignals = [];
   // The vehicles around the focus as the people they knock down see them (ragdoll.js): the player's taxi and traffic,
@@ -732,7 +732,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const e = v.edge;
     const f = v.move.to;
     touchNode(e.to).box[e.axisIndex]++;
-    if (!v.conn || v.cs < v.half + 2.5) e.to.crossing[e.inSide]++; // until its tail is past the crosswalk on its way in
+    if (!v.conn || v.cs < v.half + CROSSWALK) e.to.crossing[e.inSide]++; // until its tail is past the crosswalk on its way in
     if (v.move.turn !== 'L') touchEdge(e).through++;
     if (!v.yielding) cross(v);
     occupy(f.occ[v.out], v, v.conn ? v.cs - v.conn.len : v.s - e.len - connector(e, v.lane, f, v.out).len);
@@ -1217,13 +1217,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const c = connector(e, v.lane, f, j);
     const first = n.signal && (!v.isPolice || phase === 'green') && m.turn !== 'S' && !lead;
     const across = m.turn === 'L' && !!e.opposite;
-    const wait = first ? (across ? yieldPoint(v, c, e) : c.len - 3 - v.half) : -1; // < 0: no room inside to wait
+    const wait = first ? (across ? yieldPoint(v, c, e) : c.len - CROSSWALK - 0.5 - v.half) : -1; // < 0: no room inside to wait
     if (m.turn === 'L' ? across && wait < 0 && yieldOncoming(e.opposite, v.wait > 8, v) : e.opposite && e.opposite.lefts > 0) return false;
     if ((n.signal ? v.isPolice && phase !== 'green' : e.axisIndex !== 0) && yieldToCrossTraffic(v, n)) return false;
     // nobody on the crosswalks while it passes over them, on the way in and on the way out, and a free place to
     // clear the intersection to, taking turns with lanes merging into it
-    if (pedestrianOn(n, e.inSide, laneCoord(e, v.lane), 0, timeTo(v, d + 2.5 + 2 * v.half))) return false;
-    if (wait < 0 && pedestrianOn(n, f.outSide, laneCoord(f, j), timeTo(v, d + c.len - 3), timeTo(v, d + c.len + 2 * v.half))) return false;
+    if (pedestrianOn(n, e.inSide, laneCoord(e, v.lane), 0, timeTo(v, d + CROSSWALK + 2 * v.half))) return false;
+    if (wait < 0 && pedestrianOn(n, f.outSide, laneCoord(f, j), timeTo(v, d + c.len - CROSSWALK - 0.5), timeTo(v, d + c.len + 2 * v.half))) return false;
     const vs = v.s - e.len - c.len; // where on f it would be now
     if (!room(f, j, v) || alongside(f, j, v, vs, m.turn !== 'S') || mergingAhead(v, f, j)) return false;
     v.out = j;
@@ -1325,7 +1325,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
         } else {
           worst = Math.min(worst, follow(v, f.occ[j], vs), signalAhead(v, f, f.len - vs - v.half));
           // pulling in to wait inside: slow down for that spot already if it will have to wait there
-          if (v.yielding && holdsOn(v, pedsOut(v, d + c.len - 3))) worst = Math.min(worst, stopAt(v, d + v.half + v.yieldAt, 0.5));
+          if (v.yielding && holdsOn(v, pedsOut(v, d + c.len - CROSSWALK - 0.5))) worst = Math.min(worst, stopAt(v, d + v.half + v.yieldAt, 0.5));
         }
         // easing off to fall in behind a vehicle from another lane merging ahead into the same lane (unless committed:
         // then the others wait for v)
@@ -1340,8 +1340,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       const f = v.move.to;
       const vs = v.cs - v.conn.len;
       worst = Math.min(follow(v, f.occ[v.out], vs), follow(v, e.occ[v.lane], e.len + v.cs), signalAhead(v, f, f.len - vs - v.half));
-      // someone crossing the way out: wait for them inside the intersection, short of the 2.5 m crosswalk
-      const d = v.conn.len - 3 - v.cs - v.half;
+      // someone crossing the way out: wait for them inside the intersection, short of the crosswalk
+      const d = v.conn.len - CROSSWALK - 0.5 - v.cs - v.half;
       const peds = pedsOut(v, d);
       if (v.yielding && v.cs < v.yieldAt && holdsOn(v, peds)) {
         worst = Math.min(worst, stopAt(v, v.yieldAt - v.cs, 0.5)); // waiting inside to turn
@@ -1977,7 +1977,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     body.sin = Math.sin(heading); body.cos = Math.cos(heading);
     body.halfW = v.halfWidth;
     // Vehicles without their own collision size & mass count as sedans
-    body.halfL = v.halfL ?? 2.18;
+    body.halfL = v.halfL ?? 2.34;
     body.mass = v.mass ?? 1600;
     body.vx = body.sin * v.speed + v.vx;
     body.vz = body.cos * v.speed + v.vz;
@@ -2448,8 +2448,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       player.vx = player.fx * speed + (playerEntity.vx || 0);
       player.vz = player.fz * speed + (playerEntity.vz || 0);
     }
-    player.halfW = activeMode === 'cyclist' ? 0.35 : activeMode === 'person' ? 0.32 : 0.86;
-    player.halfL = activeMode === 'cyclist' ? 0.85 : activeMode === 'person' ? 0.32 : 2.18;
+    player.halfW = activeMode === 'cyclist' ? 0.35 : activeMode === 'person' ? 0.32 : 0.93;
+    player.halfL = activeMode === 'cyclist' ? 0.85 : activeMode === 'person' ? 0.32 : 2.7;
 
     // 1. Cars & buses
     // Limit attempted placements, not just successes, and rotate through the pool so an awkward location
@@ -2798,8 +2798,8 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
   const HWY_OFF = 1.6;
   const mine = {}, theirs = {}, hit = {};
   function collide(entity, mode) {
-    const halfW = mode === 'car' ? 0.86 : mode === 'cyclist' ? 0.35 : 0.32;
-    const halfL = mode === 'car' ? 2.18 : mode === 'cyclist' ? 0.85 : 0.32;
+    const halfW = mode === 'car' ? 0.93 : mode === 'cyclist' ? 0.35 : 0.32;
+    const halfL = mode === 'car' ? 2.7 : mode === 'cyclist' ? 0.85 : 0.32;
     const p = entity.position;
     for (const c of cars) {
       if (!c.placed || Math.abs(c.x - p.x) > 8 || Math.abs(c.z - p.z) > 8 || Math.abs(c.y - p.y) > 1.6) continue;

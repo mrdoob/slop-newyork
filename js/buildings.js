@@ -43,6 +43,8 @@ import { mulberry32 } from './random.js';
 import { polygonBounds } from './polygon.js';
 import { parkTerrainHeight } from './park-ground.js';
 import { PARK_MODELS } from './park-landmarks.js';
+import { TOWERS } from './tower-geodata.js';
+import { TOWER_STYLES, towerRecords, buildTowerRoofs } from './towers.js';
 import { BillboardBuilder, coverWall } from './billboards.js';
 import { flagRange } from './batching.js';
 
@@ -214,6 +216,17 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       warmth: 0.48,
       reflectivity: 0.95,
       seed: 94.3
+    }],
+    // 5: Limestone, granite & pale concrete alone (the landmarks)
+    [createPreWarBuildingMaterial, {
+      stoneColor: 0xdad0bc,
+      trimColor: 0xa89e8a,
+      windowGlassColor: 0x1a2836,
+      windowWidth: 2.5,
+      floorHeight: 3.6,
+      litProbability: 0.58,
+      warmth: 0.82,
+      seed: 19.31
     }]
   ];
   const materials = facades.map(([create, opts]) => create({ ...opts, footprintLocal: true }));
@@ -241,13 +254,11 @@ function buildCityBlocks(scene, landmarkColliders = []) {
 
   // Keep authored landmarks clear of surveyed buildings and architectural details.
   const LANDMARK_RESERVE = [
-    ['Empire State Building'], ['Chrysler Building'], ['One Vanderbilt'], ['Grand Central Terminal'], ['MetLife Building'],
-    ['Stephen A. Schwarzman Building'], ['One Times Square'], ['30 Rockefeller Plaza'], ['Citigroup Center'],
-    ['Seagram Building', { x0: avenueX('park') + 20 }], ['Flatiron Building'], ['One World Trade Center'], ['New York Stock Exchange']
-  ].map(([name, o]) => {
+    ['One Times Square'], ['One World Trade Center']
+  ].map(([name]) => {
     const t = LANDMARK_SITES[name];
     if (!t) return null;
-    return { height: Infinity, x: t.x, z: t.z, x0: t.x - t.w / 2 - 3, x1: t.x + t.w / 2 + 3, z0: t.z - t.d / 2 - 3, z1: t.z + t.d / 2 + 3, ...(o || {}) };
+    return { height: Infinity, x: t.x, z: t.z, x0: t.x - t.w / 2 - 3, x1: t.x + t.w / 2 + 3, z0: t.z - t.d / 2 - 3, z1: t.z + t.d / 2 + 3 };
   }).filter(Boolean);
   // Keep the authored landmark models; the survey supplies the surrounding buildings.
   const surveyedBuildings = REAL_BUILDINGS.filter((b) => !PARK_MODELS.some((m) => b.polygons.some((p) => polygonContains(p, m.x, m.z)))
@@ -350,6 +361,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     const base = Math.min(...grades) - 0.22, mean = grades.reduce((sum, h) => sum + h, 0) / grades.length;
     return { ...b, base, height: b.height + mean - base - 0.22 };
   };
+  // The landmark that a surveyed building is, and its parts if it is one of those that have them (towers.js)
+  const holds = (b, { x, z }) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ && b.polygons.some((p) => polygonContains(p, x, z));
+  const towers = [];
   const surveyedBuckets = materials.map(() => []);
   const detailsToPlace = [];
   for (const surveyed of surveyedBuildings) {
@@ -358,12 +372,29 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     const rand = mulberry32(seed);
     const tone = rand();
     // The undated ones in the park are old
-    const mat = (b.year || inPark) && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
-      : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
-        : tone < 0.6 ? 2 : 4;
+    const landmark = TOWER_STYLES.find((t) => holds(b, t)), tower = TOWERS.find((t) => holds(b, t));
+    const mat = landmark ? landmark.facade : tower?.material === 'stone' ? 5 : tower?.material === 'brick' ? 1
+      : tower?.material === 'glass' ? (b.year && b.year < 1980 ? 3 : tone < 0.6 ? 2 : 4)
+        : (b.year || inPark) && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
+          : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
+            : tone < 0.6 ? 2 : 4;
     // The survey has no building-use data; choose retail independently of facade style and roof details.
-    const storefronts = !inPark && b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
-    const record = { ...b, tone, storefronts };
+    const storefronts = !inPark && !landmark && b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
+    if (tower) {
+      surveyedBuckets[mat].push(...towerRecords(tower, landmark?.name, { cx: b.cx, cz: b.cz, year: b.year, tone, storefronts, seed }));
+      towers.push({ tower, name: landmark?.name, glass: mat > 1 && mat < 5 });
+      const footprints = [];
+      for (const { to, from, overhang, polygon } of tower.slabs) {
+        colliders.push({ ...polygonBounds(polygon.outer), minY: overhang ? from : 0, maxY: to + 0.22, polygon });
+        if (!from) footprints.push({ h: to + 0.22, pts: polygon.outer, holes: polygon.holes });
+      }
+      const bare = { cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
+        cornices: [], waterTowers: [], hvacUnits: [], fireEscapes: [], awnings: [], scaffoldSheds: [], footprints };
+      allBlocks.push(bare);
+      quadtree.insert(bare);
+      continue;
+    }
+    const record = { ...b, tone, storefronts, ...(landmark?.height && { height: landmark.height }) };
     surveyedBuckets[mat].push(record);
     if (inPark) {
       for (const polygon of b.polygons) {
@@ -395,6 +426,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor })) addReserve(reserve);
     quadtree.insert(detail);
   }
+  group.add(buildTowerRoofs(towers));
   // Shop walls draw their ground floor with the storefront material, at each facade's own storey height
   group.add(createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i], records,
     getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial()));
