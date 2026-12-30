@@ -20,7 +20,7 @@ const CELL = 32;
 const Z_MIN = Math.floor(ISLAND_BOUNDS.minZ) - 20; // the detailed island, ~129th St to the Battery
 const Z_MAX = Math.ceil(ISLAND_BOUNDS.maxZ) + 20;
 const LANE_CLEAR = 1.2; // half width each lane keeps free of obstacles
-const CROSSWALK = 2.5; // depth between an intersection box and its stop lines
+const CROSSWALK = 3.35; // depth between an intersection box and its stop lines
 const SHORE_MARGIN = 6;
 
 function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {

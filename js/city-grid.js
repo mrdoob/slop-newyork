@@ -858,7 +858,7 @@ function buildWaterfrontPiers(group) {
     const su = L - 9, sw = Math.min(7, hw - 2.2);
     for (const du of [-4, 4]) for (const s of [-sw, sw]) F.box(PA, su + du - 0.12, su + du + 0.12, DY, DY + 4.6, s - 0.12, s + 0.12, 9);
     F.strut(BL, [su - 5, DY + 4.3, 0], [su + 5, DY + 5.3, 0], 0.18, 6, sw * 2 + 1.6);
-    if (p.lightship) ships.lightship?.(F.sub(L * 0.5, hw + 6.5, 0));
+    if (p.lightship) ships.lightship?.(F.sub(L * 0.5, hw + 6, 0));
   };
 
   // Pier 25 (Tribeca): artificial-turf field in a fenced cage, beach volleyball, mini golf, schooner alongside
@@ -878,7 +878,7 @@ function buildWaterfrontPiers(group) {
     }
     F.box(GR, L * 0.8, L - 4, DY, DY + 0.3, -hw + 2.5, hw - 2.5, 4);
     for (let u = L * 0.8 + 3; u < L - 6; u += 5) F.tree(u, (rnd() - 0.5) * (hw - 4), DY + 0.3, 1.6 + rnd());
-    ships.schooner?.(F.sub(L * 0.52, hw + 4.2, Math.PI));
+    ships.schooner?.(F.sub(L * 0.52, hw + 5.4, Math.PI));
   };
 
   // Manhattan Cruise Terminal piers 88/90/92: two-level passenger sheds with ribbon windows and rooftop parking
@@ -894,7 +894,7 @@ function buildWaterfrontPiers(group) {
     F.box(BL, u1 - 16, u1 - 9, DY + H, DY + H + 4.4, s1 - 5, s1 - 0.4, 6);
     F.box(BL, Math.max(F.u0, -1), 3.5, DY, DY + H + 3.6, s0 + 2, s1 - 2, 7);
     for (const s of [-1, 1]) for (const u of [L * 0.32, L * 0.68]) F.box(BL, u - 4, u + 4, DY + 8.2, DY + 11.4, s * (hw - 1.6), s * (hw + 1.6), 6);
-    if (p.cruiseShip) ships.cruise?.(F.sub(Math.max(L * 0.5, 54), hw + 9.5, 0));
+    if (p.cruiseShip) ships.cruise?.(F.sub(L * 0.5, hw + 18.8, 0)); // clear of the gangways
   };
 
   // Big low industrial pier sheds (Pier 76, Basketball City at Pier 36) with clerestory bands
@@ -1025,76 +1025,98 @@ function buildWaterfrontPiers(group) {
     P.box(PA, -4.5 * sc, -3.4 * sc, y + 1.3 * sc, y + 1.45 * sc, -1.8 * sc, 1.8 * sc, v);
   };
 
-  // USS Intrepid (Essex class): flared hull, hangar gallery, angled flight deck, starboard island, air wing, shuttle pavilion
+  // USS Intrepid (Essex class), 266 m long & 45 m wide over the deck: flared hull, hangar gallery, angled flight deck,
+  // starboard island, air wing, shuttle pavilion
   ships.carrier = (S) => {
-    hull(S, 100, 16, 10.8, -3.2, 0, 0.22, 0.04);
-    S.box(PA, -44, 40, 7.6, 10.2, -9, 9, 0);
-    for (const s of [-9.05, 9.05]) for (const [a0, a1] of [[-34, -14], [2, 22]]) S.box(PA, a0, a1, 8.0, 9.8, s - 0.02, s + 0.02, 12);
-    const deckPts = [[50, 6], [40, 9.5], [-46, 9.5], [-50, 8], [-50, -8], [-46, -10], [-20, -14.5], [10, -13], [28, -9.5], [40, -8], [50, -6]];
-    S.geo(GR, flatShape(deckPts, 0.6), 0, 10.2, 0, 0, 8);
-    S.box(PA, -46, 46, 10.8, 10.83, -0.18, 0.18, 4);
-    S.sub(-9, -6.6, Math.atan2(7.6, 76)).box(PA, -40, 40, 10.8, 10.84, -0.2, 0.2, 4);
+    const D = 15.2; // flight deck
+    hull(S, 256, 28.4, 11, -3.2, 0, 0.22, 0.04);
+    S.box(PA, -120, 106, 7.6, D - 1, -14.8, 14.8, 0);
+    for (const s of [-14.85, 14.85]) for (const [a0, a1] of [[-92, -72], [-58, -38], [4, 24], [40, 60]]) S.box(PA, a0, a1, 8.4, 13.2, s - 0.02, s + 0.02, 12);
+    const deckPts = [[133, 10], [108, 15.5], [-122, 16], [-133, 14], [-133, -14], [-122, -17], [-54, -25.5], [26, -23], [74, -16.5], [108, -14], [133, -10]];
+    S.geo(GR, flatShape(deckPts, 1), 0, D - 1, 0, 0, 8);
+    S.box(PA, -122, 122, D, D + 0.03, -0.3, 0.3, 4);
+    S.sub(-24, -11.6, Math.atan2(13.4, 202)).box(PA, -100, 100, D, D + 0.04, -0.3, 0.3, 4);
     // Island superstructure, bridge glazing, funnel and tripod mast with radar
-    S.box(PA, 2, 18, 10.8, 16.4, 8.2, 11.6, 0);
-    S.box(PA, 4, 14, 16.4, 20.2, 8.6, 11.2, 0);
-    S.box(PA, 3.9, 14.1, 18.5, 19.6, 8.5, 11.3, 11);
-    S.box(PA, 7, 12.5, 20.2, 24.2, 8.9, 11.0, 0);
-    S.box(PA, 6.9, 12.6, 24.2, 24.8, 8.8, 11.1, 2);
-    S.strut(PA, [5, 20.2, 9.9], [5, 33, 9.9], 0.4, 9);
-    S.strut(PA, [3, 20.2, 9.0], [5, 29, 9.9], 0.25, 9);
-    S.strut(PA, [3, 20.2, 10.8], [5, 29, 9.9], 0.25, 9);
-    S.box(PA, 4.8, 5.2, 29.4, 29.7, 7.4, 12.4, 9);
-    S.box(PA, 4.6, 5.4, 31.0, 32.6, 8.2, 11.6, 9);
-    // Air wing on the flight deck (some with folded wings)
-    [[-38, 3, 0.1, 1, false], [-30, -5, 0.35, 0.9, true], [-21, 4, -0.2, 1, false], [-12, -8, 0.8, 0.8, true],
-      [24, -4, 0.5, 1.1, false], [35, 2, 0.05, 1, true], [-44, -3, 0.2, 0.9, false]]
-      .forEach(([a, s, r, sc, f]) => plane(S, a, s, r, 10.8, sc, 13, f));
-    plane(S, 30, -9.5, -0.4, 10.8, 1.15, 2, false); // A-12 Blackbird
-    // Space Shuttle Pavilion: white pressurised tent over the aft flight deck
-    S.geo(BL, new THREE.CylinderGeometry(6.4, 6.4, 20, 18, 1, false, 0, Math.PI).rotateZ(Math.PI / 2), -36, 10.8, 1.5, 0, 6);
+    S.box(PA, 8, 46, D, D + 7, 13.2, 19.4, 0);
+    S.box(PA, 14, 38, D + 7, D + 12.4, 13.8, 18.8, 0);
+    for (const y of [D + 8, D + 10.8]) S.box(PA, 13.9, 38.1, y, y + 1.1, 13.7, 18.9, 11);
+    S.box(PA, 18, 31, D + 12.4, D + 18, 14.4, 18.2, 0);
+    S.box(PA, 17.8, 31.2, D + 18, D + 19, 14.2, 18.4, 2);
+    S.strut(PA, [14.5, D + 12.4, 16.3], [14.5, D + 31, 16.3], 0.7, 9);
+    for (const s of [14.4, 18.2]) S.strut(PA, [9.5, D + 7, s], [14.5, D + 25, 16.3], 0.4, 9);
+    S.box(PA, 14.2, 14.8, D + 25.4, D + 25.9, 11.8, 20.8, 9);
+    S.box(PA, 13.9, 15.1, D + 27.6, D + 30, 13.6, 19, 9);
+    // Air wing on the flight deck (some with folded wings), 14 to 17 m long
+    [[-68, 6, 0.1, 1.7, false], [-52, -14, 0.35, 1.5, true], [-38, 7, -0.2, 1.7, false], [-20, -17, 0.8, 1.4, true], [-8, 6, 0.3, 1.6, true],
+      [20, 4, 0.1, 1.6, false], [38, -12, 0.5, 1.8, false], [62, 6, 0.05, 1.7, true], [82, -7, 0.3, 1.5, false], [102, 5, -0.15, 1.6, true]]
+      .forEach(([a, s, r, sc, f]) => plane(S, a, s, r, D, sc, 13, f));
+    // A-12 Blackbird, 31 m long: chines running into a delta wing, an engine and a fin on either side
+    const A = S.sub(64, -11, -0.25);
+    A.geo(PA, flatShape([[15.5, 0], [11, 0.9], [-4, 1.5], [-12, 8.4], [-14, 8.4], [-13, 1], [-15.5, 0], [-13, -1], [-14, -8.4], [-12, -8.4], [-4, -1.5], [11, -0.9]], 0.4), 0, D + 2.1, 0, 0, 2);
+    A.box(PA, -11, 9, D + 1.8, D + 3.2, -0.75, 0.75, 2);
+    for (const s of [-4.9, 4.9]) {
+      A.box(PA, -14.5, -3, D + 1.5, D + 3, s - 0.75, s + 0.75, 2);
+      A.box(PA, -14, -10.5, D + 3, D + 5.6, s - 0.1, s + 0.1, 2);
+    }
+    for (const [a, s] of [[7, 0], [-6, -2.6], [-6, 2.6]]) A.box(PA, a - 0.15, a + 0.15, D, D + 2.2, s - 0.15, s + 0.15, 9);
+    // Space Shuttle Pavilion: white pressurised tent over the aft flight deck, around the 37 m long Enterprise
+    S.geo(BL, new THREE.CylinderGeometry(13, 13, 46, 24, 1, false, 0, Math.PI).rotateZ(Math.PI / 2), -102, D, 0, 0, 6);
   };
 
-  // British Airways Concorde on the pier apron
+  // British Airways Concorde on the pier apron: 62 m long, 25.6 m across, 11.4 m to the top of its fin
   ships.concorde = (S) => {
-    const y = DY + 2.4;
-    S.box(PA, -11, 10, y, y + 1.3, -0.65, 0.65, 4);
-    S.strut(PA, [10, y + 0.65, 0], [15, y + 0.3, 0], 0.7, 4);
-    S.geo(PA, flatShape([[5, 0.7], [-11, 5.8], [-11, -5.8], [5, -0.7]], 0.22), 0, y + 0.2, 0, 0, 4);
-    S.strut(PA, [-6.5, y + 1.3, 0], [-11, y + 5.4, 0], 2.2, 4, 0.2);
-    for (const a of [-5, 6]) S.box(PA, a - 0.25, a + 0.25, DY, y, -0.25, 0.25, 9);
+    const y = DY + 4.4, r = 1.45; // the fuselage's middle & radius
+    const tube = (r0, r1, a0, a1, y0) => S.geo(PA, new THREE.CylinderGeometry(r1, r0, a1 - a0, 12).rotateZ(-Math.PI / 2), (a0 + a1) / 2, y0, 0, 0, 4);
+    tube(r, r, -16, 18, y);
+    tube(r * 0.3, r, -31, -16, y + 0.4);
+    S.strut(PA, [17.5, y, 0], [24, y - 0.1, 0], 2.2, 4);
+    S.strut(PA, [24, y - 0.1, 0], [31, y - 0.6, 0], 1, 4);
+    S.geo(PA, flatShape([[14, 1.2], [6, 2.6], [-4, 5.2], [-17, 12.4], [-20, 12.8], [-21, 1], [-21, -1], [-20, -12.8], [-17, -12.4], [-4, -5.2], [6, -2.6], [14, -1.2]], 0.45), 0, y - 1.1, 0, 0, 4);
+    for (const s of [-5.6, 5.6]) S.box(PA, -22, -10, y - 2.4, y - 1, s - 1.6, s + 1.6, 2);
+    const fin = new THREE.Shape([[-14, y + 1], [-25.5, y + 1], [-28, DY + 11.4], [-24.5, DY + 11.4]].map(([a, h]) => new THREE.Vector2(a, h)));
+    S.geo(PA, new THREE.ExtrudeGeometry(fin, { depth: 0.35, bevelEnabled: false }).translate(0, 0, -0.175), 0, 0, 0, 0, 4);
+    for (const [a, s] of [[13, 0], [-11, -3.7], [-11, 3.7]]) S.box(PA, a - 0.3, a + 0.3, DY, y - 1, s - 0.3, s + 0.3, 9);
   };
 
-  // USS Growler guided-missile submarine alongside the pier
+  // USS Growler guided-missile submarine alongside the pier, 96.6 m long: its sail, and its two missile hangars ahead of it
   ships.submarine = (S) => {
-    hull(S, 24, 3.2, 2.2, -2.6, 2, 0.35, 0.3, true);
-    S.box(PA, 1, 5, -0.4, 2.6, -0.55, 0.55, 2);
-    S.box(PA, 5, 10.5, -0.4, 0.8, -1.2, 1.2, 2);
+    hull(S, 96.6, 8.2, 2.4, -3, 2, 0.35, 0.3, true);
+    S.box(PA, -36, 38, -0.6, -0.1, -1.7, 1.7, 2);
+    S.box(PA, -1, 10, -0.1, 6.2, -1.1, 1.1, 2);
+    S.box(PA, 7, 9, 3.6, 3.9, -3.2, 3.2, 2);
+    for (const s of [-1.75, 1.75]) S.geo(PA, new THREE.CylinderGeometry(1.7, 1.7, 21, 12).rotateZ(Math.PI / 2), 23, 0.6, s, 0, 2);
+    for (const a of [2.5, 4.4]) S.strut(PA, [a, 6.2, 0], [a, 10.4, 0], 0.25, 9);
   };
 
-  // Red lightship (Frying Pan at Pier 66 / Ambrose at the Seaport)
+  // Red lightship (Frying Pan at Pier 66 / Ambrose at the Seaport), 40.6 m long
   ships.lightship = (S) => {
-    hull(S, 26, 6.5, 4.4, -2.8, 3, 0.3, 0.1);
-    S.box(PA, -7, 4, 1.6, 3.5, -2.2, 2.2, 4);
-    S.box(PA, -6.9, 3.9, 2.2, 3.0, -2.25, 2.25, 11);
-    S.box(PA, -3.2, -1.8, 3.5, 6.4, -0.7, 0.7, 6);
-    S.strut(PA, [0.8, 3.5, 0], [0.8, 13, 0], 0.45, 9);
-    S.box(PA, 0.2, 1.4, 12.4, 13.6, -0.6, 0.6, 10);
-    S.strut(PA, [8.5, 1.6, 0], [8.5, 9, 0], 0.3, 9);
+    hull(S, 40.6, 9.1, 5.4, -3, 3, 0.3, 0.1);
+    S.box(PA, -11, 6, 2.4, 4.9, -3, 3, 4);
+    S.box(PA, -10.9, 5.9, 3.3, 4.2, -3.05, 3.05, 11);
+    S.box(PA, -5, -2.8, 4.9, 8.6, -1, 1, 6);
+    S.strut(PA, [1.2, 4.9, 0], [1.2, 17.6, 0], 0.6, 9);
+    S.box(PA, 0.3, 2.1, 17, 18.8, -0.9, 0.9, 10);
+    S.strut(PA, [13, 2.4, 0], [13, 13, 0], 0.4, 9);
   };
 
-  // Cruise ship moored at the passenger terminal
+  // Cruise ship moored at the passenger terminal: Norwegian Gem's size, 294 x 32.2 m, a row of windows to every deck
   ships.cruise = (S) => {
-    hull(S, 104, 15, 9.4, -3.2, 4, 0.22, 0.03);
-    S.box(PA, -50, 36, -2.9, -1.9, -7.56, 7.56, 5);
-    S.box(PA, -46, 38, 6.2, 18.2, -7.2, 7.2, 4);
-    S.box(PA, -40, 30, 18.2, 24.2, -6.6, 6.6, 4);
-    S.box(PA, -30, 20, 24.2, 27, -5.5, 5.5, 4);
-    for (const y of [8.8, 11.8, 14.8]) S.box(PA, -45.8, 37.8, y, y + 1.3, -7.25, 7.25, 11);
-    for (const y of [19.6, 22.4]) S.box(PA, -39.8, 29.8, y, y + 1.2, -6.65, 6.65, 11);
-    for (let a = -38; a <= 26; a += 5) for (const s of [-7.75, 7.75]) S.box(PA, a - 1.9, a + 1.9, 6.4, 7.7, s - 0.55, s + 0.55, 1);
-    S.box(PA, 30, 33, 18.2, 19.3, -8.6, 8.6, 4);
-    S.box(PA, -30, -20, 27, 33, -2.8, 2.8, 5);
-    S.box(PA, -30.2, -19.8, 33, 33.8, -3.0, 3.0, 2);
+    hull(S, 294, 32.2, 13, -3.2, 4, 0.2, 0.03);
+    S.box(PA, -140, 88, -2.9, -1.7, -16.16, 16.16, 5);
+    for (const y of [2.2, 5.2]) S.box(PA, -134, 86, y, y + 0.9, -16.15, 16.15, 11);
+    S.box(PA, -136, 104, 9.8, 30.8, -15.6, 15.6, 4);
+    S.box(PA, -126, 92, 30.8, 39.8, -15, 15, 4);
+    S.box(PA, -112, 66, 39.8, 43, -12.6, 12.6, 4);
+    for (let y = 13.8; y < 30; y += 3) S.box(PA, -135.6, 103.6, y, y + 1.7, -15.68, 15.68, 11);
+    for (let y = 31.8; y < 39; y += 3) S.box(PA, -125.6, 91.6, y, y + 1.7, -15.08, 15.08, 11);
+    S.box(PA, -111.6, 65.6, 40.8, 42.2, -12.68, 12.68, 11);
+    // lifeboats in their davits, under the cabins
+    for (let a = -96; a <= 60; a += 13) for (const s of [-15.9, 15.9]) S.box(PA, a - 4.8, a + 4.8, 10.1, 12.9, s - 0.9, s + 0.9, 1);
+    S.box(PA, 84, 91, 30.8, 33.6, -18, 18, 4); // bridge wings
+    S.box(PA, 90.8, 91.2, 31.8, 33, -17.6, 17.6, 11);
+    S.box(PA, -74, -54, 43, 53, -5, 5, 5);
+    S.box(PA, -74.4, -53.6, 53, 54.4, -5.3, 5.3, 2);
+    S.strut(PA, [52, 43, 0], [52, 55, 0], 0.8, 9);
   };
   // Sailing ship: square-rigged (Wavertree) or schooner (Pier 25's Sherman Zwicker); masts = [[u, height], ...] bow first
   ships.tallShip = (S, len, beam, masts, yd, square) => {
@@ -1122,7 +1144,7 @@ function buildWaterfrontPiers(group) {
       S.strut(PA, [a, yd + h * 0.95, 0], i === 0 ? sprit : [masts[i - 1][0], yd + masts[i - 1][1] * 0.62, 0], 0.05, 2);
     });
   };
-  ships.schooner = (S) => ships.tallShip(S, 26, 5.6, [[4, 18], [-4.5, 21]], 1.6, false);
+  ships.schooner = (S) => ships.tallShip(S, 43, 7.9, [[6.6, 25], [-7.4, 29]], 1.6, false); // 142 ft long
 
   // Staten Island Ferry: double-ended, Staten Island Ferry orange, glazed passenger decks, wheelhouse at each end
   ships.siFerry = (S) => {
@@ -1176,9 +1198,9 @@ function buildWaterfrontPiers(group) {
     const { L, hw } = F;
     deck(F, F.u0, L, -hw, hw, { lamps: 16 });
     F.box(BL, 1, 13, DY, DY + 6.3, -hw + 2.5, hw - 2.5, 7);
-    ships.carrier(F.sub(L * 0.52, hw + 9.5, 0));
-    ships.concorde(F.sub(L * 0.72, -hw * 0.3, 0.22));
-    ships.submarine(F.sub(L * 0.3, -hw - 3.6, 0));
+    ships.carrier(F.sub(L * 0.5, hw + 16, 0));
+    ships.concorde(F.sub(L * 0.76, -6.5, 0.1));
+    ships.submarine(F.sub(L * 0.3, -hw - 5.4, 0));
   };
   // 79th Street Boat Basin: floating timber docks with finger piers, gangways from the bulkhead, wave attenuator, yachts
   kinds.basin = (F) => {
@@ -1302,7 +1324,7 @@ function buildWaterfrontPiers(group) {
     F.box(BL, 4, 10, DY, DY + 3.2, -3, 3, 6);
     F.box(PA, 3.6, 10.4, DY + 3.2, DY + 3.5, -3.4, 3.4, 5);
     ships.tallShip(F.sub(Math.min(L - 30, 40), hw + 6.4, Math.PI), 58, 9, [[16, 36], [1, 39], [-14, 32]], 3.6, true);
-    ships.lightship(F.sub(L * 0.62, -hw - 4.4, 0));
+    ships.lightship(F.sub(L * 0.62, -hw - 6, 0));
   };
 
   // Pier 15 (SHoP, 2011): lower deck with glass pavilions under a raised lawn deck on steel frames, teak fascia, bleacher steps

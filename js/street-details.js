@@ -165,8 +165,8 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   const walkHousingGeo = new THREE.BoxGeometry(0.34, 0.4, 0.24);
   const walkPanelGeo = mergeGeometries(bothFaces(new THREE.PlaneGeometry(0.27, 0.31).translate(0, 0, 0.125)));
   // Cobra-head luminaire on the end of the arm: flattened grey housing, flat lens underneath
-  const lampHousingGeo = new THREE.SphereGeometry(1, 14, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.7, 0.2, 0.3);
-  const lampLensGeo = new THREE.CircleGeometry(1, 16).rotateX(Math.PI / 2).scale(0.6, 1, 0.24).translate(0, -0.005, 0);
+  const lampHousingGeo = new THREE.SphereGeometry(1, 14, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.36, 0.11, 0.17);
+  const lampLensGeo = new THREE.CircleGeometry(1, 16).rotateX(Math.PI / 2).scale(0.3, 1, 0.13).translate(0, -0.005, 0);
   // Classic NYC cast-iron pedestrian post-top globe lightpole (fluted base + shaft + decorative capital + opal globe)
   const pedLampPostGeo = mergeGeometries([
     new THREE.CylinderGeometry(0.11, 0.16, 0.85, 10).translate(0, 0.425, 0),
@@ -394,21 +394,21 @@ function buildStreetDetails(scene, renderer, colliders = []) {
           addPole(lx, lz, 0.45);
 
           // Tall ornamental streetlight pole
-          dummy.position.set(lx, 4.3, lz);
+          dummy.position.set(lx, 4.65, lz);
           dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(0.12, 8.4, 0.12);
+          dummy.scale.set(0.12, 9.1, 0.12);
           dummy.updateMatrix();
           poleMatrices.push(dummy.matrix.clone());
 
           // Upper luminaire bracket arm overhanging the street
-          dummy.position.set(lx + outX * 1.15, 8.2, lz + outZ * 1.15);
+          dummy.position.set(lx + outX * 1.15, 8.9, lz + outZ * 1.15);
           dummy.rotation.set(0, armYaw, 0);
           dummy.scale.set(2.3, 0.09, 0.09);
           dummy.updateMatrix();
           armMatrices.push(dummy.matrix.clone());
 
           // NYC DOT cobra-head LED luminaire on the end of the arm, lens facing the street
-          dummy.position.set(headX, 8.08, headZ);
+          dummy.position.set(headX, 8.82, headZ);
           dummy.rotation.set(0, armYaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
@@ -417,7 +417,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
 
           cobraLampSites.push({
             x: headX,
-            y: 8.02,
+            y: 8.76,
             z: headZ,
             tx: lx + outX * 3.4,
             tz: lz + outZ * 3.4
@@ -792,9 +792,19 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   const hydrantMat = new THREE.MeshStandardNodeMaterial({ color: 0xb8241e, roughness: 0.5, metalness: 0.4 });
-  const hydrantInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.26, 0.85, 8), hydrantMat, hydrantPositions.length);
+  // 0.8 m tall: a flange on the ground, the barrel, its bonnet & the two hose nozzles, one of them larger
+  const hydrantGeo = mergeGeometries([
+    new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10).translate(0, 0.025, 0),
+    new THREE.CylinderGeometry(0.1, 0.115, 0.58, 10).translate(0, 0.32, 0),
+    new THREE.CylinderGeometry(0.135, 0.135, 0.05, 10).translate(0, 0.62, 0),
+    new THREE.SphereGeometry(0.115, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.64, 0),
+    new THREE.CylinderGeometry(0.03, 0.035, 0.06, 5).translate(0, 0.77, 0),
+    new THREE.CylinderGeometry(0.075, 0.075, 0.1, 8).rotateZ(Math.PI / 2).translate(0.14, 0.45, 0),
+    new THREE.CylinderGeometry(0.05, 0.05, 0.1, 8).rotateX(Math.PI / 2).translate(0, 0.45, 0.14)
+  ]);
+  const hydrantInst = new THREE.InstancedMesh(hydrantGeo, hydrantMat, hydrantPositions.length);
   hydrantPositions.forEach(([hx, hz], i) => {
-    dummy.position.set(hx, 0.64, hz);
+    dummy.position.set(hx, 0.22, hz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
