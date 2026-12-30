@@ -91,7 +91,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261229-compass" />
+  <link rel="stylesheet" href="./css/style.css?v=20261230-handbrake" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -107,6 +107,7 @@
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+      <symbol id="i-handbrake" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6"/><path d="M10.4 15.2V8.8h2a1.9 1.9 0 0 1 0 3.8h-2M4.6 5.2a10 10 0 0 0 0 13.6M19.4 5.2a10 10 0 0 1 0 13.6"/></symbol>
     </defs>
   </svg>
 
@@ -144,7 +145,7 @@
     </div>
     <div class="touch-actions" role="group" aria-label="Hold to perform an action">
       <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
-        <span aria-hidden="true">↑</span><span data-touch-label="up">Jump</span>
+        <span class="touch-arrow" aria-hidden="true">↑</span><svg class="icon" aria-hidden="true"><use href="#i-handbrake"/></svg><span data-touch-label="up">Jump</span>
       </button>
       <button class="touch-action" data-touch-action="down" type="button" aria-label="Descend" aria-pressed="false" hidden>
         <span aria-hidden="true">↓</span><span data-touch-label="down">Descend</span>
