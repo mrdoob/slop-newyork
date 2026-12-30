@@ -105,7 +105,7 @@ async function initApp() {
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
   // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
   trafficSystem.setWorld({
-    ground: (x, z) => controllerManager.getGroundHeight(x, z, 'person'),
+    ground: (x, z, y) => controllerManager.getGroundHeight(x, z, 'person', y),
     colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
     contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
   });

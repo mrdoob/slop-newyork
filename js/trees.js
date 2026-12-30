@@ -838,6 +838,7 @@ function createTreeClearance(colliders) {
   const cellSize = 64;
   const cells = new Map();
   for (const c of colliders) {
+    if (c.open) continue; // parapets & walls that crowns reach over
     for (let x = Math.floor(c.minX / cellSize); x <= Math.floor(c.maxX / cellSize); x++) {
       for (let z = Math.floor(c.minZ / cellSize); z <= Math.floor(c.maxZ / cellSize); z++) {
         const key = `${x},${z}`;

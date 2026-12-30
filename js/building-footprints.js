@@ -57,7 +57,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       const key = cellKey(record);
       let cell = cells.get(key);
       if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [] }));
-      const height = record.height, top = height + 0.22;
+      const height = record.height, foot = 0.22 + (record.base ?? 0), top = height + foot;
       const seed = Math.floor(record.seed ?? index * 29) % 1000 + 0.1 + 0.8 * (record.tone ?? 0.5);
       const neighbours = getNeighbours && height <= 60 ? getNeighbours(record) : [];
       const awningShops = new Set((record.awnings ?? []).map(a => a.shop));
@@ -85,7 +85,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
             const shopFront = storefrontMaterial && kind === WALL_KINDS.shop && top > groundFloor;
-            const bottom = shopFront ? groundFloor : 0.22;
+            const bottom = shopFront ? groundFloor : foot;
             cell.positions.push(a.x, bottom, a.y, b.x, bottom, b.y, a.x, top, a.y, b.x, top, b.y);
             for (let k = 0; k < 4; k++) {
               cell.normals.push(nx, 0, nz);

@@ -354,6 +354,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
       './pedestrians.js': {},
       './vehicle-lights.js': {},
       './landmarks.js': {},
+      './park-ground.js': { parkGroundHeight: () => null, parkTerrainHeight: () => null },
       './building-collision.js': polygonCollision,
       './vehicle-physics.js': vehiclePhysics
     }

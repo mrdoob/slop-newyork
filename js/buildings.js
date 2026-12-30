@@ -40,6 +40,9 @@ import { createBuildingFootprints } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
+import { polygonBounds } from './polygon.js';
+import { parkTerrainHeight } from './park-ground.js';
+import { PARK_MODELS } from './park-landmarks.js';
 import { BillboardBuilder, coverWall } from './billboards.js';
 import { flagRange } from './batching.js';
 
@@ -247,7 +250,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     return { height: Infinity, x: t.x, z: t.z, x0: t.x - t.w / 2 - 3, x1: t.x + t.w / 2 + 3, z0: t.z - t.d / 2 - 3, z1: t.z + t.d / 2 + 3, ...(o || {}) };
   }).filter(Boolean);
   // Keep the authored landmark models; the survey supplies the surrounding buildings.
-  const surveyedBuildings = REAL_BUILDINGS.filter((b) => !LANDMARK_RESERVE.some((h) =>
+  const surveyedBuildings = REAL_BUILDINGS.filter((b) => !PARK_MODELS.some((m) => b.polygons.some((p) => polygonContains(p, m.x, m.z)))
+    && !LANDMARK_RESERVE.some((h) =>
     b.polygons.some((p) => polygonContains({ outer: p.outer, holes: [] }, h.x, h.z)))
     && !landmarkColliders.some((c) => b.minX < c.maxX && b.maxX > c.minX && b.minZ < c.maxZ && b.maxZ > c.minZ
       && b.polygons.some((p) => polygonBoxOverlaps(p, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2,
@@ -338,19 +342,35 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     }
   }
 
+  // Central Park's buildings stand on its hills: `base` is how far their foot is raised or lowered, to the lowest ground around
+  // them, from which they rise to their height over its mean
+  const parkGrade = (b) => {
+    const grades = b.polygons.flatMap((p) => p.outer.map(({ x, z }) => parkTerrainHeight(x, z))).filter((h) => h !== null);
+    if (!grades.length) return null;
+    const base = Math.min(...grades) - 0.22, mean = grades.reduce((sum, h) => sum + h, 0) / grades.length;
+    return { ...b, base, height: b.height + mean - base - 0.22 };
+  };
   const surveyedBuckets = materials.map(() => []);
   const detailsToPlace = [];
-  for (const b of surveyedBuildings) {
+  for (const surveyed of surveyedBuildings) {
+    const inPark = parkGrade(surveyed), b = inPark ?? surveyed;
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
-    const mat = b.year && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
+    // The undated ones in the park are old
+    const mat = (b.year || inPark) && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
       : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
         : tone < 0.6 ? 2 : 4;
     // The survey has no building-use data; choose retail independently of facade style and roof details.
-    const storefronts = b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
+    const storefronts = !inPark && b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
     const record = { ...b, tone, storefronts };
     surveyedBuckets[mat].push(record);
+    if (inPark) {
+      for (const polygon of b.polygons) {
+        colliders.push({ ...polygonBounds(polygon.outer), minY: b.base, maxY: b.base + b.height + 0.22, polygon });
+      }
+      continue;
+    }
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
       cornices: [], waterTowers: [], hvacUnits: [], fireEscapes: [], awnings: [], scaffoldSheds: [], footprints: []

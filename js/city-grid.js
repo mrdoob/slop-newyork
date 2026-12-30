@@ -62,9 +62,11 @@ import { pointInPolygon, polygonArea, polygonBounds } from './polygon.js';
 import { prand, minStdRandom } from './random.js';
 import { batchStaticGroupMeshes, geometryFromArrays } from './batching.js';
 import { GEO } from './nyc-geodata.js';
+import { buildCentralPark, parkSidewalk } from './central-park.js';
+import { buildParkLandmarks } from './park-landmarks.js';
+import { parkTerrainHeight } from './park-ground.js';
 
 // Live construction data consumed by the building and street-detail builders after buildCityGrid().
-let centralParkClearings;
 let parkTreeSites;
 let parkLampSites;
 let pavedPlazaRects;
@@ -89,96 +91,11 @@ function getStreetGroundHeight(x, z) {
 // Boroughs, harbor islands and major river bridges are built in boroughs.js.
 
 /**
- * Builds a multi-part vaulted stone-arch park bridge (Gapstow Bridge & Bow Bridge)
- * with stone abutments, segmented arch ring, cambered walkway deck, and parapet walls.
- */
-function addStoneArchBridge(parent, cx, cz, rotY, span, width, archRise, wallMat, deckMat) {
-  const bGroup = new THREE.Group();
-  bGroup.position.set(cx, 1.22, cz);
-  bGroup.rotation.y = rotY;
-
-  const numSegs = 9;
-  const segLen = span / numSegs;
-  for (let i = 0; i < numSegs; i++) {
-    const u = ((i + 0.5) / numSegs) * 2.0 - 1.0; // -1 .. +1
-    const archY = Math.max(0.15, (1.0 - u * u) * archRise);
-    const xPos = u * (span * 0.48);
-    const tiltZ = -2.0 * u * (archRise / (span * 0.55));
-
-    // Segmented stone arch & spandrel wall
-    const spandrelH = 0.55 + (1.0 - Math.abs(u) * 0.35) * 0.45;
-    const archSeg = new THREE.Mesh(new THREE.BoxGeometry(segLen * 1.08, spandrelH, width), wallMat);
-    archSeg.position.set(xPos, archY + spandrelH * 0.35, 0);
-    archSeg.rotation.z = tiltZ * 0.65;
-    archSeg.castShadow = true;
-    archSeg.receiveShadow = true;
-    bGroup.add(archSeg);
-
-    // Cambered gravel/bluestone pedestrian deck
-    const deckSeg = new THREE.Mesh(new THREE.BoxGeometry(segLen * 1.08, 0.22, width - 0.7), deckMat);
-    deckSeg.position.set(xPos, archY + spandrelH * 0.78, 0);
-    deckSeg.rotation.z = tiltZ * 0.65;
-    deckSeg.receiveShadow = true;
-    bGroup.add(deckSeg);
-
-    // Left & right stone parapet railings
-    for (const side of [-1, 1]) {
-      const parapet = new THREE.Mesh(new THREE.BoxGeometry(segLen * 1.06, 0.78, 0.38), wallMat);
-      parapet.position.set(xPos, archY + spandrelH * 0.78 + 0.44, side * (width * 0.5 - 0.20));
-      parapet.rotation.z = tiltZ * 0.65;
-      parapet.castShadow = true;
-      parapet.receiveShadow = true;
-      bGroup.add(parapet);
-    }
-  }
-
-  // Heavy rusticated stone end abutments anchored into both banks
-  for (const endSign of [-1, 1]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, width + 1.0), wallMat);
-    pier.position.set(endSign * (span * 0.49), 0.52, 0);
-    pier.castShadow = true;
-    pier.receiveShadow = true;
-    bGroup.add(pier);
-  }
-
-  parent.add(bGroup);
-}
-
-/**
- * Builds a flat-faceted, glacially striated Manhattan Schist bedrock outcrop geometry
- * (non-indexed with crisp per-facet surface normals).
- */
-function buildManhattanSchistGeometry() {
-  const base = new THREE.DodecahedronGeometry(5.6, 1);
-  const nonIndexed = base.index ? base.toNonIndexed() : base;
-  const pos = nonIndexed.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    let vx = pos.getX(i);
-    let vy = pos.getY(i);
-    let vz = pos.getZ(i);
-
-    // Flatten sub-surface base and sculpt stepped glacial striation ridges along NE-SW axis
-    if (vy < -0.6) {
-      vy = -0.6;
-    } else {
-      const ridge = Math.sin(vx * 0.55 + vz * 0.35) * 0.65 + Math.cos(vx * 0.9 - vz * 0.7) * 0.35;
-      const stepShelf = Math.round((vy + ridge * 0.4) * 1.25) / 1.25;
-      vy = vy * 0.55 + stepShelf * 0.45;
-      vx += Math.sin(vz * 0.6 + vy * 0.4) * 0.55;
-      vz += Math.cos(vx * 0.5 - vy * 0.3) * 0.45;
-    }
-    pos.setXYZ(i, vx, vy, vz);
-  }
-  nonIndexed.computeVertexNormals();
-  return nonIndexed;
-}
-
-/**
  * Helper to convert an array of world {x, z} polygon vertices into a horizontal THREE.Shape
  * in (x, -z) space so that rotating by rotateX(-Math.PI / 2) maps (x, -z, 0) -> (x, 0, z)
  * with an upward (+Y) surface normal.
  */
-function createWorldXZShape(pts) {
+function createWorldXZShape(pts, holes = []) {
   const shape = new THREE.Shape();
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
@@ -186,11 +103,12 @@ function createWorldXZShape(pts) {
     else shape.lineTo(p.x, -p.z);
   }
   shape.closePath();
+  for (const hole of holes) shape.holes.push(new THREE.Path(hole.map((p) => new THREE.Vector2(p.x, -p.z))));
   return shape;
 }
 
-function createExtrudedPolygonMesh(pts, bottomY, height, material, receiveShadow = true, castShadow = false) {
-  const shape = createWorldXZShape(pts);
+function createExtrudedPolygonMesh(pts, bottomY, height, material, receiveShadow = true, castShadow = false, holes = []) {
+  const shape = createWorldXZShape(pts, holes);
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: height,
     bevelEnabled: false,
@@ -204,8 +122,8 @@ function createExtrudedPolygonMesh(pts, bottomY, height, material, receiveShadow
   return mesh;
 }
 
-function createFlatPolygonMesh(pts, y, material, receiveShadow = true) {
-  const shape = createWorldXZShape(pts);
+function createFlatPolygonMesh(pts, y, material, receiveShadow = true, holes = []) {
+  const shape = createWorldXZShape(pts, holes);
   const geo = new THREE.ShapeGeometry(shape, 1);
   geo.rotateX(-Math.PI / 2);
   geo.translate(0, y, 0);
@@ -1433,11 +1351,9 @@ function buildCityGrid(scene) {
   // 1. NEW YORK HARBOR, HUDSON RIVER, EAST RIVER & HARLEM RIVER WATER PLANE
   // =========================================================================
   const waterMat = createWaterMaterial();
-  const harborWaterGeo = new THREE.PlaneGeometry(60000, 60000, 1, 1);
-  harborWaterGeo.rotateX(-Math.PI / 2);
-  const harborWaterMesh = new THREE.Mesh(harborWaterGeo, waterMat);
-  harborWaterMesh.position.set(0, ISLAND_BOUNDS.waterLevel, -50);
-  group.add(harborWaterMesh);
+  // Central Park has hollows below the harbour as it is drawn: the water, the seawall & the road deck are open there
+  const cpOutline = GEO.centralPark.outline.reduce((pts, v, i, flat) => (i % 2 ? pts : [...pts, { x: v, z: flat[i + 1] }]), []);
+  group.add(createFlatPolygonMesh(rectPolygon(-30000, 30000, -30050, 29950), ISLAND_BOUNDS.waterLevel, waterMat, false, [cpOutline]));
 
   // =========================================================================
   // 2. POLYGONAL MANHATTAN ISLAND SEAWALL BULKHEAD & ROADWAY ASPHALT DECK
@@ -1449,19 +1365,18 @@ function buildCityGrid(scene) {
     x: p.x + (p.x < -100 ? -6 : (p.x > 100 ? 6 : 0)),
     z: p.z + (p.z > 1350 ? 6 : (p.z < -1550 ? -6 : 0))
   }));
-  const seawallMesh = createExtrudedPolygonMesh(seawallPolygon, -2.35, 2.31, seawallMat, true, false);
+  const seawallMesh = createExtrudedPolygonMesh(seawallPolygon, -2.35, 2.31, seawallMat, true, false, [cpOutline]);
   group.add(seawallMesh);
 
   // Unified Manhattan Roadway Asphalt Deck (Y = 0.0) following true Manhattan coastline
   const roadMat = createRoadSurfaceMaterial();
-  const roadMesh = createFlatPolygonMesh(MANHATTAN_COASTLINE, 0.0, roadMat, true);
+  const roadMesh = createFlatPolygonMesh(MANHATTAN_COASTLINE, 0.0, roadMat, true, [cpOutline]);
   group.add(roadMesh);
 
   // =========================================================================
   // 3. PARK LAWN MATERIALS (the harbor islands themselves are built in boroughs.js)
   // =========================================================================
-  const cpLawnMat = createParkLawnMaterial(false);
-  const cpMeadowMat = createParkLawnMaterial(true);
+  const cpLawnMat = createParkLawnMaterial();
 
   // =========================================================================
   // 4. RAISED SIDEWALKS & GRANITE CURBSTONES: every real curb island of Manhattan (city-config.js BLOCKS, from the
@@ -1725,197 +1640,34 @@ function buildCityGrid(scene) {
   }
 
   // =========================================================================
-  // 7. CENTRAL PARK (59th to 110th St, 5th Ave to Central Park West) from its real features (city-config.js GEO:
-  //    the NYC Parks outline, OpenStreetMap's meadows, water bodies, loop drives & landmarks, the transverses from the
-  //    street centreline)
+  // 7. CENTRAL PARK (59th to 110th St, 5th Ave to Central Park West): central-park.js & park-landmarks.js, inside its
+  //    perimeter sidewalk
   // =========================================================================
-  const cpWallMat = createWeatheredStoneMaterial(0x6e6a63);
-  const cpPathMat = createParkPathMaterial(0xa39b8c);
-  const cpDriveMat = createParkPathMaterial(0x4b4c4e);
-  const schistRockMat = createWeatheredStoneMaterial(0x57585a, { roughness: 0.86 });
-  const marbleArchMat = createWeatheredStoneMaterial(0xc9c2b3, { roughness: 0.66 });
-
-  const CPG = GEO.centralPark;
-  const flatPts = (flat) => {
-    const o = [];
-    for (let i = 0; i < flat.length; i += 2) o.push({ x: flat[i], z: flat[i + 1] });
-    return o;
-  };
-  const cpSite = (name) => CPG.sites.find((t) => t.name === name);
-
-  // Perimeter sidewalk: the park's curb island (BLOCKS), with the schist wall along the real park line inside it
+  const cpSite = (name) => GEO.centralPark.sites.find((t) => t.name === name);
+  // The perimeter sidewalk, around the park's own terrain
   const cpBlock = BLOCKS.filter((b) => b.parkName === 'Central Park').sort((a, b) => b.area - a.area)[0];
-  if (cpBlock) {
-    group.add(createExtrudedPolygonMesh(cpBlock.poly, 0.0, 0.18, curbMat, true, true));
-    const sw = offsetPolygonInward(cpBlock.poly, 0.25);
+  const { pieces, entrances } = parkSidewalk(cpBlock.poly, cpOutline);
+  for (const piece of pieces) {
+    group.add(createExtrudedPolygonMesh(piece, 0.0, 0.18, curbMat, true, true));
+    const sw = offsetPolygonInward(piece, 0.25);
     if (sw) group.add(createExtrudedPolygonMesh(sw, 0.03, 0.19, sidewalkMat));
-    addFootprint((cpBlock.minX + cpBlock.maxX) * 0.5, (cpBlock.minZ + cpBlock.maxZ) * 0.5, cpBlock.maxX - cpBlock.minX, cpBlock.maxZ - cpBlock.minZ);
   }
-  // Low coursed-schist perimeter wall (~0.8 m above the sidewalk) with the lawn a little inside it
-  const cpWall = flatPts(CPG.outline);
-  group.add(createExtrudedPolygonMesh(cpWall, 0.0, 1.05, createParkWallMaterial(), true, false));
-  addStreetGround(cpWall, 1.05);
-  const cpLawnPts = offsetPolygonInward(cpWall, 0.6) || cpWall;
-  group.add(createExtrudedPolygonMesh(cpLawnPts, 0.85, 0.34, cpLawnMat, true, false));
-  addStreetGround(cpLawnPts, 1.19);
-
-  // Sunlit open meadows & lawns: Sheep Meadow, the Great Lawn, North Meadow, the Great Hill, Cedar & Pilgrim Hills...
-  const cpLawnPolys = CPG.lawns.map((l) => flatPts(l.ring));
-  for (const pts of cpLawnPolys) {
-    group.add(createFlatPolygonMesh(pts, 1.21, cpMeadowMat, true));
-    addStreetGround(pts, 1.21);
-  }
-
-  // Water: the Lake, the Jacqueline Kennedy Onassis Reservoir (raised in its stone basin, ringed by the running
-  // track), Harlem Meer, the Pond, Turtle Pond, the Pool & Conservatory Water
-  const cpWaterPolys = [];
-  for (const w of CPG.water) {
-    const pts = flatPts(w.ring);
-    cpWaterPolys.push(pts);
-    if (w.name === 'Jacqueline Kennedy Onassis Reservoir') {
-      const track = offsetPolygon(pts, -6);
-      if (track) group.add(createExtrudedPolygonMesh(track, 1.18, 0.38, cpPathMat, true, false));
-      group.add(createFlatPolygonMesh(pts, 1.58, waterMat, true));
-    } else {
-      group.add(createFlatPolygonMesh(pts, 1.24, waterMat, true));
-    }
-  }
-
-  // The loop drives (East, West, Center & Terrace Drives, car-free) and the four transverse roads crossing the park
-  const cpDrives = [];
-  const cpTransverses = [];
-  function buildParkDriveRibbon(waypoints, width, y) {
-    for (let i = 0; i < waypoints.length - 1; i++) {
-      const [x1, z1] = waypoints[i];
-      const [x2, z2] = waypoints[i + 1];
-      const dx = x2 - x1;
-      const dz = z2 - z1;
-      const len = Math.hypot(dx, dz) + Math.min(2.5, width * 0.3);
-      if (len < 0.5) continue;
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len), cpDriveMat);
-      seg.position.set((x1 + x2) * 0.5, y, (z1 + z2) * 0.5);
-      seg.rotation.y = Math.atan2(dx, dz);
-      seg.receiveShadow = true;
-      group.add(seg);
-    }
-  }
-  for (const d of CPG.drives) {
-    const wp = [];
-    for (let i = 0; i < d.pts.length; i += 2) wp.push([d.pts[i], d.pts[i + 1]]);
-    if (wp.length < 2) continue;
-    if (d.transverse) {
-      cpTransverses.push(wp);
-      buildParkDriveRibbon(wp, Math.max(9, d.w || 10), 1.215);
-    } else {
-      cpDrives.push(wp);
-      buildParkDriveRibbon(wp, d.w || 8.5, 1.20);
-    }
-  }
-
-  // Stone arch bridges: Gapstow Bridge over the Pond, Bow Bridge across the Lake (spanning their real headings)
-  const gapstow = cpSite('Gapstow Bridge');
-  if (gapstow) addStoneArchBridge(group, gapstow.x, gapstow.z, -gapstow.ang, 24.0, 5.2, 2.25, cpWallMat, cpPathMat);
-  const bow = cpSite('Bow Bridge');
-  if (bow) addStoneArchBridge(group, bow.x, bow.z, -bow.ang, 30.0, 4.8, 2.1, marbleArchMat, cpPathMat);
-
-  // The Mall / Literary Walk (66th to 72nd St) up to Bethesda Terrace & the Angel of the Waters fountain: hex asphalt
-  // pavers (the park paving's style 0) under the elm allée, not the pale gravel of the walks, which read as a white strip
-  const beth = cpSite('Bethesda Fountain') || { x: -380, z: -2434 };
-  const MALL_LEN = 390;
-  const mallX = beth.x + 6;
-  const mallZ0 = beth.z + 46; // Bethesda Terrace's south (upper) terrace
-  const mallGeo = new THREE.BoxGeometry(18, 0.16, MALL_LEN);
-  setPavingStyle(mallGeo, 0);
-  const mallPromenade = new THREE.Mesh(mallGeo, pavingMat);
-  mallPromenade.position.set(mallX, 1.18, mallZ0 + MALL_LEN * 0.5);
-  mallPromenade.receiveShadow = true;
-  group.add(mallPromenade);
-  const bethesdaTerrace = new THREE.Mesh(new THREE.BoxGeometry(48, 2.2, 16), marbleArchMat);
-  bethesdaTerrace.position.set(beth.x + 4, 1.8, beth.z + 20);
-  group.add(bethesdaTerrace);
-  const bethesdaBasin = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 10.2, 1.1, 20), marbleArchMat);
-  bethesdaBasin.position.set(beth.x, 1.5, beth.z);
-  group.add(bethesdaBasin);
-  const bethesdaStatue = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.8, 1.6, 5.2, 10),
-    new THREE.MeshStandardNodeMaterial({ color: 0x5c7a68, metalness: 0.65, roughness: 0.35 })
-  );
-  bethesdaStatue.position.set(beth.x, 3.8, beth.z);
-  group.add(bethesdaStatue);
-
-  // Manhattan Schist glacial outcrops: Umpire Rock (by the Heckscher ballfields), Rat Rock (Billy Johnson Playground),
-  // Vista Rock under Belvedere Castle, a couple near the Pond & the Lake
-  const belv = cpSite('Belvedere Castle') || { x: -506, z: -3000 };
-  const rockGeo = buildManhattanSchistGeometry();
-  const rockCoords = [
-    { x: -585, z: -1745, sx: 2.1, sy: 0.78, sz: 1.65 }, // Umpire Rock
-    { x: -430, z: -1690, sx: 1.7, sy: 0.65, sz: 1.40 }, // Rat Rock
-    { x: belv.x - 2, z: belv.z + 6, sx: 2.3, sy: 1.25, sz: 1.85 }, // Vista Rock (under Belvedere Castle)
-    { x: -150, z: -1700, sx: 1.5, sy: 0.62, sz: 1.30 },
-    { x: -690, z: -2700, sx: 1.8, sy: 0.72, sz: 1.50 }
-  ];
-  for (const rc of rockCoords) {
-    const rock = new THREE.Mesh(rockGeo, schistRockMat);
-    rock.position.set(rc.x, 1.05, rc.z);
-    rock.scale.set(rc.sx, rc.sy, rc.sz);
-    rock.rotation.y = rc.x * 0.12;
-    rock.castShadow = true;
-    rock.receiveShadow = true;
-    group.add(rock);
-
-    // Flanking lower glacial schist bedrock shelf
-    const shelf = new THREE.Mesh(rockGeo, schistRockMat);
-    shelf.position.set(rc.x + 5.2, 0.92, rc.z + 3.4);
-    shelf.scale.set(rc.sx * 0.72, rc.sy * 0.52, rc.sz * 0.68);
-    shelf.rotation.y = rc.x * 0.12 + 1.1;
-    shelf.castShadow = true;
-    shelf.receiveShadow = true;
-    group.add(shelf);
-  }
-
-  // Belvedere Castle overlooking Vista Rock & Turtle Pond (79th St)
-  const castleKeep = new THREE.Mesh(new THREE.BoxGeometry(12, 11, 10), cpWallMat);
-  castleKeep.position.set(belv.x, 10.5, belv.z);
-  group.add(castleKeep);
-  const castleTurret = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 16, 12), cpWallMat);
-  castleTurret.position.set(belv.x + 6, 13.0, belv.z + 3);
-  group.add(castleTurret);
-
-  // Areas the Central Park woodland (street-details.js section 7) must keep clear: meadows, water, the loop
-  // drives, the transverses, the Mall elm allée, Bethesda Terrace, Belvedere Castle & the schist outcrops
-  const gap = cpSite('Pulitzer Fountain') || { x: -32, z: -1327 };
-  centralParkClearings = {
-    polygons: [...cpLawnPolys, ...cpWaterPolys],
-    drives: [...cpDrives, ...cpTransverses],
-    rects: [
-      { minX: mallX - 19, maxX: mallX + 19, minZ: mallZ0, maxZ: mallZ0 + MALL_LEN }, // The Mall & Literary Walk
-      { minX: beth.x - 24, maxX: beth.x + 28, minZ: beth.z - 12, maxZ: beth.z + 30 }, // Bethesda Terrace & fountain
-      { minX: belv.x - 10, maxX: belv.x + 12, minZ: belv.z - 8, maxZ: belv.z + 10 } // Belvedere Castle
-    ],
-    circles: rockCoords.map((rc) => ({ x: rc.x + 2, z: rc.z + 1.5, r: 5.6 * Math.max(rc.sx, rc.sz) + 3 })),
-    mall: { x: mallX, z0: mallZ0, z1: mallZ0 + MALL_LEN }
+  addFootprint((cpBlock.minX + cpBlock.maxX) * 0.5, (cpBlock.minZ + cpBlock.maxZ) * 0.5, cpBlock.maxX - cpBlock.minX, cpBlock.maxZ - cpBlock.minZ);
+  const parkColliders = [];
+  const parkGroup = new THREE.Group();
+  parkGroup.name = 'CentralPark';
+  const parkMaterials = {
+    water: waterMat, wall: createParkWallMaterial(), vault: createWeatheredStoneMaterial(0x5d554c), trim: createWeatheredStoneMaterial(0x9a9285),
+    planks: createWeatheredStoneMaterial(0x6f6252), timber: createWeatheredStoneMaterial(0x57462f), iron: createWeatheredStoneMaterial(0x3a4039),
+    cream: createWeatheredStoneMaterial(0xcfc8b4, { roughness: 0.6 }), fence: createIronFenceMaterial(), asphalt: createParkPathMaterial(0x77736b)
   };
-
-  // 6. Grand Army Plaza (5th Ave & 59th St: the Pulitzer Fountain, Sherman's gilded statue) & Columbus Circle
-  const gapPlaza = new THREE.Mesh(new THREE.CylinderGeometry(16, 17, 0.45, 24), marbleArchMat);
-  gapPlaza.position.set(gap.x, 0.25, gap.z);
-  group.add(gapPlaza);
-  addFootprint(gap.x, gap.z, 34, 34);
-  const shermanGold = new THREE.Mesh(
-    new THREE.BoxGeometry(2.4, 4.2, 4.4),
-    new THREE.MeshStandardNodeMaterial({ color: 0xffc938, metalness: 0.78, roughness: 0.22 })
-  );
-  shermanGold.position.set(gap.x, 2.6, gap.z - 28);
-  group.add(shermanGold);
-
-  const colC = cpSite('Columbus Circle') || { x: -860, z: -1375 };
-  const columbusCircle = new THREE.Mesh(new THREE.CylinderGeometry(15, 16, 0.5, 24), marbleArchMat);
-  columbusCircle.position.set(colC.x, 0.25, colC.z);
-  group.add(columbusCircle);
-  addFootprint(colC.x, colC.z, 32, 32);
-  const columbusColumn = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.5, 18, 12), marbleArchMat);
-  columbusColumn.position.set(colC.x, 9.5, colC.z);
-  group.add(columbusColumn);
+  buildCentralPark({ group: parkGroup, outline: cpOutline, entrances, colliders: parkColliders, materials: parkMaterials, addLamp, addBench });
+  // Its monuments, with Columbus Circle & Grand Army Plaza (5th Ave & 59th St) at its southern corners
+  const columbus = cpSite('Columbus Circle'), pulitzer = cpSite('Pulitzer Fountain');
+  buildParkLandmarks({ group: parkGroup, colliders: parkColliders, materials: parkMaterials, circles: { columbus, pulitzer } });
+  addFootprint(columbus.x, columbus.z, 42, 42);
+  addFootprint(pulitzer.x, pulitzer.z, 34, 34);
+  scene.add(parkGroup); // apart from the city's batches: its meshes are cut into cells already
 
   // 7B. Madison Square Park, Union Square Park, Washington Square Park, Tompkins Square Park & Battery Park
   //     Flush with the sidewalks: hex-paver walks, granite-coped lawn beds with low hoop fences between radial &
@@ -2391,8 +2143,13 @@ function buildCityGrid(scene) {
     // Warm pools of lamplight on the walks & bed copings after dusk (additive decal, black by day)
     const poolInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), createParkLampPoolMaterial(), lampMatrices.length);
     const poolM = new THREE.Matrix4();
+    const slope = { x: 0, z: 0 };
     lampMatrices.forEach((m, i) => {
-      poolInst.setMatrixAt(i, poolM.makeScale(14, 1, 14).setPosition(m.elements[12], m.elements[13] + 0.17, m.elements[14]));
+      const [x, y, z] = m.elements.slice(12, 15);
+      // Laid along the slopes of Central Park
+      if (parkTerrainHeight(x, z, slope) === null) slope.x = slope.z = 0;
+      poolM.set(14, 0, 0, x, slope.x * 14, 1, slope.z * 14, y + 0.17, 0, 0, 14, z, 0, 0, 0, 1);
+      poolInst.setMatrixAt(i, poolM);
     });
     poolInst.instanceMatrix.needsUpdate = true;
     poolInst.computeBoundingSphere();
@@ -2420,15 +2177,15 @@ function buildCityGrid(scene) {
   const highwayLanes = buildManhattanWaterfrontEdge(group, { blockSidewalks, treeSites, lawnMat: cpLawnMat, curbMat, roadMat, roadPaint });
 
   // Batch static sub-meshes by material to reduce per-frame WebGPU draw calls
-  batchStaticGroupMeshes(group, new Set([waterMat, roadMat, cpLawnMat, cpMeadowMat]));
+  batchStaticGroupMeshes(group, new Set([waterMat, roadMat, cpLawnMat]));
 
   scene.add(group);
 
   // Raised sidewalk blocks bound the roads (the planted malls down Park Ave, Broadway & co. are obstacles in the
   // roadway, handed over with the footprints)
   const sidewalks = roadSidewalks;
-  // Player colliders of the South Street Viaduct's columns, ramps and portal
-  const colliders = (fdrViaduct && fdrViaduct.colliders) || [];
+  // Player colliders of the South Street Viaduct's columns, ramps and portal, and Central Park's walls, bridges & monuments
+  const colliders = [...((fdrViaduct && fdrViaduct.colliders) || []), ...parkColliders];
   return { group, sidewalks, footprints, highwayLanes, colliders, roadPaint };
 }
 
@@ -3386,7 +3143,6 @@ function buildUnderpassPortal(frames, acc, quad, lights, colliders) {
 export {
   buildCityGrid,
   getStreetGroundHeight,
-  centralParkClearings,
   parkTreeSites,
   parkLampSites,
   pavedPlazaRects,

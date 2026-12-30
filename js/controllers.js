@@ -1,12 +1,12 @@
 import * as THREE from 'three/webgpu';
 import {
   ISLAND_BOUNDS,
-  CENTRAL_PARK_BOUNDS,
   getIslandBoundsAtZ,
   isTypingInField,
   blockAt,
   streetZ
 } from './city-config.js';
+import { parkGroundHeight } from './park-ground.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
 import {
   BODY_SPECS,
@@ -93,7 +93,7 @@ function driveSpeed(speed, throttle, dt, drive) {
 }
 
 // Walking surface for the player's pedestrian (its rig samples it around its feet)
-const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'person');
+const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'person', controllers.entities.person?.position.y);
 
 function collisionBody(mode, radius, heading, margin = 0) {
   const car = mode === 'car';
@@ -413,7 +413,7 @@ class ThirdPersonControllerManager {
       }
       if (ent.carState) ent.carState.value.x = ent.carState.value.w = 0;
     } else if (this.activeMode === 'cyclist') {
-      ent.leanAngle = ent.leanPivot.rotation.z = 0;
+      ent.leanAngle = ent.leanPivot.rotation.z = ent.leanPivot.rotation.x = 0;
       ent._brakeHold = 0;
       ent._riderHidden = false;
       ent._posedX = NaN;
@@ -833,18 +833,17 @@ class ThirdPersonControllerManager {
     };
   }
 
-  // On a raised curb island (city-config.js BLOCKS: the real blocks, malls & plazas), not in a park
+  // On a raised curb island (city-config.js BLOCKS: the real blocks, malls & plazas) or Central Park's sidewalk, not in a park
   isPointOnSidewalk(x, z) {
     const b = blockAt(x, z);
-    return !!b && !(b.park > 0.6 && !b.median);
+    return !!b && (!(b.park > 0.6 && !b.median) || b.parkName === 'Central Park');
   }
 
-  getGroundHeight(x, z, mode = 'person') {
-    // Inside Central Park (5th Ave to Central Park West, 59th St to 110th St)
-    const cp = CENTRAL_PARK_BOUNDS;
-    if (x > cp.minX && x < cp.maxX && z > cp.minZ && z < cp.maxZ) {
-      return 1.24;
-    }
+  // Height of the ground at (x, z) for someone at height y (their feet), who may be under one of Central Park's bridges;
+  // without y, that of the highest ground
+  getGroundHeight(x, z, mode = 'person', y = undefined) {
+    const park = parkGroundHeight(x, z, y);
+    if (park !== null) return park;
     // Inside Bryant Park's Great Lawn (west of the New York Public Library, 40th-42nd St)
     const lawn = bryantParkLawn;
     if (lawn && x > lawn.minX && x < lawn.maxX && z > lawn.minZ && z < lawn.maxZ) {
@@ -1017,7 +1016,7 @@ class ThirdPersonControllerManager {
       if (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq) {
         p._charHidden = false;
         if (p.mesh) p.mesh.visible = true;
-        const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+        const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
         const air = p.position.y - groundY;
         const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.085) : air > 0.3 ? air : 0;
         if (p.shadow) {
@@ -1105,7 +1104,7 @@ class ThirdPersonControllerManager {
       p.position.x += Math.sin(p.heading) * walkSpeed * dt;
       p.position.z += Math.cos(p.heading) * walkSpeed * dt;
       this.resolveHorizontalCollision(p.position, 0.48, null, p);
-      p.position.y = this.getGroundHeight(p.position.x, p.position.z, 'person');
+      p.position.y = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
       if (p.position.z < -340) p.heading = 0;
       else if (p.position.z > 340) p.heading = Math.PI;
     }
@@ -1179,7 +1178,7 @@ class ThirdPersonControllerManager {
       else if (p.speed < 0 && actualFwd > p.speed) p.speed = Math.min(0, actualFwd);
     }
 
-    const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+    const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
     const JumpLeadTime = 0.085;
     if (this.keys.up && p.position.y <= groundY + 0.02 && !p.jumping && !(p.jumpPrep > 0)) {
       p.jumpPrep = JumpLeadTime;
@@ -1356,7 +1355,7 @@ class ThirdPersonControllerManager {
     const lift = this._lift ??= { pitch: 0, roll: 0 };
     lift.pitch = lift.roll = 0;
     if (!c.wheels.length) {
-      c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car');
+      c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car', c.position.y);
       return lift;
     }
     const sin = Math.sin(c.heading), cos = Math.cos(c.heading);
@@ -1364,7 +1363,7 @@ class ThirdPersonControllerManager {
     let mean = 0;
     for (const w of c.wheels) {
       const { x, z } = w.steerPivot.position;
-      const ground = this.getGroundHeight(c.position.x + x * cos + z * sin, c.position.z - x * sin + z * cos, 'car');
+      const ground = this.getGroundHeight(c.position.x + x * cos + z * sin, c.position.z - x * sin + z * cos, 'car', c.position.y);
       w.ground = w.ground === undefined ? ground : w.ground + Math.max(-climb, Math.min(climb, ground - w.ground));
       mean += w.ground / c.wheels.length;
       lift.pitch += (Math.sign(z) * w.ground) / (2 * CAR_DRIVE.wheelbase);
@@ -1427,13 +1426,18 @@ class ThirdPersonControllerManager {
       else if (b.speed < 0 && actualFwd > b.speed) b.speed = Math.min(0, actualFwd);
     }
     // (up and down curbs as fast as its wheels roll over them)
-    const rise = this.getGroundHeight(b.position.x, b.position.z, 'cyclist') - b.position.y;
+    const rise = this.getGroundHeight(b.position.x, b.position.z, 'cyclist', b.position.y) - b.position.y;
     const climb = Math.max(1.5, 0.8 * Math.abs(b.speed)) * dt;
     b.position.y += Math.max(-climb, Math.min(climb, rise));
 
     const targetLean = -turnInput * Math.min(1.0, Math.abs(b.speed) / 9.0) * 0.34;
     b.leanAngle += (targetLean - b.leanAngle) * Math.min(1, dt * 9);
     b.leanPivot.rotation.z = b.leanAngle;
+    // (tilted along Central Park's slopes)
+    const uphill = (d) => parkGroundHeight(b.position.x + sinH * d, b.position.z + cosH * d, b.position.y);
+    const front = uphill(0.55), rear = uphill(-0.55);
+    const pitch = front === null || rear === null ? 0 : -Math.atan2(Math.max(-0.6, Math.min(0.6, front - rear)), 1.1);
+    b.leanPivot.rotation.x += (pitch - b.leanPivot.rotation.x) * Math.min(1, dt * 9);
 
     const wheelDelta = (b.speed / 0.35) * dt;
     b.frontWheel.rotation.x += wheelDelta;
@@ -1483,10 +1487,11 @@ class ThirdPersonControllerManager {
     h.position.z += Math.cos(h.heading) * h.speed * dt;
     h.position.y += h.verticalSpeed * dt;
 
-    if (h.position.y < 0.25) {
-      this.reportCollision(h, groundCollider, 'ground', h.position.x, 0.25, h.position.z, 0, 1, 0, -h.verticalSpeed);
+    const lowest = 0.25 + (parkGroundHeight(h.position.x, h.position.z) ?? 0);
+    if (h.position.y < lowest) {
+      this.reportCollision(h, groundCollider, 'ground', h.position.x, lowest, h.position.z, 0, 1, 0, -h.verticalSpeed);
     }
-    h.position.y = Math.max(0.25, Math.min(380, h.position.y));
+    h.position.y = Math.max(lowest, Math.min(380, h.position.y));
     this.resolveHorizontalCollision(h.position, 4.5, null, h);
 
     const targetPitch = (h.speed / maxHorizSpeed) * 0.24;

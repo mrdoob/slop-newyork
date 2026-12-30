@@ -1,4 +1,6 @@
 import { CENTRAL_PARK_BOUNDS, getIslandBoundsAtZ, signalPhase, walkSignal } from './city-config.js';
+import { parkGroundHeight } from './park-ground.js';
+import { coverDistance } from './park-fields.js';
 
 const MOTOR_RANGE = 180; // Counted as traffic; the city ambience stands for what is beyond the voices' own range
 const VOICE_RANGE = 125;
@@ -152,7 +154,7 @@ class CityAudioSources {
     item.seed = rig.seed;
     item.phase = rig.phase;
     item.player = player;
-    item.soft = player && this.snapshot.park > 0 && y > 0.9; // Central Park's lawns are above the sidewalks
+    item.soft = player && this.snapshot.park > 0 && !['road', 'path', 'plaza', 'court', 'rock'].some((c) => coverDistance(c, x, z) > 0); // Central Park's lawns & woods
     item.conversation = player ? null : id.conversation || null;
     const left = rig.feet[0], right = rig.feet[1];
     item.leftX = left.px; item.leftY = left.py; item.leftZ = left.pz;
@@ -203,11 +205,11 @@ class CityAudioSources {
 
     for (let i = 0; i < this.players.length; i++) {
       const entity = this.players[i];
-      if (entity.mesh.visible === false || entity.position.y < -0.05) continue;
+      if (entity.mesh.visible === false || entity.position.y < (parkGroundHeight(entity.position.x, entity.position.z, entity.position.y) ?? 0) - 0.1) continue;
       const { x, y, z } = entity.position;
       const player = entity === active;
       if (entity.type === 'person') {
-        const ground = this.controllers.getGroundHeight(x, z, 'person');
+        const ground = this.controllers.getGroundHeight(x, z, 'person', y);
         const grounded = y <= ground + 0.03 && Math.abs(entity.verticalVel) < 0.1;
         this.person(entity, x, y, z, entity.rig.speed, grounded, entity.rig, true, player);
       } else {
