@@ -383,9 +383,13 @@ front = (across < 10.9) & (back > 34) & (back < 53.5)
 ground[front] = np.minimum(ground[front], BETHESDA['floor'] - 0.02 * (53 - back[front]))
 stair = (across >= 10.9) & (across < 24) & (back > 39) & (back < 58.5)
 exact = (across < 25) & (back > 34) & (back < 60)
+# The Metropolitan Museum's stairs on Fifth Avenue are a model too: level their place
+met_x, met_z = np.meshgrid(X0 + CELL * np.arange(ground.shape[1]), Z0 + CELL * np.arange(ground.shape[0]))
+met = (met_x > -34) & (met_x < -13) & (np.abs(met_z + 3235) < 27)
+ground[met] = np.minimum(ground[met], 0.3)
 ramp = (across < 5) & (back > 79) & (back < 104)  # the stairs from the Mall down into the arcade
 ground[ramp] = np.interp(back[ramp], [82, 103], [BETHESDA['floor'], -0.9])
-exact |= ramp
+exact |= ramp | met
 ground[stair] = np.interp(back[stair], [39, 39.6, 47.6, 51.2, 58.5], [-6.9, -6.65, -3.45, -3.45, -0.75])
 terrace = Polygon([(fx + ux * b + uz * a, fz + uz * b - ux * a) for a, b in ((-23, 34), (23, 34), (23, 59), (10, 59), (10, 81), (4, 81), (4, 104), (-4, 104), (-4, 81), (-10, 81), (-10, 59), (-23, 59))])
 passage_zones = [p['g'].buffer(p['w'] / 2 + 4.5, cap_style='flat') for p in passages]
