@@ -1,16 +1,20 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, float, int, vec3, vec4, uv, abs, attribute, attributeArray, cross, dot, floor, instanceIndex, max, mix, normalLocal,
-  normalize, smoothstep, step, texture, varying, vertexStage
+  Fn, float, int, select, vec3, vec4, uv, attribute, attributeArray, cross, floor, instanceIndex, mix, normalLocal, normalize,
+  step, texture, varying, vertexStage
 } from 'three/tsl';
 import { withPreviousPosition } from './tsl-materials.js';
-import { PEOPLE, PEOPLE_TEXTURE } from './people-data.js';
+import { PEOPLE, PEOPLE_TEXTURE } from './people.js';
+import { KIND } from './people-models.js';
+import { DYE_RANGE, place } from './people-picture.js';
+import { createClips } from './people-motion.js';
 import { RAGDOLL_POINTS } from './ragdoll.js';
 import { prand } from './random.js';
 
 // Skinned characters for pedestrian-system.js and the player controllers.
-// Everybody is one of the scanned models of people-data.js, dyed by seed. Each crowd level is one mesh that draws every
-// model in view with an indirect draw, with 17-bone poses in a storage buffer. The upper body moves by motion capture.
+// Everybody is one of the heads and one of the outfits of people-models.js, dyed by seed. Each crowd level is one mesh that
+// draws every model in view with an indirect draw, with 17-bone poses in a storage buffer. The upper body moves by the
+// clips of people-motion.js.
 // PersonRig plants footsteps in world space and uses two-bone IK to place the legs; it also handles
 // turns, curb steps, running, jumping, getting up after a fall, cycling and weight shifts while standing.
 
@@ -37,8 +41,7 @@ const BONE = {
   HAND_R: 16
 };
 const BONE_COUNT = 17;
-// vec4s per person in the pose buffer: (quaternion) and (translation, scale) per bone, then the dyes of the top & legs,
-// then the average luminance of the cloth they dye
+// vec4s per person in the pose buffer: (quaternion) and (translation, scale) per bone, then the dye of each KIND
 const APPEARANCE = BONE_COUNT * 2;
 const STRIDE = APPEARANCE + 2;
 
@@ -117,47 +120,12 @@ function ragdollBindPoints(female) {
 const RAGDOLL_BIND = [ragdollBindPoints(0), ragdollBindPoints(1)];
 
 // ============================================================================
-// 2. MOTION CAPTURE
+// 2. MOTION OF THE UPPER BODY
 // ============================================================================
 // Frames of the clips as rotations [x, y, z, w] per joint, each relative to what it hangs from: the chest & head to
 // the way the body faces, the arms to the chest, forearms to them, hands to those
 const CLIP = { CHEST: 0, HEAD: 1, UPPER_ARM: 2, FOREARM: 4, HAND: 6, COUNT: 8 }; // (the arms' left & right in turn)
-function prepareClip({ frames, length, data, feet }) {
-  const names = PEOPLE.clipBones;
-  const at = (f, name, out) => {
-    const o = (f * names.length + names.indexOf(name)) * 4;
-    return out.set(data[o], data[o + 1], data[o + 2], data[o + 3]).normalize();
-  };
-  // A walk starts where the left heel strikes: where that foot is furthest ahead
-  let first = 0;
-  if (feet) for (let f = 1; f < frames - 1; f++) if (feet[f][0][2] > feet[first][0][2]) first = f;
-  const out = new Float32Array(frames * CLIP.COUNT * 4);
-  const chest = new THREE.Quaternion(), a = new THREE.Quaternion(), b = new THREE.Quaternion(), c = new THREE.Quaternion(), back = new THREE.Quaternion();
-  for (let i = 0; i < frames; i++) {
-    const f = feet ? (i + first) % (frames - 1) : i;
-    const put = (slot, q) => {
-      const o = (i * CLIP.COUNT + slot) * 4;
-      const k = q.w < 0 ? -1 : 1; // (all on one side, so that any two mix the short way round)
-      out[o] = q.x * k; out[o + 1] = q.y * k; out[o + 2] = q.z * k; out[o + 3] = q.w * k;
-    };
-    put(CLIP.CHEST, at(f, 'CHEST', chest));
-    put(CLIP.HEAD, at(f, 'HEAD', a));
-    chest.invert();
-    ['_L', '_R'].forEach((side, k) => {
-      at(f, 'UPPER_ARM' + side, a);
-      at(f, 'FOREARM' + side, b);
-      at(f, 'HAND' + side, c);
-      c.premultiply(back.copy(b).invert());
-      b.premultiply(back.copy(a).invert());
-      a.premultiply(chest);
-      put(CLIP.UPPER_ARM + k, a);
-      put(CLIP.FOREARM + k, b);
-      put(CLIP.HAND + k, c);
-    });
-  }
-  return { frames, length, data: out };
-}
-const MOTION = PEOPLE.clips.map((clips) => Object.fromEntries(Object.entries(clips).map(([name, clip]) => [name, prepareClip(clip)])));
+const MOTION = [false, true].map((female) => createClips({ shoulder: shoulderJoint(female), upper: UPPER_ARM, lower: FOREARM, tilt: ARM_BIND_ABDUCTION }));
 
 // The joints of the person being posed. Clips are mixed straight across, which is as good as a slerp between poses
 // this close, and joint() makes it a rotation again
@@ -185,13 +153,30 @@ const backAndForth = (clip, time) => 1 - Math.abs(((time / clip.length) % 2) - 1
 // ============================================================================
 // 3. APPEARANCE & MATERIAL
 // ============================================================================
-// Clothes are dyed so that the same model isn't seen twice in a crowd: some keep the colours they were made with
+// Everybody's skin, hair & clothes are dyed, so that the same person isn't seen twice in a crowd
 const TOP_COLORS = [0xd8d5cc, 0x26262a, 0x8b8e94, 0x2b3651, 0x5c6849, 0x8a3234, 0x8fa6c2, 0xc9b58f, 0x5a2f2f, 0x31463a, 0x8f7253, 0x5b5f66];
 const TOP_COLORS_F = [0xe0dbd2, 0x2a282c, 0x7a2630, 0xb89a72, 0x2e3e5c, 0xc9c1b2, 0x5b6b4a, 0x8c5a7a, 0xb0745c, 0x7f9aa8, 0xa8483e, 0x4d4a55];
-const LEG_COLORS = [0x2a2c33, 0x34435c, 0x51473d, 0x7c7160, 0x3c3c3e, 0x5f7088, 0x9b8c6f, 0x4a4f40];
-const MIN_TONE = 0.045; // (darker than this there is little to see of a dyed cloth's folds)
+const SUIT_COLORS = [0x23262e, 0x2a3247, 0x3b3d42, 0x4a4138, 0x1d1d20, 0x5a5c60];
+const COAT_COLORS = [0x2b2d33, 0x8a6a44, 0x3a4152, 0x6a6a66, 0x222024, 0x9c8462];
+const SHIRT_COLORS = [0xe4e2dc, 0xb8c4d8, 0xcfc8b8, 0x9aa7b8, 0x5d7290, 0xd9b8b0];
+const PUFFER_COLORS = [0x1b1c20, 0x1f2a40, 0x2f3b2e, 0x18181b, 0x7a2a26, 0x8a8d92, 0xb58a3a];
+const DENIM_COLORS = [0x2a3448, 0x3b4c68, 0x5f7088, 0x2c2e33, 0x33425c, 0x7d8ea3];
+const LEG_COLORS = [0x2a2c33, 0x51473d, 0x8d7d64, 0x3c3c3e, 0x9b8c6f, 0x4a4f40];
+const DARK_COLORS = [0x1c1c20, 0x25252b, 0x2b2d38, 0x352c30];
+const SHOE_COLORS = [0x231e1b, 0x3b2b1f, 0x1a1a1c, 0x4a3524];
+const SNEAKER_COLORS = [0xd8d6d0, 0x2a2a2e, 0x8b8e94, 0x36425c, 0x7a2f2f];
+const BAG_COLORS = [0x1b1c1f, 0x27304a, 0x4a3a2a, 0x3a4438, 0x6a2a28, 0x5b5f66];
+const SKIN_COLORS = [0xdcab8b, 0xd39c79, 0xc48a66, 0xb47c58, 0x94603f, 0x74452c, 0x553322, 0x432a1e];
+const HAIR_COLORS = [0x1f1916, 0x2a1f18, 0x3a2719, 0x523820, 0x7d5c37, 0xa98652, 0x6b3a20];
+const GREY = [0x8d8a86, 0xb5b2ad, 0x5b5855];
+// What is dyed how: [tops, legs, shoes] of the outfits that aren't dyed the usual way
+const DYED = {
+  suit: [SUIT_COLORS, null, SHOE_COLORS], coat: [COAT_COLORS, DARK_COLORS, SHOE_COLORS], shirt: [SHIRT_COLORS, LEG_COLORS, SHOE_COLORS],
+  blouse: [SHIRT_COLORS, DARK_COLORS, SHOE_COLORS], puffer: [PUFFER_COLORS, DENIM_COLORS, SHOE_COLORS], jacket: [DENIM_COLORS, DENIM_COLORS, SNEAKER_COLORS],
+  tee: [, DENIM_COLORS, SNEAKER_COLORS], hoodie: [, DENIM_COLORS, SNEAKER_COLORS], shorts: [, LEG_COLORS, SNEAKER_COLORS], knit: [, LEG_COLORS, SHOE_COLORS],
+  dress: [, LEG_COLORS, SHOE_COLORS]
+};
 const PROP = { NONE: 0, PHONE: 1, CUP: 2 };
-const NOT_DYED = -1;
 
 const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 // A colour in one float, exact in fp32: 8 bits per channel of the square root of its linear value (fine steps in the
@@ -208,25 +193,34 @@ const unpackColor = (f) => {
   return c.mul(c);
 };
 
+const HEADS = [], OUTFITS = []; // by sex, the numbers of the models
+PEOPLE.models.forEach(({ type, female }, i) => ((type === 'head' ? HEADS : OUTFITS)[female] ??= []).push(i));
+
 /**
- * Who a person is, from the seed: the model, the dyes of its top & of what covers its legs (packed; NOT_DYED keeps the
- * model's own) and, with `extras`, what they carry
+ * Who a person is, from the seed: the models of the head & outfit, the dye of each KIND (packed) and, with `extras`, what
+ * they carry. `outfit` names one instead
  */
-function personAppearance(seed, female, extras, model) {
+function personAppearance(seed, female, extras, outfit) {
   const lane = (salt) => prand(seed + salt);
   const pick = (list, t) => list[Math.min(list.length - 1, Math.floor(t * list.length))];
-  const who = model ? PEOPLE.people.findIndex((p) => p.name === model)
-    : pick(PEOPLE.people.map((p, i) => i).filter((i) => PEOPLE.people[i].female === female), lane(17));
-  const [topTone, legsTone] = PEOPLE.people[who].tone;
-  const dyed = !model && lane(29) < 0.75;
-  const carry = extras ? lane(107) : 1;
-  return {
-    who,
-    top: dyed && topTone > MIN_TONE ? packColor(pick(female ? TOP_COLORS_F : TOP_COLORS, lane(31))) : NOT_DYED,
-    legs: dyed && legsTone > MIN_TONE ? packColor(pick(LEG_COLORS, lane(47))) : NOT_DYED,
-    topTone, legsTone,
-    prop: carry < 0.24 ? PROP.PHONE : carry < 0.33 ? PROP.CUP : PROP.NONE
-  };
+  const models = PEOPLE.models, head = pick(HEADS[female], lane(17));
+  const wears = outfit ? OUTFITS[female].find((i) => models[i].name === outfit) : pick(OUTFITS[female], lane(23));
+  const { skin: [lightest, darkest], grey } = models[head];
+  const tone = lerp(lightest, darkest, lane(41));
+  const [tops = female ? TOP_COLORS_F : TOP_COLORS, below, shoes] = DYED[models[wears].name];
+  const topColor = pick(tops, lane(31)), carry = extras ? lane(107) : 1;
+  // (fair hair on fair skin only)
+  const hair = grey ? pick(GREY, lane(43)) : pick(HAIR_COLORS, lane(43) * (tone < 2.5 ? 1 : tone < 4 ? 0.45 : 0.25));
+  const dyes = [];
+  dyes[KIND.SKIN] = pick(SKIN_COLORS, (Math.round(tone) + 0.5) / SKIN_COLORS.length);
+  dyes[KIND.HAIR] = hair;
+  dyes[KIND.TOP] = topColor;
+  dyes[KIND.LEGS] = below ? pick(female && below === LEG_COLORS ? DARK_COLORS : below, lane(47)) : topColor; // (a suit's match)
+  dyes[KIND.SHOE] = pick(shoes, lane(53));
+  dyes[KIND.INNER] = 0xd9d7d1;
+  dyes[KIND.BAG] = pick(BAG_COLORS, lane(59));
+  dyes[KIND.PLAIN] = 0xffffff;
+  return { head, outfit: wears, dyes: dyes.map(packColor), prop: carry < 0.24 ? PROP.PHONE : carry < 0.33 ? PROP.CUP : PROP.NONE };
 }
 
 // v rotated by unit quaternion q
@@ -257,42 +251,33 @@ function createPersonMaterial(pose, order) {
     return withPreviousPosition(mix(qrot(qa, p).mul(ta.w).add(ta.xyz), qrot(qb, p).mul(tb.w).add(tb.xyz), w));
   })();
 
-  // Dyes, over the luminance their cloth has on average
-  const look = pose.element(base.add(APPEARANCE));
-  const tone = pose.element(base.add(APPEARANCE + 1));
-  const dye = (packed, average) => vec4(unpackColor(max(packed, 0.0)).div(average), step(0.0, packed));
-  const vTop = varying(vertexStage(dye(look.x, tone.x)), 'vPersonTop').setInterpolation('flat');
-  const vLegs = varying(vertexStage(dye(look.y, tone.y)), 'vPersonLegs').setInterpolation('flat');
-  const vKind = varying(vertexStage(attribute('position', 'vec4').w.mul(32767.0)), 'vPersonKind').setInterpolation('flat');
-  const isHair = step(abs(vKind.sub(KIND.HAIR)), 0.25);
-  const isPhone = step(abs(vKind.sub(KIND.PHONE)), 0.25);
-  const isCup = step(abs(vKind.sub(KIND.CUP)), 0.25);
-  const isProp = isPhone.add(isCup);
-
-  const texel = texture(PEOPLE_TEXTURE, uv());
-  // Alpha: how much of a card of hair is there; on the rest what is dyed, the top above a half and the legs below it
-  const mark = texel.a.mul(2.0).sub(1.0).mul(float(1.0).sub(isHair));
-  const onTop = smoothstep(0.3, 0.8, mark);
-  const onLegs = smoothstep(-0.3, -0.8, mark);
-  mat.colorNode = Fn(() => {
-    const c = texel.rgb;
-    const shade = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    const cloth = mix(mix(c, vTop.rgb.mul(shade), onTop.mul(vTop.w)), vLegs.rgb.mul(shade), onLegs.mul(vLegs.w));
-    return mix(cloth, mix(vec3(0.75, 0.72, 0.66), vec3(0.012), isPhone), isProp);
+  // What the picture's colours are multiplied by, & how rough it is
+  const kind = int(attribute('position', 'vec4').w.mul(32767.0).add(0.5)).toVar();
+  const dye = Fn(() => {
+    const own = unpackColor(pose.element(base.add(APPEARANCE).add(kind.min(KIND.PLAIN).shiftRight(2))).element(kind.bitAnd(3)));
+    const isPhone = kind.equal(KIND.PHONE), isCup = kind.equal(KIND.CUP);
+    const rough = select(kind.equal(KIND.HAIR), 1, select(kind.equal(KIND.SKIN), 0.64, select(kind.equal(KIND.SHOE).or(isPhone), 0.42, 0.86)));
+    return vec4(select(isPhone, vec3(0.012), select(isCup, vec3(0.7, 0.67, 0.6), own)).mul(DYE_RANGE), rough);
   })();
+  const vDye = varying(vertexStage(dye), 'vPersonDye').setInterpolation('flat');
+  const isHair = step(0.95, vDye.w);
+
+  // Alpha: how much hair there is; on the rest how much of the colour is the dye's
+  const texel = texture(PEOPLE_TEXTURE, uv());
+  mat.colorNode = texel.rgb.mul(mix(vec3(1.0), vDye.rgb, mix(texel.a, float(1.0), isHair)));
   mat.opacityNode = mix(float(1.0), texel.a, isHair);
-  mat.roughnessNode = mix(mix(mix(float(0.58), float(0.88), max(onTop, onLegs)), float(1.0), isHair), float(0.35), isPhone);
-  mat.aoNode = mix(float(1.0), float(0.45), isHair); // (strands shade each other)
+  mat.roughnessNode = vDye.w;
+  mat.aoNode = mix(float(1.0), float(0.6), isHair); // (strands shade each other)
   return mat;
 }
 
 // ============================================================================
 // 4. CROWD: ONE MESH PER LEVEL OF DETAIL, ONE INDIRECT DRAW PER MODEL IN VIEW
 // ============================================================================
-const KIND = { BODY: 0, HAIR: 1, PHONE: 2, CUP: 3 }; // what a vertex belongs to (position.w)
-const PHONE_MODEL = PEOPLE.people.length;
+const PHONE_MODEL = PEOPLE.models.length;
 const CUP_MODEL = PHONE_MODEL + 1;
 const MODEL_COUNT = CUP_MODEL + 1;
+const PARTS = 3, NO_PART = 255; // a person is a head, an outfit & maybe something in the right hand
 
 // What may be in the right hand, in the bind pose
 function buildProps() {
@@ -302,36 +287,31 @@ function buildProps() {
   return [[phone, KIND.PHONE], [cup, KIND.CUP]];
 }
 
-const _geometries = [];
-/** Everybody's geometry at a level of detail, props last. Attributes are shared; what is drawn of it isn't */
-function buildPeopleGeometry(level) {
-  const shared = _geometries[level] ??= (() => {
-    const l = PEOPLE.levels[level], props = buildProps();
-    const extra = props.reduce((n, [g]) => n + g.attributes.position.count, 0), count = l.vertices + extra;
+let _buffers = null;
+/** Everybody's vertices, props last, which all levels of detail share, & where each prop's indices start */
+function sharedBuffers() {
+  return _buffers ??= (() => {
+    const props = buildProps(), v0 = PEOPLE.skin.length / 4, count = v0 + props.reduce((n, [g]) => n + g.attributes.position.count, 0);
     const grown = (array, size) => {
       const out = new array.constructor(count * size);
       out.set(array);
       return out;
     };
-    const position = grown(l.position, 4), normal = grown(l.normal, 4), uvs = grown(l.uv, 2), skin = grown(l.skin, 4);
-    const index = [], ranges = l.ranges.slice();
-    let v = l.vertices;
-    props.forEach(([g, kind], k) => {
+    const position = grown(PEOPLE.position, 4), normal = grown(PEOPLE.normal, 4), uvs = grown(PEOPLE.uv, 2), skin = grown(PEOPLE.skin, 4);
+    const plain = place(PEOPLE.tiles.find((t) => t.name === 'skin'), 0.5, 0.5, PEOPLE.height).map((x) => Math.round(x * 65535));
+    let v = v0;
+    const indices = props.map(([g, kind], k) => {
       const p = g.attributes.position, n = g.attributes.normal, first = v;
       for (let i = 0; i < p.count; i++, v++) {
         position.set([p.getX(i), p.getY(i), p.getZ(i)].map((x) => Math.round(x / 2 * 32767)).concat(kind), v * 4);
         normal.set([n.getX(i), n.getY(i), n.getZ(i)].map((x) => Math.round(x * 127)), v * 4);
+        uvs.set(plain, v * 2);
         skin.set([BONE.HAND_R, BONE.HAND_R, 0, PHONE_MODEL + k], v * 4);
       }
-      ranges.push([l.index.length + index.length, g.index.count]);
-      for (const i of g.index.array) index.push(first + i);
+      return Array.from(g.index.array, (i) => first + i);
     });
-    const all = new Uint32Array(l.index.length + index.length);
-    all.set(l.index);
-    all.set(index, l.index.length);
     return {
-      ranges,
-      index: new THREE.BufferAttribute(all, 1),
+      indices,
       attributes: {
         position: new THREE.BufferAttribute(position, 4, true),
         normal: new THREE.BufferAttribute(normal, 4, true),
@@ -340,9 +320,23 @@ function buildPeopleGeometry(level) {
       }
     };
   })();
+}
+
+const _geometries = [];
+/** Everybody at a level of detail. What is drawn of it isn't shared */
+function buildPeopleGeometry(level) {
+  const { indices, attributes } = sharedBuffers();
+  const shared = _geometries[level] ??= (() => {
+    const ranges = PEOPLE.models.map((m) => m.ranges[level]), index = PEOPLE.index[level].slice();
+    for (const own of indices) {
+      ranges.push([index.length, own.length]);
+      for (const i of own) index.push(i);
+    }
+    return { ranges, index: new THREE.BufferAttribute(new Uint32Array(index), 1) };
+  })();
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(shared.index);
-  for (const [name, attr] of Object.entries(shared.attributes)) geometry.setAttribute(name, attr);
+  for (const [name, attr] of Object.entries(attributes)) geometry.setAttribute(name, attr);
   const draws = new THREE.IndirectStorageBufferAttribute(MODEL_COUNT, 5);
   shared.ranges.forEach(([start, count], i) => draws.array.set([count, 0, start, 0, 0], i * 5));
   geometry.setIndirect(draws, []);
@@ -361,20 +355,20 @@ class PersonCrowd {
    * @param {{ closeDistance?: number, farDistance?: number, castShadow?: boolean }} options - up to closeDistance (m)
    *   people have all their detail, beyond farDistance they use the far LOD. An infinite farDistance keeps the close one
    */
-  constructor(maxCount, { closeDistance = 6, farDistance = 34, castShadow = true } = {}) {
+  constructor(maxCount, { closeDistance = 5, farDistance = 34, castShadow = true } = {}) {
     this.closeDistance = closeDistance;
     this.farDistance = farDistance;
     this.updates = 0;
     this.lods = (Number.isFinite(farDistance) ? [0, 1, 2] : [0]).map((level) => {
       const pose = attributeArray(maxCount * STRIDE, 'vec4').toReadOnly();
-      const order = attributeArray(MODEL_COUNT + maxCount * 2, 'uint').toReadOnly();
+      const order = attributeArray(MODEL_COUNT + maxCount * PARTS, 'uint').toReadOnly();
       const mesh = new THREE.Mesh(buildPeopleGeometry(level), createPersonMaterial(pose, order));
       mesh.name = ['PeopleClose', 'PeopleNear', 'PeopleFar'][level];
       mesh.frustumCulled = false;
       mesh.castShadow = Boolean(castShadow && level < 2);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
-      return { pose, order, mesh, count: 0, max: maxCount, models: new Uint8Array(maxCount), props: new Uint8Array(maxCount) };
+      return { pose, order, mesh, count: 0, max: maxCount, parts: new Uint8Array(maxCount * PARTS) };
     });
     this.meshes = this.lods.map((l) => l.mesh);
   }
@@ -387,9 +381,10 @@ class PersonCrowd {
     const l = this.lods[this.lods.length === 1 || distance <= this.closeDistance ? 0 : distance <= this.farDistance ? 1 : 2];
     if (l.count >= l.max) return;
     l.pose.value.array.set(rig.pose, l.count * STRIDE * 4);
-    l.models[l.count] = rig.who;
-    l.props[l.count] = rig.holding;
-    l.count++;
+    const o = l.count++ * PARTS;
+    l.parts[o] = rig.head;
+    l.parts[o + 1] = rig.outfit;
+    l.parts[o + 2] = rig.holding ? PHONE_MODEL + rig.holding - 1 : NO_PART;
   }
 
   end() {
@@ -399,7 +394,8 @@ class PersonCrowd {
       if (!l.mesh.visible) continue;
       if (l.count === 0) { // one (degenerate) person until warm-up finishes, so the pipelines compile up front
         l.pose.value.array.fill(0, 0, STRIDE * 4);
-        l.models[0] = l.props[0] = 0;
+        l.parts.fill(NO_PART, 0, PARTS);
+        l.parts[0] = 0;
         l.count = 1;
       }
       this.sort(l);
@@ -407,15 +403,12 @@ class PersonCrowd {
     }
   }
 
-  // Lists the people of each model & with each prop, and draws those there are any of
-  sort({ mesh, order, count, models, props }) {
-    const list = order.value.array, draws = mesh.geometry.indirect, offsets = mesh.geometry.indirectOffset;
+  // Lists the people each model is part of, and draws the models there are any of
+  sort({ mesh, order, count, parts }) {
+    const list = order.value.array, draws = mesh.geometry.indirect, offsets = mesh.geometry.indirectOffset, total = count * PARTS;
     const amount = (model) => model * 5 + 1; // (its number of instances)
     for (let m = 0; m < MODEL_COUNT; m++) draws.array[amount(m)] = 0;
-    for (let i = 0; i < count; i++) {
-      draws.array[amount(models[i])]++;
-      if (props[i]) draws.array[amount(PHONE_MODEL + props[i] - 1)]++;
-    }
+    for (let i = 0; i < total; i++) if (parts[i] !== NO_PART) draws.array[amount(parts[i])]++;
     offsets.length = 0;
     let next = MODEL_COUNT;
     for (let m = 0; m < MODEL_COUNT; m++) {
@@ -424,10 +417,7 @@ class PersonCrowd {
       if (n) offsets.push(m * 20);
       next += n;
     }
-    for (let i = 0; i < count; i++) {
-      list[_cursor[models[i]]++] = i;
-      if (props[i]) list[_cursor[PHONE_MODEL + props[i] - 1]++] = i;
-    }
+    for (let i = 0; i < total; i++) if (parts[i] !== NO_PART) list[_cursor[parts[i]]++] = (i / PARTS) | 0;
     upload(order.value, next);
     draws.needsUpdate = true;
   }
@@ -473,6 +463,7 @@ const IDLE = { shift: 0.045, roll: 0.055, drop: 0.008, minHold: 3.5, maxHold: 11
 // What people do besides walking & standing about: the clip, and whether only the right arm has to go along with it
 const ACT = { NONE: 0, TEXT: 1, CUP: 2, CALL: 3, TALK: 4, LISTEN: 5 };
 const ACT_CLIP = { [ACT.TEXT]: 'phone_text', [ACT.CUP]: 'drink', [ACT.CALL]: 'phone_talk', [ACT.TALK]: 'talk', [ACT.LISTEN]: 'listen' };
+const STANCES = ['idle', 'idle', 'idle_look_around', 'pockets', 'crossed', 'clasped']; // how people stand about
 const ONE_HANDED = { [ACT.CUP]: true, [ACT.CALL]: true };
 const HEEL = new THREE.Vector3(0, -ANKLE_H, -0.07); // heel contact, from the ankle
 const TOE_JOINT = new THREE.Vector3(0, 0.02 - ANKLE_H, 0.135);
@@ -578,12 +569,12 @@ function ankleAt(px, py, pz, yaw, pitch, pivot, s, out) {
 
 class PersonRig {
   /**
-   * @param {object} o - seed (who they are & how their clothes are dyed), scale (height / 1.8 m), female, model (the name
-   *   of the one they are, instead of one by the seed), armSwing & stride (gait personality, ~1), extras (may carry a
+   * @param {object} o - seed (who they are & how their clothes are dyed), scale (height / 1.8 m), female, outfit (the name
+   *   of the one they wear, instead of one by the seed), armSwing & stride (gait personality, ~1), extras (may carry a
    *   phone or a cup, and use their hands for more than swinging), slouch (rad, upper back forward) & hips (how much
    *   the pelvis moves, ~1)
    */
-  constructor({ seed = 0, scale = 1, female = false, model = null, armSwing = 1, stride = 1, extras = false,
+  constructor({ seed = 0, scale = 1, female = false, outfit = null, armSwing = 1, stride = 1, extras = false,
     slouch = 0, hips = 1 } = {}) {
     this.seed = seed;
     this.s = scale;
@@ -655,13 +646,14 @@ class PersonRig {
     this.feet = [makeFoot(1), makeFoot(-1)];
     this.pose = new Float32Array(STRIDE * 4);
     this.extras = extras;
-    const look = personAppearance(seed, this.female, extras, model);
-    this.pose.set([look.top, look.legs, 0, 0, Math.max(look.topTone, MIN_TONE), Math.max(look.legsTone, MIN_TONE), 0, 0], APPEARANCE * 4);
-    this.who = look.who;
+    const look = personAppearance(seed, this.female, extras, outfit);
+    this.pose.set(look.dyes, APPEARANCE * 4);
+    this.head = look.head;
+    this.outfit = look.outfit;
     this.prop = look.prop;
     this.holding = look.prop === PROP.CUP ? PROP.CUP : PROP.NONE; // (a phone comes out of the pocket when it is used)
     this.motion = MOTION[this.female];
-    this.idleClip = prand(seed + 5.7) < 0.3 ? this.motion.idle_look_around : this.motion.idle;
+    this.idleClip = this.motion[STANCES[Math.floor(prand(seed + 5.7) * STANCES.length)]];
   }
 
   get legLength() {
