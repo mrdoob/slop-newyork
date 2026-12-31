@@ -73,9 +73,10 @@ const BICYCLE_DRIVE = {
   speed: 19, reverseSpeed: 1.6, acceleration: 4.4,
   powerSpeed: 6, // Above 22 km/h the rider's power limits acceleration, and air drag the speed, at some 65 km/h.
   rolling: 0.08, drag: 0.004, coast: 0.2, brake: 10,
-  steering: 8, // 1/s: how quickly the rider leans into a turn
-  turn: 0.95, // 1/m: the tightest turn, at walking pace
-  cornering: 9, // m/s²: the hardest turn at speed, leaning 42 degrees
+  steering: 6, // 1/s: how quickly the rider leans into a turn
+  turn: 0.6, // 1/m: the tightest turn, at walking pace
+  cornering: 6, // m/s²: the hardest turn at speed
+  lean: 0.8, // share of the balancing lean the bicycle takes, 25 degrees at most: the rider's weight does the rest
   // m/s²: what the tires hold sideways, rolling and with the rear one locked, and how hard that one slows down
   grip: 14, sliding: 4.5, skid: 5.5,
   broadside: 0.75, // rad: how far the tail slides round
@@ -1446,7 +1447,7 @@ class ThirdPersonControllerManager {
       slip = pace > 1 ? Math.atan2(sideways, pace) : 0;
       const sliding = locked * Math.min(1, pace / 4);
       // The tail comes round, until the bicycle is nearly broadside
-      if (sliding) yaw *= 1 + sliding * (0.9 - Math.min(1.9, Math.max(0, (-slip * Math.sign(yaw)) / drive.broadside) * 1.9));
+      if (sliding) yaw *= 1 + sliding * (1.7 - Math.min(2.7, Math.max(0, (-slip * Math.sign(yaw)) / drive.broadside) * 2.7));
 
       // Tires that hold the bicycle in a turn have less grip left to brake
       const cornering = Math.min(1, Math.abs(turn * before * before) / (drive.cornering * 1.25));
@@ -1508,8 +1509,8 @@ class ThirdPersonControllerManager {
     const pitch = -Math.atan2(Math.max(-0.6, Math.min(0.6, b.frontY - b.rearY)), wheelbase);
     b.leanPivot.rotation.x += (pitch - b.leanPivot.rotation.x) * (1 - Math.exp(-14 * dt));
 
-    const targetLean = -Math.atan((turn * b.speed * pace) / 9.81);
-    b.leanAngle += (targetLean - b.leanAngle) * (1 - Math.exp(-14 * dt));
+    const targetLean = -Math.atan((turn * b.speed * pace) / 9.81) * drive.lean;
+    b.leanAngle += (targetLean - b.leanAngle) * (1 - Math.exp(-10 * dt));
     b.leanPivot.rotation.z = b.leanAngle;
     // Sliding, the front wheel keeps pointing where the bicycle goes
     b.steerAngle = Math.max(-0.7, Math.min(0.7, Math.atan(turn * wheelbase) + slip));

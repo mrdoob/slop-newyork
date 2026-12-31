@@ -157,9 +157,9 @@ test('the bicycle turns as sharply as it leans: tightly at walking pace, wide at
   };
   assert.equal(ride(0, { left: true }, 1).heading, 0, 'it does not turn on the spot');
   const slow = ride(3, { left: true }, 1), fast = ride(15, { left: true }, 1);
-  assert.ok(slow.heading > 1.5 && fast.heading > 0.4 && fast.heading < 0.8, `turned ${slow.heading} and ${fast.heading}`);
-  assert.ok(fast.leanAngle < -0.6 && fast.leanAngle > slow.leanAngle - 0.4, 'leans into the turn');
-  assert.ok(slow.steerAngle > 0.5 && fast.steerAngle > 0 && fast.steerAngle < 0.1, 'the bars hardly turn at speed');
+  assert.ok(slow.heading > 1 && fast.heading > 0.25 && fast.heading < 0.5, `turned ${slow.heading} and ${fast.heading}`);
+  assert.ok(fast.leanAngle < -0.3 && fast.leanAngle > -0.45, `leans into the turn as a city rider does, by ${fast.leanAngle}`);
+  assert.ok(slow.steerAngle > 0.35 && fast.steerAngle > 0 && fast.steerAngle < 0.1, 'the bars hardly turn at speed');
   // The same ride at any frame rate
   const a = ride(10, { left: true, forward: true }, 2, 30), b = ride(10, { left: true, forward: true }, 2, 120);
   assert.ok(Math.abs(a.heading - b.heading) < 0.02 && Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) < 0.3);
