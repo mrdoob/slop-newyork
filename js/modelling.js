@@ -119,7 +119,7 @@ class Surface {
 
   copy() {
     const s = new Surface(this.f);
-    s.P = this.P.slice(); s.T = this.T.slice(); s.R = this.R.slice(); s.N = this.N;
+    s.P = this.P.slice(); s.T = this.T.slice(); s.R = this.R.slice(); s.N = this.N.slice();
     return s;
   }
 

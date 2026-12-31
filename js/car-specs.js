@@ -33,7 +33,6 @@ const BODY_SPECS = {
       bulge: 0.014,
       roofEdge: 0.05,
       roofCrown: 0.035,
-      roofRound: 4,
       pillars: [-0.36],
       glassEnd: -1.56
     },
@@ -47,13 +46,10 @@ const BODY_SPECS = {
       fogs: [0.7, 0.42, 0.045, 0.03]
     },
     rear: {
-      lamp: { inner: [0.44, 0.79, 0.885], outer: [1.0, 0.782, 0.892], round: 0.028, led: 'c' },
+      lamp: { inner: [0.44, 0.79, 0.885], outer: [1.0, 0.782, 0.892], round: 0.028 },
       lid: [0.62, 0.555],
-      emblem: [0.84, 0.042, 0.03],
-      badges: [[-0.45, 0.7, 0.085, 0.013, 0]],
       crease: 0.525,
       reflector: [0.76, 0.47, 0.05, 0.011],
-      diffuser: 0.43,
       exhaust: [0.5, 0.396]
     },
     plates: [0.46, 0.665],
@@ -97,7 +93,6 @@ const BODY_SPECS = {
       bulge: 0.014,
       roofEdge: 0.055,
       roofCrown: 0.032,
-      roofRound: 4,
       pillars: [-0.38, -1.2],
       glassEnd: -1.96
     },
@@ -112,10 +107,8 @@ const BODY_SPECS = {
       skid: [[0, 0.37], [0.36, 0.37], [0.42, 0.455], [0, 0.455]]
     },
     rear: {
-      lamp: { inner: [0.5, 0.972, 1.064], outer: [1.12, 0.962, 1.074], round: 0.024, led: 'outline' },
+      lamp: { inner: [0.5, 0.972, 1.064], outer: [1.12, 0.962, 1.074], round: 0.024 },
       lid: [0.6, 0.66],
-      emblem: [1.0, 0.05, 0.036],
-      badges: [[-0.42, 0.9, 0.075, 0.013, 1]],
       reflector: [0.84, 0.54, 0.05, 0.012],
       skid: [[0, 0.38], [0.38, 0.38], [0.44, 0.47], [0, 0.47]]
     },
@@ -158,36 +151,27 @@ BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
     bulge: 0.014,
     roofEdge: 0.05,
     roofCrown: 0.035,
-    roofRound: 4,
     pillars: [-0.38],
-    glassEnd: -1.46,
-    quarterGlass: false
-  },
+    glassEnd: -1.46 },
   doors: [0.88, -0.38, -1.13],
   handles: [-0.22, -0.98],
   front: {
     lamp: { inner: [0.473, 0.668, 0.772], outer: [1.064, 0.668, 0.772], round: 0.016, drl: 'none', projectors: [0.4, 0.7], bowls: true, turn: 'inner' },
     hood: 0.786,
-    grille: { outline: [[0, 0.6], [0.398, 0.6], [0.435, 0.635], [0.435, 0.758], [0.398, 0.782], [0, 0.782]], round: 0.03, frame: 0.016, blackFrame: true, emblem: [0.07, 0.03] },
+    grille: { outline: [[0, 0.6], [0.398, 0.6], [0.435, 0.635], [0.435, 0.758], [0.398, 0.782], [0, 0.782]], round: 0.03, frame: 0.016, blackFrame: true },
     intake: { outline: [[0, 0.35], [0.645, 0.35], [0.677, 0.42], [0, 0.42]], round: 0.025 },
     crease: 0.57
   },
   rear: {
-    lamp: { inner: [0.602, 0.694, 0.905], outer: [1.075, 0.694, 0.915], slant: 0.17, round: 0.012, led: 'ribs', turn: 'amber' },
+    lamp: { inner: [0.602, 0.694, 0.905], outer: [1.075, 0.694, 0.915], slant: 0.17, round: 0.012, turn: 'amber' },
     lid: [0.785, 0.694],
     applique: [[0, 0.697], [0.592, 0.697], [0.727, 0.85], [0, 0.85]],
     reverse: [[0.185, 0.706], [0.271, 0.706], [0.333, 0.842], [0.185, 0.842]],
-    chromeStrip: [0.65, 0.694],
-    emblem: [0.888, 0.058, 0.021],
-    beacon: [0.3, 0.888, 0.03],
-    badges: [[-0.4, 0.886, 0.085, 0.012, 0]],
     crease: [0.6, 0.44],
-    diffuser: 0.392,
     exhaust: [0.71, 0.39, 0.034, 0.02]
   },
   plates: [0.485, 0.772],
   sign: true,
-  chmsl: 'shelf',
   interior: { seats: [-0.5, -1.24] }
 });
 BODY_SPECS.pickup = {
@@ -203,9 +187,6 @@ BODY_SPECS.pickup = {
   archPower: 3.2,
   archFlare: 0.042,
   tuck: 0.065,
-  upperRound: 4.6,
-  stationStep: 0.46,
-  proxyStep: 1.3,
   halfWidth: [[2.74, 0.99], [1.92, 1.02], [0, 1.025], [-1.92, 1.02], [-2.94, 1.0]],
   sill: [[2.74, 0.51], [1.4, 0.48], [-1.4, 0.48], [-2.94, 0.52]],
   shoulder: [[2.74, 1.12], [2.15, 1.18], [1.92, 1.19], [0, 1.195], [-1.92, 1.195], [-2.94, 1.18]],
@@ -227,7 +208,6 @@ BODY_SPECS.pickup = {
     bulge: 0.012,
     roofEdge: 0.055,
     roofCrown: 0.028,
-    roofRound: 4.5,
     pillars: [0.1],
     glassEnd: -0.98
   },
@@ -239,13 +219,11 @@ BODY_SPECS.pickup = {
     grille: { outline: [[0, 0.81], [0.56, 0.81], [0.57, 1.2], [0, 1.2]], round: 0.03, mesh: 'honeycomb', frame: 0.03, bars: [0.94, 1.07] },
     bumper: [0.55, 0.795],
     fogs: [0.76, 0.665, 0.04, 0.032],
-    hooks: [0.52, 0.585],
     lip: 0.56
   },
   rear: {
-    lamp: { inner: [0.815, 0.86, 1.24], outer: [0.95, 0.86, 1.24], round: 0.012, led: 'stack' },
+    lamp: { inner: [0.815, 0.86, 1.24], outer: [0.95, 0.86, 1.24], round: 0.012 },
     lid: [0.795, 0.79],
-    handle: 1.225,
     lettering: [1.04, 0.42, 0.045],
     bumper: [0.5, 0.785]
   },
@@ -284,9 +262,6 @@ BODY_SPECS.van = {
   archGap: 0.05,
   archFlare: 0.012,
   tuck: 0.05,
-  lowerRound: 4,
-  upperRound: 5,
-  upperSamples: [1],
   halfWidth: [[2.8, 0.95], [1.8, 0.99], [0.8, 1.0], [-3.08, 1.0]],
   sill: [[2.8, 0.36], [2.1, 0.42], [1.2, 0.45], [-3.08, 0.48]],
   shoulder: [[2.8, 0.66], [2.2, 0.82], [1.6, 0.9], [-3.08, 0.92]],
@@ -308,7 +283,6 @@ BODY_SPECS.van = {
     bulge: 0.006,
     roofEdge: 0.06,
     roofCrown: 0.03,
-    roofRound: 4,
     pillars: [],
     glassEnd: 0.44
   },
@@ -321,7 +295,7 @@ BODY_SPECS.van = {
     fogs: [0.72, 0.47, 0.06, 0.035]
   },
   rear: {
-    lamp: { inner: [0.84, 0.62, 1.18], outer: [1.0, 0.62, 1.18], round: 0.01, led: 'stack', turn: 'amber' },
+    lamp: { inner: [0.84, 0.62, 1.18], outer: [1.0, 0.62, 1.18], round: 0.01, turn: 'amber' },
     lid: [0.8, 0.62]
   },
   plates: [0.47, 0.78],
@@ -331,10 +305,8 @@ BODY_SPECS.van = {
   sign: false,
   rails: false,
   rearWiper: false,
-  tailStrip: false,
   barnDoors: true,
-  slidingDoor: [0.33, -0.97, 2.28],
-  interior: { seats: [0.62], bulkhead: 0.47 }
+  interior: { seats: [0.62] }
 };
 BODY_SPECS.minivan = {
   name: 'minivan',
@@ -369,7 +341,6 @@ BODY_SPECS.minivan = {
     bulge: 0.012,
     roofEdge: 0.06,
     roofCrown: 0.03,
-    roofRound: 4,
     pillars: [0.28, -0.98],
     glassEnd: -1.98
   },
@@ -383,13 +354,10 @@ BODY_SPECS.minivan = {
     lip: 0.345
   },
   rear: {
-    lamp: { inner: [0.4, 0.978, 1.046], outer: [1.15, 0.968, 1.062], round: 0.022, led: 'c' },
+    lamp: { inner: [0.4, 0.978, 1.046], outer: [1.15, 0.968, 1.062], round: 0.022 },
     lid: [0.64, 0.72],
-    emblem: [1.01, 0.045, 0.032],
     reflector: [0.78, 0.5, 0.012, 0.045],
-    crease: 0.6,
-    diffuser: 0.45
-  },
+    crease: 0.6 },
   plates: [0.49, 0.84],
   chrome: false,
   cladding: 0,

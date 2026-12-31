@@ -83,8 +83,8 @@ function cutSide(f, side, level) {
   for (const wz of [s.wheelZ, -s.wheelZ]) region((x, y, z) => (x < 0.6 ? 1 : Math.hypot(y - s.wheelRadius, z - wz) - f.archR), wz > 0 ? 'arch' : 'arch2');
 
   // Bumpers, lamps, the engine's louvres
-  region(ahead((x, y) => y - 0.66), 'bumper');
-  region(behind((x, y) => y - 0.62), 'bumper');
+  region((x, y, z) => max(y - 0.66, 5 - z), 'bumper');
+  region((x, y, z) => max(y - 0.62, z + 5.7), 'bumper');
   const uf = (x, z) => x + max(0, s.zFront - 0.24 - z);
   const head = shape([[0.66, 0.71], [1.24, 0.75], [1.24, 0.9], [0.7, 0.86]], 0.04);
   region((x, y, z) => (z < 4.9 ? 1 : head(uf(x, z), y)), 'head', [0], q.cut * 0.6);
@@ -211,8 +211,8 @@ function addBusCabin(b, level) {
   b.box([0, 0.55, -4.2], [1.2, 0.2, 1.9], FLOOR);
   for (const e of [1, -1]) {
     b.quad([[e * 0.62 + 0.09, 2.86, 5], [e * 0.62 - 0.09, 2.86, 5], [e * 0.62 - 0.09, 2.86, -5.6], [e * 0.62 + 0.09, 2.86, -5.6]].reverse(), TUBES);
-    b.box([e * 0.98, 0.8, 3.6], [0.24, 0.4, 0.62], WALL, 0.05, k); // over the wheels
-    b.box([e * 0.98, 0.8, -3.6], [0.24, 0.4, 0.62], WALL, 0.05, k);
+    // over the wheels
+    for (const z of [3.6, -3.6]) b.lathe([[0.02, e * 0.78], [0.68, e * 0.78], [0.68, e * 1.24]], level ? 8 : 16, WALL, { at: [0, 0.5, z], from: -0.1, arc: PI + 0.2, flip: e > 0 });
     b.tube([[e * 0.5, 2.15, 4.2], [e * 0.5, 2.15, -5]], 0.018, level ? 4 : 7, POLE);
     for (let z = 3.6; z > -5; z -= 1.45) b.tube([[e * 0.5, floor, z], [e * 0.5, 2.8, z]], 0.018, level ? 4 : 7, POLE);
     // Seats in pairs, none where the rear door is

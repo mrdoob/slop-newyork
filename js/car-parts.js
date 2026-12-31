@@ -1,13 +1,13 @@
-import { PI, clamp, lerp, curve, gradient, stuff, GLOW } from './modelling.js';
+import { PI, clamp, lerp, gradient, stuff, GLOW } from './modelling.js';
 import { DECALS } from './car-decals.js';
 import {
-  sideGlass, PAINT, GAP, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, RUN, AMBER, lamp
+  sideGlass, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, RUN, AMBER, lamp
 } from './car-body.js';
 
 // What is bolted on to the cars' bodies (car-body.js), and what is inside them: wheels, mirrors, wipers, lamps' insides,
 // plates, seats, dashboard, people
 
-const { abs, cos, hypot, max, min, sin } = Math;
+const { abs, cos, max, min, sin } = Math;
 const LEATHER = stuff(0x1c1d20, 0.55), CLOTH = stuff(0x33353a, 0.9), GREY = stuff(0x5f6064, 0.8), TRIM = stuff(0x232428, 0.7);
 const CARPET = stuff(0x101113, 1), LINING = stuff(0x5d5a55, 0.95);
 const SCREEN = lamp(0x0a1420, GLOW.DASH, 0.6, 0.1);
@@ -299,6 +299,11 @@ function addCabin(b, s, f, level, { driver = true } = {}) {
     b.box([0, ym, zm], [0.11, 0.032, 0.012], GLOSS, 0.012, 2);
     b.quad([[0.1, ym - 0.026, zm - 0.0125], [-0.1, ym - 0.026, zm - 0.0125], [-0.1, ym + 0.026, zm - 0.0125], [0.1, ym + 0.026, zm - 0.0125]], stuff(0x9aa4ae, 0.03, { metal: 1 }));
     b.tube([[0, ym + 0.02, zm + 0.01], [0, ym + 0.1, zm + 0.02]], 0.008, 6, GLOSS);
+    for (const e of [-1, 1]) {
+      const m = b.mark(), z = c.roofFront - 0.02, y = f.roofY(z) - 0.075;
+      b.box([e * 0.37, y, z], [0.2, 0.01, 0.075], LINING, 0.01, 1);
+      tilt(b, m, -0.12, y, z);
+    }
   }
   if (driver) {
     const zd = min(rows[0] + 0.86, c.cowl - 0.38), look = s.person === 'officer' ? { shirt: stuff(0x0c1424, 0.9), skin: stuff(0x8a5a40, 0.6), hair: stuff(0x0a0e18, 0.7) } : { shirt: stuff(0x39465c, 0.9), skin: stuff(0xa9785a, 0.6), hair: stuff(0x17120f, 0.9) };
@@ -374,4 +379,3 @@ function addPoliceKit(b, s, f, level) {
 }
 
 export { addSideDecal, addPerson, addSeat, addSteeringWheel, addTaxiSigns, addPoliceKit, buildWheel, addWells, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };
-void [clamp, curve, hypot, GAP];
