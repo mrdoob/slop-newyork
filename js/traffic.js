@@ -16,14 +16,6 @@ import {
 import { minStdRandom } from './random.js';
 import { flagRange } from './batching.js';
 import { BODY_SPECS, CarFleet, buildCarGeometry } from './cars.js';
-import {
-  BUS_SPEC,
-  buildLoftedBusBodyGeometry,
-  buildBusSignGeometry,
-  buildBusWheelGeo,
-  createBusWheelMaterial,
-  createLoftedBusMaterial
-} from './bus.js';
 
 // Cars and buses follow the road graph, obey signals, yield at crossings and react to collisions.
 // Vehicles replenish around the player; pedestrian-system.js manages the nearby walking population.
@@ -108,47 +100,6 @@ const FOOTPRINTS = Object.fromEntries(Object.entries(BODY_SPECS).map(([kind, s])
 const VEHICLE_RADIUS = 380;
 const NEAR_RADIUS = 350;
 const VEHICLE_SPAWN_DISTANCE = 250;
-
-// 8-row LED destination sign atlas (route badge + destination) aligned with the 4-slot bus livery cycle
-// (slots 0/2 = Current MTA Blue/Gold, slot 1 = Select Bus Service, slot 3 = Classic White/Blue)
-function createBusDestinationTexture() {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(0, 0, 512, 512);
-  const routes = [
-    ['M101', '3 AV / HARLEM', '#0058b8', '#ff9d1c'],
-    ['M15', '+SELECT BUS / SOUTH FERRY', '#009ad6', '#46d8ff'],
-    ['M42', '42 ST PIER / UN', '#0058b8', '#ff9d1c'],
-    ['M1', '5 AV / HARLEM', '#0058b8', '#ff9d1c'],
-    ['M7', 'COLUMBUS AV / 14 ST', '#0058b8', '#ff9d1c'],
-    ['M60', '+SBS / LAGUARDIA', '#009ad6', '#46d8ff'],
-    ['M4', 'MADISON AV / CLOISTERS', '#0058b8', '#ff9d1c'],
-    ['M104', 'BROADWAY / TIMES SQ', '#0058b8', '#ff9d1c']
-  ];
-  routes.forEach(([route, dest, badgeBg, textCol], idx) => {
-    const y0 = idx * 64;
-    ctx.fillStyle = '#0b0e14';
-    ctx.fillRect(6, y0 + 8, 500, 48);
-    ctx.fillStyle = badgeBg;
-    ctx.fillRect(12, y0 + 11, 126, 42);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 32px Inter, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(route, 75, y0 + 33);
-    ctx.fillStyle = textCol;
-    ctx.font = '800 25px JetBrains Mono, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(dest, 152, y0 + 33);
-  });
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
-  return tex;
-}
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
@@ -282,7 +233,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   // (the highways' cars are drawn with these, see createHighwayTraffic)
-  const fleet = new CarFleet(counts);
+  const fleet = new CarFleet({ ...counts, bus: NUM_BUSES });
 
   // 3D Collision Spark & Debris Particle Pool
   const MAX_SPARKS = 120;
@@ -323,45 +274,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // =========================================================================
   // 2. CITY BUSES
   // =========================================================================
-  const busBodyGeo = buildLoftedBusBodyGeometry();
-  // Per-instance lamp & variant state the bus material and sign atlas read: brake, left (+x) & right (-x) turn, variant+1
-  const busStates = new THREE.InstancedBufferAttribute(new Float32Array(NUM_BUSES * 4), 4);
-  busBodyGeo.setAttribute('busState', busStates);
-  // Destination signs above the windshield, by the front door & on the upper-right rear cap
-  const busHeaderGeo = buildBusSignGeometry();
-  busHeaderGeo.setAttribute('busState', busStates);
-
-  const busBodyMat = createLoftedBusMaterial();
-  const busDestTex = createBusDestinationTexture();
-  const busDestMat = new THREE.MeshBasicNodeMaterial();
-  {
-    const { attribute, float, floor, max, mod, texture, uv, varying, vec2, vertexStage } = THREE.TSL;
-    const state = attribute('busState', 'vec4');
-    const vRow = varying(vertexStage(mod(floor(max(float(0.0), state.w.sub(1.0)).add(0.5)), 8.0)));
-    const signUV = vec2(uv().x, uv().y.mul(0.095).add(0.015).add(float(7.0).sub(vRow).mul(0.125)));
-    busDestMat.colorNode = texture(busDestTex, signUV).bias(cityUniforms.uMipBias).rgb.mul(1.25);
-  }
-
-  const busWheelMat = createBusWheelMaterial();
-  const busBodyInst = new THREE.InstancedMesh(busBodyGeo, busBodyMat, NUM_BUSES);
-  const busHeaderInst = new THREE.InstancedMesh(busHeaderGeo, busDestMat, NUM_BUSES);
-  const busWheelLeftInst = new THREE.InstancedMesh(buildBusWheelGeo(-1), busWheelMat, NUM_BUSES * 2);
-  const busWheelRightInst = new THREE.InstancedMesh(buildBusWheelGeo(1), busWheelMat, NUM_BUSES * 2);
+  // MTA blue, a few of them Select Bus Service's lighter one
+  const BUS_PAINTS = [0x16489c, 0x16489c, 0x3f8fd0].map(linear);
   const busShadowInst = new THREE.InstancedMesh(unitPlane, contactShadowMat, NUM_BUSES);
   busShadowInst.renderOrder = 998;
-
-  busBodyInst.castShadow = busBodyInst.receiveShadow = true;
-  busWheelLeftInst.castShadow = busWheelLeftInst.receiveShadow = true;
-  busWheelRightInst.castShadow = busWheelRightInst.receiveShadow = true;
 
   const buses = [];
   for (let i = 0; i < NUM_BUSES; i++) {
     const b = createVehicle(true, 6.1, 1.3, 3.6, BUS_DRIVER, 8 + (i % 3));
-    Object.assign(b, { variant: i, halfL: 5.72, mass: 12000 });
+    Object.assign(b, { paint: BUS_PAINTS[i % 3], dirt: 0.1 + 0.4 * Math.random(), halfL: 5.72, mass: 12000 });
     buses.push(b);
   }
   const vehicles = [...cars, ...buses];
-  group.add(busBodyInst, busHeaderInst, busWheelLeftInst, busWheelRightInst);
 
   // =========================================================================
   // 3. PEDESTRIAN SYSTEM
@@ -378,10 +302,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   const shapes = {};
   function shapeOf(kind) {
     if (!shapes[kind]) {
-      const bus = kind === 'bus';
-      const spec = bus ? BUS_SPEC : BODY_SPECS[kind];
-      const tyre = bus ? 0.16 : 0.12;
-      shapes[kind] = vehicleShape(bus ? busBodyGeo : buildCarGeometry(kind, 3, { wheels: false }), {
+      const spec = BODY_SPECS[kind];
+      const tyre = kind === 'bus' ? 0.16 : 0.12;
+      shapes[kind] = vehicleShape(buildCarGeometry(kind, 3, { wheels: false }), {
         wheels: [[spec.wheelX, spec.wheelZ, spec.wheelRadius, tyre], [spec.wheelX, -spec.wheelZ, spec.wheelRadius, tyre]]
       });
     }
@@ -486,7 +409,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 
   // Nothing shows until it has been placed
   const carInstances = [carShadowInst];
-  const busInstances = [busBodyInst, busHeaderInst, busWheelLeftInst, busWheelRightInst, busShadowInst];
+  const busInstances = [busShadowInst];
   for (const inst of [...carInstances, ...busInstances, sparkInst]) {
     inst.frustumCulled = false;
     for (let i = 0; i < inst.count; i++) inst.setMatrixAt(i, zero);
@@ -1998,26 +1921,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     v.wheelStep = rawStep;
   }
 
-  // 3D spinning alloy wheels & tires (left & right, front & rear), exact 1:1 ground rolling, steering front wheels.
-  // The wheel geometry is modelled at baseRadius (the sedan's 0.35 m car wheel), scaled to the vehicle's radius
-  function placeWheels(v, i, rotY, roll, radius, halfTrack, halfBase, leftInst, rightInst, baseRadius = 0.35) {
-    const sinY = Math.sin(rotY);
-    const cosY = Math.cos(rotY);
-    const scale = radius / baseRadius;
-    dummy.scale.set(scale, scale, scale);
-    for (let w = 0; w < 2; w++) {
-      const wz = w === 0 ? halfBase : -halfBase;
-      dummy.rotation.set(v.wheelSpin + w * 0.55, rotY + (w === 0 ? v.steer : 0), roll, 'YXZ');
-      dummy.position.set(v.x - halfTrack * cosY + wz * sinY, radius, v.z + halfTrack * sinY + wz * cosY);
-      dummy.updateMatrix();
-      leftInst.setMatrixAt(i * 2 + w, dummy.matrix);
-
-      dummy.position.set(v.x + halfTrack * cosY + wz * sinY, radius, v.z - halfTrack * sinY + wz * cosY);
-      dummy.updateMatrix();
-      rightInst.setMatrixAt(i * 2 + w, dummy.matrix);
-    }
-  }
-
   // Lamp state for the car & bus materials: brake lights while slowing down or standing, the turn signal on the side
   // v is heading for (left = +x)
   const lamps = [0, 0, 0];
@@ -2069,7 +1972,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const rotY = b.yaw + b.yawOffset;
     const sinY = Math.sin(rotY);
     const cosY = Math.cos(rotY);
-    spinWheels(b, sinY, cosY, BUS_SPEC.wheelRadius);
+    spinWheels(b, sinY, cosY, BODY_SPECS.bus.wheelRadius);
     if (hasView && !visible(b.x, b.z, 22)) return;
 
     const i = visibleBuses++;
@@ -2079,18 +1982,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     dummy.updateMatrix();
     busShadowInst.setMatrixAt(i, dummy.matrix);
 
-    // Lofted Bus Body is defined in ground-relative Y (0.35m skirt to 3.23m roof fairing crown)
-    dummy.position.set(b.x, 0.0, b.z);
-    dummy.rotation.set(b.pitch, rotY, b.roll, 'YXZ');
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    busBodyInst.setMatrixAt(i, dummy.matrix);
-    busHeaderInst.setMatrixAt(i, dummy.matrix);
-    busStates.array.set(lampState(b), i * 4);
-    busStates.array[i * 4 + 3] = (b.variant ?? i) + 1;
+    fleet.add('bus', Math.hypot(b.x - camX, camY, b.z - camZ), b.x, 0, b.z, rotY, b.pitch, b.roll, 0, b.wheelSpin, b.steer, b.paint, lampState(b), b.dirt);
     considerLit(b, sinY, cosY);
-
-    placeWheels(b, i, rotY, 0, BUS_SPEC.wheelRadius, BUS_SPEC.wheelX, BUS_SPEC.wheelZ, busWheelLeftInst, busWheelRightInst, BUS_SPEC.wheelRadius);
   }
 
   function smoothDistFade(d, start, end) {
@@ -2118,7 +2011,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
         const v = litVehicles[i];
         const fade = smoothDistFade(v._effDist, vehCutoff * 0.62, vehCutoff);
         if (fade <= 0.001) continue;
-        const spec = v.bus ? BUS_SPEC : BODY_SPECS[v.bodyType];
+        const spec = BODY_SPECS[v.bus ? 'bus' : v.bodyType];
         const fullReach = HEADLIGHTS.distance;
         let maxReach = fullReach;
         if (player.active && v.pAhead > 0 && v.pAhead < 30) {
@@ -2299,12 +2192,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       flagRange(inst.instanceMatrix, n);
     };
     syncInst(carShadowInst, visibleCars);
-    syncInst(busBodyInst, visibleBuses);
-    syncInst(busHeaderInst, visibleBuses);
-    syncInst(busWheelLeftInst, visibleBuses * 2);
-    syncInst(busWheelRightInst, visibleBuses * 2);
     syncInst(busShadowInst, visibleBuses);
-    if (visibleBuses > 0) flagRange(busStates, visibleBuses);
     updateTrafficLights();
 
     // 2. Pedestrians (and the people knocked down)

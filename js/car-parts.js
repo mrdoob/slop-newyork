@@ -9,7 +9,7 @@ import {
 
 const { abs, cos, hypot, max, min, sin } = Math;
 const LEATHER = stuff(0x1c1d20, 0.55), CLOTH = stuff(0x33353a, 0.9), GREY = stuff(0x5f6064, 0.8), TRIM = stuff(0x232428, 0.7);
-const CARPET = stuff(0x101113, 1), LINING = stuff(0x8d8a84, 0.95);
+const CARPET = stuff(0x101113, 1), LINING = stuff(0x5d5a55, 0.95);
 const SCREEN = lamp(0x0a1420, GLOW.DASH, 0.6, 0.1);
 
 /** Turns what was added since a mark by a about the x axis through (y, z) */
@@ -260,7 +260,7 @@ function addPerson(b, x, z, y, level, { shirt, skin, hair, drives = true, wheel 
   const k = level ? 1 : 2, n = level ? 8 : 14;
   const m = b.mark();
   b.box([x, y + 0.27, z + 0.13], [0.2, 0.28, 0.105], shirt, 0.1, k);
-  b.lathe([[0.055, 0.5], [0.05, 0.62]], n, skin, { at: [x, y, z + 0.12], axis: 'y', flip: true });
+  b.lathe([[0.06, 0.48], [0.05, 0.68]], n, skin, { at: [x, y, z + 0.12], axis: 'y', flip: true });
   tilt(b, m, -0.2, y, z + 0.13);
   const hy = y + 0.72, hz = z + 0.03, ball = (rx, ry, rz, cy, cz, mm, from = 0, to = PI) => b.grid(Array.from({ length: n / 2 + 1 }, (_, j) => Array.from({ length: n }, (_, i) => {
     const a = lerp(from, to, j / (n / 2)), g = (i / n) * PI * 2;
@@ -368,5 +368,5 @@ function addPoliceKit(b, s, f, level) {
   } else (b.later ??= []).push(() => addSideDecal(b, f, s.doors[0], s.doors[2], 0.69, 0.92, DECALS.nypd, 3, PAINT));
 }
 
-export { addTaxiSigns, addPoliceKit, buildWheel, addWells, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };
+export { addSideDecal, addPerson, addSeat, addSteeringWheel, addTaxiSigns, addPoliceKit, buildWheel, addWells, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };
 void [clamp, curve, hypot, GAP];

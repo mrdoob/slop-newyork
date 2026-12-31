@@ -297,7 +297,7 @@ function stuff(hex, rough, { metal = 0, paint = 0, glow = 0, power = 1 } = {}) {
 }
 
 /** What a lamp does. 0: nothing */
-const GLOW = { HEAD: 1, RUN: 2, TURN: 3, TAIL: 4, BRAKE: 5, REVERSE: 6, SIGN: 7, RED: 8, BLUE: 9, DASH: 10, WHITE: 11 };
+const GLOW = { HEAD: 1, RUN: 2, TURN: 3, TAIL: 4, BRAKE: 5, REVERSE: 6, SIGN: 7, RED: 8, BLUE: 9, DASH: 10, WHITE: 11, LIT: 12 };
 
 class Builder {
   constructor() {
@@ -328,6 +328,12 @@ class Builder {
       const [a, b, c] = [this.index[i], this.index[i + 1], this.index[i + 2]].map((k) => (k >= v0 ? k - v0 + n : k));
       this.index.push(a, c, b);
     }
+  }
+
+  /** Turns what was added since a mark over to the other side (x -> -x) */
+  turnOver([v0, i0]) {
+    for (let i = v0; i < this.position.length / 3; i++) { this.position[i * 3] *= -1; this.normal[i * 3] *= -1; }
+    for (let i = i0; i < this.index.length; i += 3) [this.index[i], this.index[i + 1]] = [this.index[i + 1], this.index[i]];
   }
 
   mark() { return [this.position.length / 3, this.index.length]; }

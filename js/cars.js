@@ -74,7 +74,7 @@ let _decals = null;
 function decalTexture() {
   if (_decals) return _decals;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = SIZE;
+  [canvas.width, canvas.height] = SIZE;
   paintDecals(canvas.getContext('2d'));
   _decals = new THREE.CanvasTexture(canvas);
   _decals.colorSpace = THREE.SRGBColorSpace;
@@ -136,6 +136,7 @@ function glowOf(finish, tint, x, state, reverse) {
     [GLOW.RED, vec3(1, 0.02, 0.03).mul(flash(0).mul(6).add(0.05))],
     [GLOW.BLUE, vec3(0.03, 0.1, 1).mul(flash(Math.PI).mul(7).add(0.05))],
     [GLOW.DASH, vec3(0.25, 0.5, 0.8).mul(night.mul(0.25).add(0.12))],
+    [GLOW.LIT, tint.mul(night.mul(0.55))],
     [GLOW.WHITE, white.mul(night.mul(2).add(0.1))]
   ]) glow = select(abs(id.sub(k)).lessThan(0.5), value, glow);
   return glow.mul(finish.w);
@@ -168,13 +169,15 @@ function createCarMaterial({ player = null } = {}) {
   // All of it is worked out at the vertices, but the lettering
   const p = attribute('position', 'vec3'), finish = attribute('finish', 'vec4');
   const tint = attribute('tint', 'vec4');
-  const own = tint.xyz.mul(tint.xyz).mul(mix(vec3(1), paint, tint.w));
+  // (no paint is as white as 0xffffff)
+  const coat = paint.mul(mix(float(0.8), float(0.62), smoothstep(0.35, 0.92, dot(paint, vec3(0.299, 0.587, 0.114)))));
+  const own = tint.xyz.mul(tint.xyz).mul(mix(vec3(1), coat, tint.w));
   // Street dust, thickest along the sills
   const dust = smoothstep(0.75, 0.15, p.y).mul(0.75).add(0.08).mul(dirt).mul(tint.w.mul(0.5).add(0.5));
   // Every cab has its advertisement and every car its plate, told by its dirt
   const luck = player ? float(0) : dirt.mul(977).fract();
-  const at = uv(), step4 = luck.mul(4).floor(), plate = step(0.8745, at.y).mul(step(0.2495, at.x));
-  const letters = texture(decalTexture(), varying(at.add(vec2(plate.mul(luck.mul(3).floor()).mul(0.25), step(0.0001, at.y).mul(step(at.y, 0.5)).mul(step4).mul(-64 / SIZE))), 'vCarLetters')).rgb;
+  const at = uv(), ad = step(at.y, 0.751).mul(step(0.6, at.y)), route = step(0.0001, at.y).mul(step(at.y, 0.55)), plate = step(1 - 65 / SIZE[1], at.y).mul(step(0.2495, at.x));
+  const letters = texture(decalTexture(), varying(at.add(vec2(plate.mul(luck.mul(3).floor()).mul(0.25), ad.mul(luck.mul(4).floor()).add(route.mul(luck.mul(8).floor())).mul(-64 / SIZE[1]))), 'vCarLetters')).rgb;
   const glow = varying(glowOf(finish, own, p.x, state, reverse), 'vCarGlow');
   mat.colorNode = varying(mix(own, vec3(0.13, 0.115, 0.095), dust), 'vCarColor').mul(letters);
   const skin = varying(vec2(finish.x.add(dust.mul(0.5)), finish.y), 'vCarFinish');

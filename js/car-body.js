@@ -117,23 +117,13 @@ const DETAIL = [
   { nu: 7, nv: 14, bend: 0.6, least: 0.25, rounds: 1, cut: 0.4 }
 ];
 
-/** A car's skin, cut into regions */
-function cutSkin(s, f, level, glassOnly = false) {
-  const q = DETAIL[level], c = s.cabin;
-  const shell = new Surface(f);
-  const mid = s.spine ?? (f.sill(0) + f.edge(0)) / 2;
-  const zf = s.zFront - 0.5, zr = s.zRear + 0.45, fan = 0.2;
-  shell.sheet(q.nu, q.nv, (u, v) => {
-    const a = (u - 0.5) * PI, e = v < fan ? v / fan - 1 : v > 1 - fan ? (v - 1 + fan) / fan : 0;
-    const p = (e * PI) / 2, z = lerp(zr, zf, clamp((v - fan) / (1 - 2 * fan), 0, 1));
-    const co = abs(e) === 1 ? 0 : cos(p);
-    return [0, mid, z, u === 0 || u === 1 ? 0 : cos(a) * co, sin(a) * co, sin(p)];
-  }).weld();
-  shell.refine(() => 9, q.rounds, { bend: q.bend, least: q.least });
-  // First the skin is made finer along every edge to come (`fine`: triangles of a size where g is 0, or below it, `within`),
-  // then it's cut
+/**
+ * Plans the cuts of a surface. First it is made finer along every edge to come (`fine`: triangles of a size where g is 0, or
+ * also below that if `within`), then it's cut
+ */
+function cutter(shell) {
   const edges = [], cuts = [];
-  const skin = {
+  return {
     fine: (g, size, within = false) => edges.push([g, size, within]),
     cut: (...args) => cuts.push(args),
     make() {
@@ -149,6 +139,22 @@ function cutSkin(s, f, level, glassOnly = false) {
       return shell;
     }
   };
+}
+
+/** A car's skin, cut into regions */
+function cutSkin(s, f, level, glassOnly = false) {
+  const q = DETAIL[level], c = s.cabin;
+  const shell = new Surface(f);
+  const mid = s.spine ?? (f.sill(0) + f.edge(0)) / 2;
+  const zf = s.zFront - 0.5, zr = s.zRear + 0.45, fan = 0.2;
+  shell.sheet(q.nu, q.nv, (u, v) => {
+    const a = (u - 0.5) * PI, e = v < fan ? v / fan - 1 : v > 1 - fan ? (v - 1 + fan) / fan : 0;
+    const p = (e * PI) / 2, z = lerp(zr, zf, clamp((v - fan) / (1 - 2 * fan), 0, 1));
+    const co = abs(e) === 1 ? 0 : cos(p);
+    return [0, mid, z, u === 0 || u === 1 ? 0 : cos(a) * co, sin(a) * co, sin(p)];
+  }).weld();
+  shell.refine(() => 9, q.rounds, { bend: q.bend, least: q.least });
+  const skin = cutter(shell);
 
   const { outline } = sideGlass(s, f);
   const dlo = polygonDistance(outline);
@@ -334,6 +340,6 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 }
 
 export {
-  bodyShape, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
+  bodyShape, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
   PAINT, GAP, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, RUN, AMBER, TAIL, TAIL_BAR, BRAKE, REVERSE, lamp, Builder
 };

@@ -1,5 +1,6 @@
 import { Builder, clamp } from './modelling.js';
 import { BODY_SPECS } from './car-specs.js';
+import { BUS_SPEC, modelBus } from './bus.js';
 import * as body from './car-body.js';
 import { buildWheel, addWells, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
 import { addTaxiSigns, addPoliceKit } from './car-parts.js';
@@ -29,7 +30,7 @@ function regionsOf(s, level) {
   };
   for (let i = 0; i < 4; i++) {
     r[`door${i}`] = { m: PAINT };
-    for (const name of [`side${i}`, 'front', 'back']) r[name] = clear ? { open: 0.02, m: GLOSS } : { m: DARK_GLASS };
+    for (const name of [`side${i}`, 'front', 'back']) r[name] = clear ? { open: 0.036, m: GLOSS } : { m: DARK_GLASS };
   }
   if (clear && s.blindFrom) for (let i = s.blindFrom; i < 4; i++) r[`side${i}`] = { m: PAINT };
   return r;
@@ -39,18 +40,24 @@ const GLASS = { tint: [0, 0, 0, 0], finish: [0.03, 0, 0, 1] };
 const PRIVACY = { tint: [0, 0, 0, 1], finish: [0.03, 0, 0, 1] };
 
 const _cache = new Map();
+BODY_SPECS.bus = BUS_SPEC;
 
 /** { body, glass, wheel }: Builders. wheel: the left one, about its hub. `driver`: with someone at the wheel */
 function modelCar(kind, level, { driver = true } = {}) {
   const key = `${kind}${level}${driver}`;
   if (_cache.has(key)) return _cache.get(key);
+  if (kind === 'bus') {
+    const bus = modelBus(level);
+    _cache.set(key, bus);
+    return bus;
+  }
   const s = BODY_SPECS[kind], f = body.bodyShape(s);
   const b = new Builder(), glass = new Builder(), wheel = new Builder();
   const { skin } = body.cutSkin(s, f, level);
   b.surface(skin, regionsOf(s, level));
   if (level < 2) {
     // The lining: the skin again, coarser, from inside
-    const { skin: lining } = body.cutSkin(s, f, 2, true);
+    const { skin: lining } = body.cutSkin(s, f, 1, true);
     const c = s.cabin, keep = [[], []];
     lining.R.forEach((region, i) => {
       const z = [0, 1, 2].reduce((a, k) => a + lining.P[lining.T[i * 3 + k] * 3 + 2] / 3, 0);
@@ -61,7 +68,7 @@ function modelCar(kind, level, { driver = true } = {}) {
     });
     [lining.T, lining.R] = keep;
     const m = (x, y, z) => (y > f.edge(clamp(z, c.deck, c.cowl)) + 0.05 ? LINING : TRIM);
-    b.surface(lining, { 0: { m, sink: 0.035 } }, { inside: true });
+    b.surface(lining, { 0: { m, sink: 0.035, noWall: true } }, { inside: true });
     glass.surface(skin, {
       ...Object.fromEntries(['front', 'side0', ...(s.privacyGlass ? [] : ['side1', 'side2', 'back'])].map((k) => [k, { m: GLASS, sink: 0.006, noWall: true }])),
       ...(s.privacyGlass ? Object.fromEntries(['side1', 'side2', 'back'].map((k) => [k, { m: PRIVACY, sink: 0.006, noWall: true }])) : {}),

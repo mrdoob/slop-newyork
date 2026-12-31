@@ -1,12 +1,12 @@
 // Where the lettering of all vehicles is in their one picture, as [u0, v0, u1, v1] from its lower left corner. That corner
 // itself is white: whatever has no lettering points there.
 
-const SIZE = 512;
-const at = (x, y, w, h) => [x / SIZE, 1 - (y + h) / SIZE, (x + w) / SIZE, 1 - y / SIZE];
+const SIZE = [512, 1024];
+const at = (x, y, w, h) => [x / SIZE[0], 1 - (y + h) / SIZE[1], (x + w) / SIZE[0], 1 - y / SIZE[1]];
 
 const DECALS = {
-  // (four advertisements one below the other, and four plates side by side: see the shift in cars.js)
-  ad: at(8, 256, 504, 64), number: at(256, 66, 128, 48), taxi: at(0, 66, 256, 108),
+  // (four advertisements & eight bus routes one below the other, and four plates side by side: see the shift in cars.js)
+  ad: at(8, 256, 504, 64), route: at(8, 512, 504, 64), number: at(256, 66, 128, 48), taxi: at(0, 66, 256, 108),
   nypd: at(0, 176, 256, 78), courtesy: at(256, 176, 256, 78),
   plateTaxi: at(0, 0, 127, 64),
   plate0: at(128, 0, 128, 64), plate1: at(256, 0, 128, 64), plate2: at(384, 0, 128, 64)
@@ -16,7 +16,7 @@ export { DECALS, SIZE };
 
 function paintDecals(c) {
   c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, SIZE, SIZE);
+  c.fillRect(0, 0, ...SIZE);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   const text = (str, x, y, font, fill, width) => { c.font = font; c.fillStyle = fill; c.fillText(str, x, y, width); };
@@ -57,6 +57,14 @@ function paintDecals(c) {
     c.fillStyle = bg; c.fillRect(8, y, 504, 64);
     c.fillStyle = fg; c.fillRect(10, y + 55, 492, 2);
     text(name, 256, y + 31, font, fg, 480);
+  });
+  // Bus routes, in amber lamps
+  [['M101', '3 AV / HARLEM'], ['M15', 'SELECT BUS / SOUTH FERRY'], ['M42', '42 ST PIER / UN'], ['M1', '5 AV / HARLEM'], ['M7', 'COLUMBUS AV / 14 ST'],
+    ['M60', 'SBS / LAGUARDIA'], ['M4', 'MADISON AV / CLOISTERS'], ['M104', 'BROADWAY / TIMES SQ']].forEach(([route, to], i) => {
+    const y = 512 + i * 64;
+    c.fillStyle = '#0b0c0e'; c.fillRect(8, y, 504, 64);
+    text(route, 78, y + 34, '900 46px sans-serif', '#ff9d1c', 126);
+    text(to, 326, y + 34, '700 34px sans-serif', '#ff9d1c', 350);
   });
 }
 
