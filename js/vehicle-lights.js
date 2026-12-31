@@ -17,7 +17,8 @@ const LOW_BEAM = {
   cool: 0xf1f5ff // LED
 };
 const TAIL = { distance: 9, angle: 1.35, tail: 1.4, brake: 7, turn: 7, red: [1, 0.035, 0.02], amber: [1, 0.4, 0.03] };
-const LAMP_OFFSET = 0.08; // m in front of the lens, clear of the bodywork
+const LAMP_OFFSET = 0.08; // m that a light is in front of the end of the body, clear of it
+const LENS_OFFSET = -0.06; // and a lens, which sits back from the very tip
 
 const _color = new THREE.Color();
 
@@ -99,10 +100,13 @@ class VehicleLighting extends ClusteredLighting {
   }
 }
 
-/** Where a lamp of a vehicle is, from its spec: `side` -1, 1, or 0 for between the pair. Front or rear. */
-function lampPosition(spec, front, side, out) {
-  const [x, y, z] = (front ? spec.headlight : spec.taillight) || [1.05, 1.0]; // the bus has no tail lamps in its spec
-  return out.set(side * x, y, front ? (z ?? spec.zFront) + LAMP_OFFSET : (z ?? spec.zRear) - LAMP_OFFSET);
+/**
+ * Where a lamp of a vehicle is, from its spec: `side` -1, 1, or 0 for between the pair. `offset`: how far out of the end of
+ * the body. (What follows x & y in the spec is the size of the lamp.)
+ */
+function lampPosition(spec, front, side, out, offset = LAMP_OFFSET) {
+  const [x, y] = (front ? spec.headlight : spec.taillight) || [1.05, 1.0]; // the bus has no tail lamps in its spec
+  return out.set(side * x, y, front ? spec.zFront + offset : spec.zRear - offset);
 }
 
 /** Older cars have halogen lamps, newer ones LEDs: which of them `seed` has, from 0 (warm) to 1 */
@@ -184,4 +188,4 @@ class VehicleLights {
   }
 }
 
-export { LOW_BEAM, VehicleLighting, VehicleLights, lowBeam, lampPosition, lampTint, lampScale, lampDistance };
+export { LOW_BEAM, LENS_OFFSET, VehicleLighting, VehicleLights, lowBeam, lampPosition, lampTint, lampScale, lampDistance };

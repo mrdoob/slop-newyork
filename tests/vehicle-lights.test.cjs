@@ -52,7 +52,8 @@ const { LOW_BEAM, VehicleLights, lowBeam, lampScale } = loadModule(readFileSync(
     'three/addons/tsl/lighting/ClusteredLightsNode.js': { default: class {} }
   }
 });
-const sedan = { headlight: [0.56, 0.705], taillight: [0.6, 0.85], zFront: 2.25, zRear: -2.3 };
+// As in js/cars.js: x, y, and the half-width & half-height of the lamp
+const sedan = { headlight: [0.56, 0.705, 0.25, 0.06], taillight: [0.6, 0.85, 0.27, 0.05], zFront: 2.25, zRear: -2.3 };
 const identity = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 const group = () => ({ add() {} });
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} should equal ${b}`);
