@@ -454,4 +454,12 @@ function updateSceneCulling(cameraPosition) {
   }
 }
 
-export { setupSceneCulling, updateSceneCulling, G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER };
+/** Makes a mesh one that only the shadow maps see: the simpler shape that casts the shadow of a detailed one */
+function castOnly(mesh) {
+  mesh.layers.set(SHADOW_PROXY_LAYER);
+  mesh.castShadow = true;
+  mesh.userData.shadowProxy = true;
+  return mesh;
+}
+
+export { setupSceneCulling, updateSceneCulling, castOnly, G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER };

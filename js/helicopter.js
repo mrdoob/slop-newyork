@@ -32,7 +32,33 @@ import {
   transformNormalToView
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { roundedBox } from './vehicles.js';
+
+function roundedRectShape(hw, hh, r) {
+  const s = new THREE.Shape();
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+// Rounded box extruded along z, centred on the origin
+function roundedBox(hw, hh, depth, r, bevel = 0.012) {
+  const g = new THREE.ExtrudeGeometry(roundedRectShape(hw - bevel, hh - bevel, Math.max(0.002, r - bevel)), {
+    depth: Math.max(0.001, depth - 2 * bevel),
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 1,
+    curveSegments: 2
+  });
+  return g.translate(0, 0, -(depth - 2 * bevel) / 2);
+}
 
 // The player's sightseeing helicopter, after the Airbus H130 that flies tours over New York: 10.7 m long and 2 m wide, with
 // three main blades, a tail rotor inside the fin and a cabin that is nearly all glass. The windows are real openings with

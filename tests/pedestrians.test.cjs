@@ -278,7 +278,7 @@ test('PersonCrowd draws one empty person for 2 warm-up updates, then hides empty
   crowd.end();
   assert.deepEqual(shown(crowd), [false, false, false]);
 
-  for (const [distance, level] of [[5, 0], [20, 1], [60, 2]]) {
+  for (const [distance, level] of [[4, 0], [20, 1], [60, 2]]) {
     crowd.begin();
     crowd.add(rig, distance);
     crowd.end();
@@ -405,7 +405,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
     imports: {
       'three/webgpu': {},
       './city-config.js': { streetZ: () => 0, isTypingInField: () => false },
-      './tsl-materials.js': {},
+      './scene-culling.js': {}, './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
       './bicycle.js': {},
