@@ -141,10 +141,10 @@ function addFarBody(b, s, f) {
 }
 
 /** A decal's rectangle in the atlas of car-decals.js as [u0, v0, u1, v1] on a flat quad, facing forwards (dir 1) or back (-1) */
-function addPlate(b, f, y, dir, zIn, uv, [w, h] = [0.152, 0.076], frame = true) {
+function addPlate(b, f, y, dir, zIn, uv, sink = 0, [w, h] = [0.152, 0.076], frame = true) {
   let z = zIn;
   for (let i = 0, a = zIn, e = zIn + dir * 1.2; i < 22; i++) { z = (a + e) / 2; if (f(0, y - h * 0.5, z) < 0) a = z; else e = z; }
-  z += dir * 0.012;
+  z += dir * (0.012 - sink);
   if (frame) b.box([0, y, z - dir * 0.007], [w + 0.007, h + 0.007, 0.006], GLOSS, 0.004);
   const p = (x, v) => [x * w * dir, y + v * h, z];
   const [u0, v0, u1, v1] = uv;
@@ -246,8 +246,47 @@ function addMiddle(b, s, f, level) {
     const back = (x, v) => { let a = z + 1.6, e = z - 0.3; for (let i = 0; i < 22; i++) { const m = (a + e) / 2; if (f(abs(x), v, m) < 0) a = m; else e = m; } return [x, v, a - 0.012]; };
     b.tube([back(0, y - 0.01), back(-0.17, y + 0.045), back(-0.36, y + 0.06)], [0.007, 0.007], 5, PLASTIC);
   }
+  addBack(b, s, f, level);
   for (const [x, y, r = 0.034] of [s.rear.exhaust].filter(Boolean)) {
     for (const k of s.twinPipes ? [x, -x] : [x]) b.lathe([[r - 0.004, 0.2], [r, 0.2], [r, 0], [r - 0.004, 0], [r - 0.006, 0.1], [0, 0.1]], 14, STEEL, { at: [k, y - 0.03, s.zRear + 0.05], axis: 'z' });
+  }
+}
+
+const REFLECTOR = stuff(0x6a0508, 0.12, { metal: 0.004 });
+
+/** What a car's back wears: badges, a chrome strip, handles, exhausts, a spoiler with the high brake light */
+function addBack(b, s, f, level) {
+  const r = s.rear, k = level ? 0 : 2;
+  const on = (x, y, out = 0, from = s.zRear) => {
+    let a = from + 0.7, e = from - 0.2;
+    for (let i = 0; i < 20; i++) { const z = (a + e) / 2; if (f(abs(x), y, z) < 0) a = z; else e = z; }
+    return [x, y, a - out];
+  };
+  const across = (w, y, out, radius, m, n = 12) => b.tube(Array.from({ length: n + 1 }, (_, i) => on(lerp(-w, w, i / n), y, out)), radius, level ? 4 : 8, m, { up: [0, 1, 0] });
+  if (r.strip) across(r.strip[0], r.strip[1], 0.003, [0.008, 0.009], CHROME);
+  if (r.trim) across(f.W(s.zRear + 0.2) - 0.2, r.trim, 0.001, [0.008, 0.011], CHROME, 18);
+  if (r.emblem) {
+    const at = on(0, r.emblem);
+    b.lathe([[0, -0.006], [0.022, -0.005], [0.024, 0]], level ? 10 : 20, GLOSS, { at, axis: 'z', flip: true });
+    b.lathe([[0.022, -0.004], [0.026, -0.01], [0.031, -0.006], [0.032, 0.004]], level ? 10 : 24, CHROME, { at, axis: 'z', flip: true });
+    b.box([0, at[1], at[2] - 0.007], [0.024, 0.004, 0.002], CHROME);
+  }
+  if (r.badge && !level) for (let i = 0; i < 7; i++) b.box(on(-r.badge[0] - (i - 3) * 0.018, r.badge[1], 0.001), [i % 3 ? 0.0062 : 0.004, 0.0075, 0.002], CHROME);
+  if (r.handle) { const [x, y, w, h = 0.016] = r.handle; b.box(on(x, y, 0.004), [w, h, 0.012], GLOSS, 0.008, k); }
+  if (r.hinges) for (const y of r.hinges[1]) for (const e of [-1, 1]) b.box(on(e * r.hinges[0], y, 0.006), [0.022, 0.032, 0.014], PLASTIC, 0.006, level ? 0 : 1);
+  if (r.brakeLight) b.box(on(0, r.brakeLight, 0.004, s.cabin.deck), [0.15, 0.016, 0.012], BRAKE, 0.006);
+  if (r.reflector) for (const e of [-1, 1]) { const [x, y, w, h] = r.reflector; b.tube([on(e * (x - w), y), on(e * x, y), on(e * (x + w), y)], [0.004, h], 4, REFLECTOR, { up: [0, 1, 0] }); }
+  if (r.tips) for (const e of [-1, 1]) {
+    const [x, y, z] = on(e * r.tips[0], r.tips[1], level ? 0 : -0.012);
+    b.box([x, y, z], [0.074, 0.023, 0.03], CHROME, 0.016, k);
+    b.box([x, y, z - 0.003], [0.062, 0.013, 0.029], UNDER, 0.01, level ? 0 : 1);
+  }
+  if (r.spoiler) {
+    const c = s.cabin, z = c.roofRear - 0.02, y = f.roofY(c.roofRear) - 0.018, w = r.spoiler, m = b.mark();
+    b.box([0, y, z - 0.05], [w, 0.016, 0.11], PAINT, 0.015, level ? 1 : 3);
+    b.move(m, ([px, py, pz], n) => [[px, py - 0.06 * (px / w) ** 2, pz + 0.05 * (px / w) ** 2], n]);
+    b.box([0, y - 0.003, z - 0.158], [0.17, 0.008, 0.006], BRAKE, 0.003);
+    tilt(b, m, -0.1, y, z);
   }
 }
 

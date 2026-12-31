@@ -29,13 +29,14 @@ const RUN = lamp(0xe8eef4, GLOW.RUN);
 const AMBER = lamp(0xc85a08, GLOW.TURN);
 const TAIL = lamp(0x6a0508, GLOW.TAIL, 0.35);
 const TAIL_BAR = lamp(0x9a060a, GLOW.TAIL, 1);
+const LENS = lamp(0x4a0306, GLOW.BRAKE, 0.4);
 const BRAKE = lamp(0x7a0508, GLOW.BRAKE);
 const REVERSE = lamp(0xc9ced2, GLOW.REVERSE);
 
 // ---- Shape ------------------------------------------------------------------------------------------------------------
 
 /** The function of a car's body: about the distance to its skin, negative inside */
-function bodyShape(s) {
+function bodyShape(s, plain = false) {
   const W = curve(s.halfWidth), sill = curve(s.sill), shoulder = curve(s.shoulder), edge = curve(s.edge), crown = curve(s.crown), tumble = curve(s.tumble);
   const noseRake = curve(s.noseRake.y), tailRake = curve(s.tailRake.y);
   const c = s.cabin, roofY = curve(c.roofY);
@@ -46,6 +47,7 @@ function bodyShape(s) {
   const wc = (headY - cowlY) / wl, ws = (c.cowl - c.roofFront) / wl;
   const bc = (backY - deckY) / bl, bs = (c.roofRear - c.deck) / bl;
   const archR = s.wheelRadius + s.archGap, crease = s.crease ?? 0.006;
+  const [shelfY, shelfZ] = (!plain && s.rear.shelf) || [9, 0]; // (the bumper's top, which stands out below the lid)
   const cornerF = s.corner?.[0] ?? 0.26, cornerR = s.corner?.[1] ?? 0.2, hoodR = s.hoodRound ?? 0.05;
   const rail = (z) => lerp(c.rail[1], c.rail[0], clamp((z - c.roofRear) / (c.roofFront - c.roofRear), 0, 1));
 
@@ -65,7 +67,7 @@ function bodyShape(s) {
     if (r < 0.12) side += s.archFlare * (1 - ease(0.02, 0.12, r)) * (1 - ease(0.5, 1, above));
     const u = x / w;
     const front = z < 0 ? -9 : z - (s.zFront - noseRake(y) - s.noseRake.plan * u * u);
-    const back = z > 0 ? -9 : s.zRear + tailRake(y) + s.tailRake.plan * u * u - z;
+    const back = z > 0 ? -9 : s.zRear + tailRake(y) + shelfZ * ease(shelfY - 0.008, shelfY + 0.012, y) + s.tailRake.plan * u * u - z;
     let d = blend(blend(x - side, front, cornerF), back, cornerR);
     d = blend(d, y - ed - cr * (1 - u * u), z > c.cowl ? hoodR : s.deckRound ?? 0.035);
     d = blend(d, si - y, 0.05);
@@ -105,7 +107,7 @@ function sideGlass(s, f) {
 }
 
 /** A quadrilateral lamp [inner, outer] of [u, bottom, top], u running round the corner of the car */
-const lampOutline = ({ inner: [u0, b0, t0], outer: [u1, b1, t1], round, slant = 0 }) => shape([[u0, b0], [u1, b1], [u1, t1], [u0 + slant, t0]], round);
+const lampOutline = ({ inner: [u0, b0, t0], outer: [u1, b1, t1], points, round, slant = 0 }) => shape(points ?? [[u0, b0], [u1, b1], [u1, t1], [u0 + slant, t0]], round);
 
 const mirrored = (points) => [...points, ...points.filter(([x]) => x > 1e-6).map(([x, y]) => [-x, y]).reverse()];
 
@@ -146,7 +148,7 @@ const _shells = new Map();
 function wholeSkin(s, f, level) {
   const key = `${s.skin}${level}`;
   if (_shells.has(key)) return _shells.get(key).copy();
-  const q = DETAIL[level], shell = new Surface(f);
+  const q = DETAIL[level], shell = new Surface(s.rear.shelf ? bodyShape(s, true) : f);
   const mid = s.spine ?? (f.sill(0) + f.edge(0)) / 2;
   const zf = s.zFront - 0.5, zr = s.zRear + 0.45, fan = 0.2;
   shell.sheet(q.nu, q.nv, (u, v) => {
@@ -156,8 +158,28 @@ function wholeSkin(s, f, level) {
     return [0, mid, z, u === 0 || u === 1 ? 0 : cos(a) * co, sin(a) * co, sin(p)];
   }).weld();
   shell.refine(() => 9, q.rounds, { bend: q.bend, least: q.least });
+  if (s.rear.shelf) stepOut(shell, f, s, level < 2 ? [-0.008, 0.002, 0.012] : [0, 0.012]);
   _shells.set(key, shell);
   return shell.copy();
+}
+
+/** Moves a skin that was made without the step above the rear bumper onto `f`, which has it: edges along the step keep it crisp */
+function stepOut(shell, f, s, heights) {
+  const [y0, depth] = s.rear.shelf, rows = heights.map((h) => y0 + h), end = s.zRear + 0.6;
+  for (const h of rows) shell.cut((x, y, z) => (z < end ? y - h : 1));
+  const { P } = shell;
+  shell.f = f; shell.N = [];
+  for (let k = 0; k < P.length; k += 3) {
+    if (P[k + 2] > end) continue;
+    let y = P[k + 1];
+    if (y > rows[0] && y < rows.at(-1)) y = P[k + 1] = rows.reduce((a, b) => (abs(b - y) < abs(a - y) ? b : a));
+    if (y <= rows[0]) continue;
+    // onto the surface, level
+    let a = P[k + 2] - 0.02, b = a + depth + 0.04;
+    if (f(P[k], y, a) < 0 || f(P[k], y, b) > 0) continue;
+    for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if (f(P[k], y, m) > 0) a = m; else b = m; }
+    P[k + 2] = b;
+  }
 }
 
 /** A car's skin, cut into regions. `lining`: only the windows, as seen from inside */
@@ -171,7 +193,8 @@ function cutSkin(s, f, level, lining = false) {
   const backTop = f.roofY(c.roofRear) - c.roofCrown - (s.backGlassTop ?? 0.075), backLow = s.backGlassLow ?? f.edge(c.deck) + 0.04;
   const shield = shape(mirrored([[0, cowlY - 0.03], [f.W(c.cowl) - 0.24, cowlY - 0.03], [c.rail[0] - 0.045, headY - 0.045], [0, headY - 0.03]]), 0.05);
   const backWide = s.backGlassWide ?? [f.W(c.deck) - 0.27, c.rail[1] - 0.075];
-  const back = s.noBackGlass ? () => 1 : shape(mirrored([[0, backLow], [backWide[0], backLow], [backWide[1], backTop], [0, backTop + 0.01]]), 0.06);
+  const pane = s.backPane;
+  const back = s.noBackGlass ? () => 1 : pane ? shape([[pane[0], pane[2]], [pane[1], pane[2]], [pane[1], pane[3]], [pane[0], pane[3]]], 0.05) : shape(mirrored([[0, backLow], [backWide[0], backLow], [backWide[1], backTop], [0, backTop + 0.01]]), 0.06);
   const middle = (c.cowl + c.roofRear) / 2;
   const G = {
     side: (x, y, z) => (x < 0.3 ? 1 : dlo(z, y)),
@@ -179,6 +202,7 @@ function cutSkin(s, f, level, lining = false) {
     back: (x, y, z) => (z > min(middle, c.roofRear + 0.1) ? 1 : back(x, y))
   };
   for (const g of Object.values(G)) skin.fine(g, q.cut);
+  if (pane && level < 2) skin.fine(G.back, 0.035);
   const seal = level < 2 ? 0.014 : 0;
 
   // Windows, in their black surrounds, with the pillars between them
@@ -225,9 +249,10 @@ function cutSkin(s, f, level, lining = false) {
   const fine = (g, size) => skin.fine(g, size * [1, 2, 3][level], true);
   const head = lampOutline(front.lamp), tail = lampOutline(rear.lamp);
   const gHead = (x, y, z) => (near(z) ? head(uf(x, z), y) : 1), gTail = (x, y, z) => (far(z) ? tail(ur(x, z), y) : 1);
-  fine(gHead, 0.045); fine(gTail, 0.045);
+  fine(gHead, 0.045); fine(gTail, rear.shelf && level > 1 ? 0.09 : 0.045);
   skin.cut(gHead, 'head', [0]);
-  skin.cut(gTail, 'tail', [0]);
+  if (rear.shelf && level < 2) skin.cut((x, y, z) => gTail(x, y, z) - 0.007, 'bezel', [0]);
+  skin.cut(gTail, 'tail', [0, 'bezel']);
   const panel = (outline, r, name, end = near, size = 0.06, from = [0, 'clad']) => {
     const p = shape(mirrored(outline), r), g = (x, y, z) => (end(z, 0.5) ? p(x, y) : 1);
     const ys = outline.map((o) => o[1]);
@@ -260,29 +285,42 @@ function cutSkin(s, f, level, lining = false) {
     skin.cut((u, v, z) => (near(z, 0.6) ? p(uf(u, z), v) : 1), 'fog', [0, 'clad']);
   }
   if (front.skid) panel(front.skid, 0.02, 'skid');
-  if (rear.skid) panel(rear.skid, 0.02, 'skid', far);
+  if (rear.valance) panel(rear.valance, 0.02, 'valance', far);
+  if (rear.skid && level < 2) panel(rear.skid, 0.02, 'skid', far, 0.06, [0, 'clad', 'valance']);
   if (rear.applique) panel(rear.applique, 0.02, 'applique', far, 0.06, [0]);
   if (rear.reverse) panel2(skin, rear.reverse, 'reverse', far, ['applique', 0], fine);
-  if (level < 2 && rear.reflector) {
-    const [x, y, w, h] = rear.reflector;
-    panel2(skin, [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]], 'reflector', far, [0, 'clad'], fine, 0.02);
+  if (level < 2) {
+    const [, y] = s.plates;
+    if (rear.press) panel2(skin, rear.press, 'press', far, [0], fine, 0.06);
+    if (rear.shelf) panel2(skin, [[-0.18, y - 0.095], [0.18, y - 0.095], [0.18, y + 0.1], [-0.18, y + 0.1]], 'well', far, [0, 'bumper2'], fine, 0.05);
   }
-  for (const [name, y0, y1, end] of [['bumper', ...(front.bumper ?? [0, 0]), near], ['bumper', ...(rear.bumper ?? [0, 0]), far]]) {
+  for (const [name, y0, y1, end] of [['bumper', ...(front.bumper ?? [0, 0]), near], ['bumper2', ...(rear.bumper ?? [0, 0]), far]]) {
     if (y1) skin.cut((x, y, z) => (end(z, 0.6) ? max(y0 - y, y - y1) : 1), name, [0, 'clad']);
   }
 
-  // Tail lamps: a bright band, the turn signal & the reverse lamp
+  // Tail lamps: a bright loop round a ribbed lens (or, plainer, just the lens), the turn signal & the reverse lamp
   if (level < 3) {
-    const { inner: [u0, b0, t0], outer: [u1] } = rear.lamp, tall = t0 - b0 > (min(u1, 1.1) - u0) * 0.7;
+    const { inner: [u0, b0, t0], outer: [u1] } = rear.lamp, tall = t0 - b0 > (min(u1, 1.1) - u0) * 0.7, clear = rear.reverse ? 'brake' : 'reverse';
     const ya = lerp(b0, t0, 0.36), yb = lerp(b0, t0, 0.18);
     skin.cut((x, y, z) => tail(ur(x, z), y) + 0.012, 'lens', ['tail']);
+    // (the ribs stand 7 mm out of the lens, along `at`)
+    const ribs = (at, from, to, step) => {
+      for (let v = from; v > to; v -= step) {
+        skin.cut((x, y, z) => at(x, y, z) - v - 0.007, 'rib', ['lens']);
+        skin.cut((x, y, z) => at(x, y, z) - v + 0.007, 'lens', ['rib']);
+      }
+    };
+    if (rear.shelf && !level) {
+      if (tall) ribs((x, y) => y, t0 - 0.03, ya, 0.034); else ribs((x, y, z) => ur(x, z), 1, u0, 0.038);
+    }
+    const lens = ['lens', 'rib'];
     if (tall) {
-      skin.cut((x, y) => y - ya, 'turn', ['lens']);
-      skin.cut((x, y) => y - yb, rear.reverse ? 'brake' : 'reverse', ['turn']);
+      skin.cut((x, y) => y - ya, 'turn', lens);
+      skin.cut((x, y) => y - yb, clear, ['turn']);
     } else {
       const v = lerp(u0, u1, 0.36), y0 = lerp(b0, t0, 0.46);
-      skin.cut((x, y) => y - y0, 'turn', ['lens']);
-      skin.cut((x, y, z) => ur(x, z) - v, rear.reverse ? 'brake' : 'reverse', ['turn']);
+      skin.cut((x, y) => y - y0, 'turn', lens);
+      skin.cut((x, y, z) => ur(x, z) - v, clear, ['turn']);
     }
   }
 
@@ -332,7 +370,7 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
   }
   // Bumpers' seams, from the lamps to the arches; the fuel door
   line((x, y, z) => (near(z, 0.95) ? max(y - s.front.lamp.outer[1] + 0.02 - 0.12 * (s.zFront - z), s.wheelZ + 0.25 - z) : 1), 'bumperF');
-  if (!s.rear.bumper) line((x, y, z) => (far(z, 0.95) ? max(y - min(s.rear.lamp.outer[1], s.rear.lid?.[1] ?? 9) + 0.012, z + s.wheelZ + 0.25) : 1), 'bumperR');
+  if (!s.rear.shelf) line((x, y, z) => (far(z, 0.95) ? max(y - min(s.rear.lamp.outer[1], s.rear.lid?.[1] ?? 9) + 0.012, z + s.wheelZ + 0.25) : 1), 'bumperR');
   const fz = s.fuel ?? -s.wheelZ - 0.05, fy = f.shoulder(fz) - 0.02;
   const cap = shape([[fz - 0.09, fy - 0.075], [fz + 0.09, fy - 0.075], [fz + 0.09, fy + 0.075], [fz - 0.09, fy + 0.075]], 0.03);
   if (!level) line((x, y, z) => (x < 0.5 ? 1 : cap(z, y)), 'fuel');
@@ -340,5 +378,5 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 
 export {
   bodyShape, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
-  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, FAR_HEAD, RUN, AMBER, TAIL, TAIL_BAR, BRAKE, REVERSE, lamp
+  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, FAR_HEAD, RUN, AMBER, TAIL, LENS, TAIL_BAR, BRAKE, REVERSE, lamp
 };

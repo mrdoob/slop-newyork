@@ -276,11 +276,11 @@ class Surface {
       let a = T[t], b = T[t + 1], c = T[t + 2], free = true;
       const va = at(a), vb = at(b), vc = at(c);
       if (va >= 0 && vb >= 0 && vc >= 0) continue;
-      if (va <= 0 && vb <= 0 && vc <= 0) { R[t / 3] = region; continue; }
+      if (va <= 0 && vb <= 0 && vc <= 0) { R[t / 3] = region ?? own; continue; }
       // the first piece takes the triangle's place
       const put = (i, j, k, inside) => {
-        if (free) { T[t] = i; T[t + 1] = j; T[t + 2] = k; R[t / 3] = inside ? region : own; free = false; }
-        else { T.push(i, j, k); R.push(inside ? region : own); }
+        if (free) { T[t] = i; T[t + 1] = j; T[t + 2] = k; R[t / 3] = inside ? region ?? own : own; free = false; }
+        else { T.push(i, j, k); R.push(inside ? region ?? own : own); }
       };
       // turn it so that a is alone on its side, or on the line with b and c either side of it
       const s = (k) => Math.sign(at(k));
