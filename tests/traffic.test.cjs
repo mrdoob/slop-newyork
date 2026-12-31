@@ -95,6 +95,7 @@ function intersectionHarness() {
   const state = { phase: 'red', occupied: false, pedestrians: false, space: true, conflict: false };
   const context = {
     LOOKAHEAD: 70,
+    CROSSWALK: 3.35,
     phaseOf: () => state.phase,
     canStopBefore: () => true,
     stopAt: () => -3,

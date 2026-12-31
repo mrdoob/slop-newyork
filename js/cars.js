@@ -74,20 +74,20 @@ const CAR_PARTS = {
 const BODY_SPECS = {
   sedan: {
     name: 'sedan',
-    zFront: 2.22,
-    zRear: -2.28,
+    zFront: 2.36,
+    zRear: -2.46,
     wheelRadius: 0.35,
     wheelZ: 1.4,
     wheelX: 0.8,
     archGap: 0.036, // wheel arch radius = wheelRadius + archGap
     archFlare: 0.022, // extra half-width over the wheels
     tuck: 0.07, // sill tucked in from the widest point
-    halfWidth: [[2.22, 0.9], [1.4, 0.918], [0, 0.926], [-1.4, 0.922], [-2.28, 0.908]],
-    sill: [[2.22, 0.265], [1.2, 0.245], [-1.2, 0.245], [-2.28, 0.285]],
-    shoulder: [[2.22, 0.68], [1.75, 0.76], [1.4, 0.772], [0, 0.782], [-1.4, 0.795], [-2.28, 0.77]],
-    edge: [[2.08, 0.81], [1.55, 0.865], [0.82, 0.948], [0.3, 0.97], [-0.4, 0.985], [-1.2, 1.0], [-1.58, 0.995], [-1.88, 0.968], [-2.12, 0.94]],
-    crown: [[2.1, 0.04], [0.95, 0.035], [0.68, 0.004], [-1.66, 0.004], [-1.92, 0.018], [-2.28, 0.014]],
-    tumble: [[2.22, 0.12], [0.9, 0.1], [-1.6, 0.1], [-2.28, 0.115]],
+    halfWidth: [[2.36, 0.9], [1.4, 0.918], [0, 0.926], [-1.4, 0.922], [-2.46, 0.908]],
+    sill: [[2.36, 0.265], [1.2, 0.245], [-1.2, 0.245], [-2.46, 0.285]],
+    shoulder: [[2.36, 0.68], [1.81, 0.76], [1.4, 0.772], [0, 0.782], [-1.4, 0.795], [-2.46, 0.77]],
+    edge: [[2.2, 0.81], [1.58, 0.865], [0.82, 0.948], [0.3, 0.97], [-0.4, 0.985], [-1.2, 1.0], [-1.62, 0.995], [-1.98, 0.968], [-2.27, 0.94]],
+    crown: [[2.22, 0.04], [0.95, 0.035], [0.68, 0.004], [-1.71, 0.004], [-2.03, 0.018], [-2.46, 0.014]],
+    tumble: [[2.36, 0.12], [0.9, 0.1], [-1.64, 0.1], [-2.46, 0.115]],
     nose: { halfWidth: [0.32, 0.68, 2.8], edge: [0.14, 0.74, 2.6], crown: [0.14, 0.012, 2], sill: [0.16, 0.31, 2], shoulder: [0.22, 0.62, 2.6] },
     tail: { halfWidth: [0.3, 0.72, 2.8], edge: [0.1, 0.91, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.36, 2], shoulder: [0.22, 0.7, 2.6] },
     noseRake: { length: 0.55, y: [[0.25, 0.045], [0.36, 0], [0.54, 0], [0.68, 0.03], [0.78, 0.1], [0.86, 0.14]], plan: 0.085 },
@@ -96,7 +96,7 @@ const BODY_SPECS = {
       cowl: 0.82,
       roofFront: -0.02,
       roofRear: -1.12,
-      deck: -1.86,
+      deck: -1.92,
       roofY: [[-0.02, 1.41], [-0.55, 1.445], [-1.12, 1.405]],
       rail: [0.62, 0.595], // roof rail half-width at the front & rear of the roof
       inset: 0.03, // side glass base inset from the body's top edge
@@ -208,66 +208,71 @@ const BODY_SPECS = {
     privacyGlass: true // tinted glass behind the B-pillar
   }
 };
-// NYC yellow cab: a full-size sedan of the Crown Victoria years, the cab New York is known for. Long & rounded: a level
-// belt, a glasshouse with a thick C-pillar, a long trunk rolling over into a tall tail. Behind: tall lamps at
-// the corners (stepped red optics over amber turn signals) either side of a gloss-black panel across the trunk lid
-// holding the plate & the reverse lamps; a chrome strip under them all; an emblem & an amber trouble light above; a big
-// body-coloured bumper with a rub strip; twin exhausts. In front: an upright face with wide clear reflector lamps
-// (amber at the corners) either side of a chrome-framed mesh grille, a black slot in the bumper.
+// NYC yellow cab: a full-size sedan of the Crown Victoria years, the cab New York is known for, with the long wheelbase
+// that the cabs had: 5.56 m long & 1.99 m wide. Long & rounded: a level belt, a glasshouse with a thick C-pillar, a
+// long trunk rolling over into a tall tail. Behind: tall lamps at the corners (stepped red optics over amber turn
+// signals) either side of a gloss-black panel across the trunk lid holding the plate & the reverse lamps; a chrome
+// strip under them all; an emblem & an amber trouble light above; a big body-coloured bumper with a rub strip; twin
+// exhausts. In front: an upright face with wide clear reflector lamps (amber at the corners) either side of a
+// chrome-framed mesh grille, a black slot in the bumper.
 BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
   name: 'taxi',
-  halfWidth: [[2.22, 0.905], [1.4, 0.92], [0, 0.926], [-1.4, 0.924], [-2.28, 0.918]],
-  sill: [[2.22, 0.275], [1.2, 0.25], [-1.2, 0.25], [-2.28, 0.3]],
-  shoulder: [[2.22, 0.66], [1.75, 0.74], [1.4, 0.755], [0, 0.77], [-1.4, 0.78], [-2.28, 0.74]],
-  edge: [[2.08, 0.835], [1.55, 0.885], [0.82, 0.945], [0.3, 0.968], [-0.4, 0.982], [-1.2, 0.998], [-1.6, 1.0], [-1.88, 0.99], [-2.12, 0.975]],
-  crown: [[2.1, 0.03], [0.95, 0.028], [0.72, 0.004], [-1.46, 0.004], [-1.6, 0.012], [-2.28, 0.01]],
-  tumble: [[2.22, 0.12], [0.9, 0.1], [-1.6, 0.1], [-2.28, 0.115]],
-  nose: { halfWidth: [0.32, 0.69, 2.8], edge: [0.13, 0.79, 2.6], crown: [0.13, 0.012, 2], sill: [0.16, 0.32, 2], shoulder: [0.22, 0.6, 2.6] },
-  tail: { halfWidth: [0.3, 0.72, 2.8], edge: [0.1, 0.93, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.36, 2], shoulder: [0.22, 0.64, 2.6] },
+  zFront: 2.65,
+  zRear: -2.91,
+  wheelZ: 1.533,
+  wheelX: 0.86,
+  halfWidth: [[2.65, 0.973], [1.533, 0.989], [0, 0.995], [-1.533, 0.993], [-2.91, 0.987]],
+  sill: [[2.65, 0.275], [1.31, 0.25], [-1.31, 0.25], [-2.91, 0.3]],
+  shoulder: [[2.65, 0.66], [2.01, 0.74], [1.533, 0.755], [0, 0.77], [-1.533, 0.78], [-2.91, 0.74]],
+  edge: [[2.46, 0.835], [1.74, 0.885], [0.9, 0.945], [0.33, 0.968], [-0.44, 0.982], [-1.31, 0.998], [-1.85, 1.0], [-2.28, 0.99], [-2.66, 0.975]],
+  crown: [[2.49, 0.03], [1.04, 0.028], [0.79, 0.004], [-1.63, 0.004], [-1.85, 0.012], [-2.91, 0.01]],
+  tumble: [[2.65, 0.12], [0.99, 0.1], [-1.85, 0.1], [-2.91, 0.115]],
+  nose: { halfWidth: [0.32, 0.74, 2.8], edge: [0.13, 0.79, 2.6], crown: [0.13, 0.012, 2], sill: [0.16, 0.32, 2], shoulder: [0.22, 0.6, 2.6] },
+  tail: { halfWidth: [0.3, 0.775, 2.8], edge: [0.1, 0.93, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.36, 2], shoulder: [0.22, 0.64, 2.6] },
   noseRake: { length: 0.55, y: [[0.25, 0.05], [0.36, 0], [0.55, 0], [0.65, 0.018], [0.75, 0.05], [0.83, 0.1]], plan: 0.085 },
   tailRake: { length: 0.42, y: [[0.3, 0.075], [0.44, 0], [0.58, 0], [0.66, 0.02], [0.74, 0.032], [0.9, 0.045], [0.96, 0.075]], plan: 0.065 },
   cabin: {
-    cowl: 0.86,
-    roofFront: 0.04,
-    roofRear: -1.06,
-    deck: -1.66,
-    roofY: [[0.04, 1.415], [-0.5, 1.445], [-1.06, 1.41]],
-    rail: [0.62, 0.6],
+    cowl: 0.92,
+    roofFront: 0.06,
+    roofRear: -1.3,
+    deck: -1.94,
+    roofY: [[0.06, 1.415], [-0.6, 1.445], [-1.3, 1.41]],
+    rail: [0.665, 0.645],
     inset: 0.03,
     bulge: 0.014,
     roofEdge: 0.05,
     roofCrown: 0.035,
     roofRound: 4,
     pillars: [-0.38],
-    glassEnd: -1.22,
+    glassEnd: -1.46,
     quarterGlass: false // the rear door glass runs right back to the C-pillar
   },
-  doors: [0.82, -0.38, -1.0],
-  handles: [-0.22, -0.86],
+  doors: [0.88, -0.38, -1.13],
+  handles: [-0.22, -0.98],
   front: {
-    lamp: { inner: [0.44, 0.668, 0.772], outer: [0.99, 0.668, 0.772], round: 0.016, drl: 'none', projectors: [0.4, 0.7], bowls: true, turn: 'inner' },
+    lamp: { inner: [0.473, 0.668, 0.772], outer: [1.064, 0.668, 0.772], round: 0.016, drl: 'none', projectors: [0.4, 0.7], bowls: true, turn: 'inner' },
     hood: 0.786,
-    grille: { outline: [[0, 0.6], [0.37, 0.6], [0.405, 0.635], [0.405, 0.758], [0.37, 0.782], [0, 0.782]], round: 0.03, frame: 0.016, blackFrame: true, emblem: [0.07, 0.03] },
-    intake: { outline: [[0, 0.35], [0.6, 0.35], [0.63, 0.42], [0, 0.42]], round: 0.025 },
+    grille: { outline: [[0, 0.6], [0.398, 0.6], [0.435, 0.635], [0.435, 0.758], [0.398, 0.782], [0, 0.782]], round: 0.03, frame: 0.016, blackFrame: true, emblem: [0.07, 0.03] },
+    intake: { outline: [[0, 0.35], [0.645, 0.35], [0.677, 0.42], [0, 0.42]], round: 0.025 },
     crease: 0.57
   },
   rear: {
-    lamp: { inner: [0.56, 0.694, 0.905], outer: [1.0, 0.694, 0.915], slant: 0.17, round: 0.012, led: 'ribs', turn: 'amber' },
-    lid: [0.73, 0.694],
-    applique: [[0, 0.697], [0.551, 0.697], [0.676, 0.85], [0, 0.85]], // dark panel between the lamps (outline)
-    reverse: [[0.172, 0.706], [0.252, 0.706], [0.31, 0.842], [0.172, 0.842]], // reverse lamps either side of the plate
+    lamp: { inner: [0.602, 0.694, 0.905], outer: [1.075, 0.694, 0.915], slant: 0.17, round: 0.012, led: 'ribs', turn: 'amber' },
+    lid: [0.785, 0.694],
+    applique: [[0, 0.697], [0.592, 0.697], [0.727, 0.85], [0, 0.85]], // dark panel between the lamps (outline)
+    reverse: [[0.185, 0.706], [0.271, 0.706], [0.333, 0.842], [0.185, 0.842]], // reverse lamps either side of the plate
     chromeStrip: [0.65, 0.694], // bottom, top; it runs round the corners under the lamps
     emblem: [0.888, 0.058, 0.021],
     beacon: [0.3, 0.888, 0.03], // the amber trouble light: x, y, radius
     badges: [[-0.4, 0.886, 0.085, 0.012, 0]],
     crease: [0.6, 0.44],
     diffuser: 0.392, // the shadowed lip under the bumper, the exhausts poking out of it
-    exhaust: [0.66, 0.39, 0.034, 0.02]
+    exhaust: [0.71, 0.39, 0.034, 0.02]
   },
   plates: [0.485, 0.772],
   sign: true,
   chmsl: 'shelf', // the high brake light sits on the parcel shelf, at the foot of the backlight
-  interior: { seats: [-0.5, -1.16] }
+  interior: { seats: [-0.5, -1.36] }
 });
 BODY_SPECS.pickup = {
   name: 'pickup',

@@ -177,8 +177,8 @@ function buildLandmarks(scene) {
       k.maxZ = Math.max(z0, z1);
       k.maxY *= sy;
     }
-    // The collider is one box around it all. The light needs to know where the tower steps back (see createHeightMap)
-    if (setbacks) colliders[c0].tiers = tiersOf(objs);
+    // The colliders are a few boxes around it all. The light needs to know where the tower steps back (see createHeightMap)
+    if (setbacks) for (let i = c0; i < colliders.length; i++) colliders[i].tiers = i === c0 ? tiersOf(objs) : [];
   }
   const site = (name) => LANDMARK_SITES[name];
   // A site spanning several real outlines (Grand Central + the MetLife Building over it)
@@ -209,48 +209,49 @@ function buildLandmarks(scene) {
 
     const esbMat = landmarkLimestoneMat;
 
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(68, 22, 50), esbMat);
-    podium.position.y = 11;
+    // Five floors fill the whole lot, 128 x 57 m, and the tower rises from the middle of their roof
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(101.4, 18, 45.2), esbMat);
+    podium.position.y = 9;
     podium.castShadow = true;
     podium.receiveShadow = true;
     esb.add(podium);
 
     const portal = new THREE.Mesh(new THREE.BoxGeometry(3.2, 14, 12), limestoneTrimMat);
-    portal.position.set(34.2, 7, 0);
+    portal.position.set(50.9, 7, 0);
     esb.add(portal);
 
-    const tier1 = new THREE.Mesh(new THREE.BoxGeometry(54, 34, 38), esbMat);
-    tier1.position.y = 22 + 17;
+    const tier1 = new THREE.Mesh(new THREE.BoxGeometry(74, 38, 38), esbMat);
+    tier1.position.y = 18 + 19;
     tier1.castShadow = true;
     tier1.receiveShadow = true;
     esb.add(tier1);
 
-    const tier2 = new THREE.Mesh(new THREE.BoxGeometry(44, 28, 32), esbMat);
+    const tier2 = new THREE.Mesh(new THREE.BoxGeometry(56, 28, 35), esbMat);
     tier2.position.y = 56 + 14;
     tier2.castShadow = true;
     tier2.receiveShadow = true;
     esb.add(tier2);
 
-    const mainShaft = new THREE.Mesh(new THREE.BoxGeometry(35, 112, 26), esbMat);
+    const mainShaft = new THREE.Mesh(new THREE.BoxGeometry(37, 112, 32), esbMat);
     mainShaft.position.y = 84 + 56;
     mainShaft.castShadow = true;
     mainShaft.receiveShadow = true;
     esb.add(mainShaft);
 
-    for (const sx of [-18.5, 18.5]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.5, 96, 16), esbMat);
+    for (const sx of [-20.4, 20.4]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.5, 96, 20), esbMat);
       wing.position.set(sx, 84 + 48, 0);
       wing.castShadow = true;
       wing.receiveShadow = true;
       esb.add(wing);
     }
 
-    const tier3 = new THREE.Mesh(new THREE.BoxGeometry(29, 24, 21), esbMat);
+    const tier3 = new THREE.Mesh(new THREE.BoxGeometry(32, 24, 26), esbMat);
     tier3.position.y = 196 + 12;
     tier3.castShadow = true;
     esb.add(tier3);
 
-    const tier4 = new THREE.Mesh(new THREE.BoxGeometry(23, 18, 17), esbMat);
+    const tier4 = new THREE.Mesh(new THREE.BoxGeometry(26, 18, 20), esbMat);
     tier4.position.y = 220 + 9;
     tier4.castShadow = true;
     esb.add(tier4);
@@ -311,14 +312,10 @@ function buildLandmarks(scene) {
     esb.add(beacon);
 
     group.add(esb);
-    colliders.push({
-      minX: b.cx - 34,
-      maxX: b.cx + 34,
-      minZ: b.cz - 25,
-      maxZ: b.cz + 25,
-      maxY: 245
-    });
-    fitToSite([esb], site('Empire State Building'), c0, { height: 443, setbacks: true });
+    for (const [halfX, halfZ, maxY] of [[50.7, 22.6, 18], [37, 19, 56], [28, 17.5, 245]]) {
+      colliders.push({ minX: b.cx - halfX, maxX: b.cx + halfX, minZ: b.cz - halfZ, maxZ: b.cz + halfZ, maxY });
+    }
+    fitToSite([esb], site('Empire State Building'), c0, { height: 443, horizontal: 1.26, setbacks: true, offset: [1.1, 0] });
   }
 
   // =========================================================================
@@ -714,46 +711,49 @@ function buildLandmarks(scene) {
 
     const darkFacadeMat = landmarkBronzeCurtainMat;
 
-    const otsW = 18;
-    const otsD = 26;
     const otsH = 118;
-    const otsX = -16; // b.cx - 16 = -181 (sits right on the Times Square bowtie prow east of Broadway x=-201)
-    const otsTower = new THREE.Mesh(new THREE.BoxGeometry(otsW, otsH, otsD), darkFacadeMat);
-    otsTower.position.set(otsX, otsH * 0.5, 14);
+    // Its plan, a wedge between Broadway and 7th Avenue: 19 m wide on 42nd St and 7 m on 43rd St, 42.5 m apart. Metres from
+    // the middle of its box, from the north-east corner on, in the order in which the text around it is read.
+    const plan = [[-1.5, -21.25], [-8.5, -21.25], [-9.5, 21.25], [9.5, 21.25]];
+    const towerGeo = new THREE.ExtrudeGeometry(new THREE.Shape(plan.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: otsH, bevelEnabled: false });
+    towerGeo.rotateX(-Math.PI / 2);
+    const otsTower = new THREE.Mesh(towerGeo, darkFacadeMat);
     otsTower.castShadow = true;
     otsTower.receiveShadow = true;
     tsGroup.add(otsTower);
 
-    const ballMast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 26, 8), stainlessSteelMat);
-    ballMast.position.set(otsX, otsH + 13, 14);
+    const ballMast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 17, 8), stainlessSteelMat);
+    ballMast.position.set(-3, otsH + 8.5, 0);
     tsGroup.add(ballMast);
 
     const nyeBall = new THREE.Mesh(
-      new THREE.SphereGeometry(2.8, 14, 14),
+      new THREE.SphereGeometry(1.85, 14, 14),
       new THREE.MeshBasicNodeMaterial({ color: 0x88f5ff })
     );
-    nyeBall.position.set(otsX, otsH + 22, 14);
+    nyeBall.position.set(-3, otsH + 14, 0);
     tsGroup.add(nyeBall);
 
     // (the towers around the bowtie are the procedural blocks' Broadway flush walls & billboards now)
     group.add(tsGroup);
-    colliders.push({ minX: b.cx + otsX - 9, maxX: b.cx + otsX + 9, minZ: b.cz + 1, maxZ: b.cz + 27, maxY: otsH });
-    fitToSite([tsGroup], site('One Times Square'), c0, { height: 120 });
+    fitToSite([tsGroup], site('One Times Square'), c0, { height: 127, horizontal: 1, offset: [-0.5, -0.85] }); // 111 m to the roof
 
     // Screens up three of its sides, over a news ribbon that runs all the way round
     tsGroup.updateMatrixWorld(true);
     const tower = new THREE.Box3().setFromObject(otsTower);
-    const size = tower.getSize(new THREE.Vector3()), middle = tower.getCenter(new THREE.Vector3());
+    const middle = tower.getCenter(new THREE.Vector3());
+    const corners = plan.map(([x, z]) => ({ x: middle.x + x, z: middle.z + z }));
+    colliders.push({ minX: tower.min.x, maxX: tower.max.x, minZ: tower.min.z, maxZ: tower.max.z, maxY: tower.max.y, polygon: { outer: corners, holes: [] } });
     const builder = new BillboardBuilder();
     const random = mulberry32(1928); // the year of its first ribbon
     let along = 0;
-    for (const [nx, nz] of [[0, -1], [-1, 0], [0, 1], [1, 0]]) { // in the order in which the text is read
-      const at = { x: middle.x + nx * size.x / 2, z: middle.z + nz * size.z / 2, nx, nz };
-      const width = nx ? size.z : size.x;
+    corners.forEach((from, i) => {
+      const to = corners[(i + 1) % 4];
+      const width = Math.hypot(to.x - from.x, to.z - from.z);
+      const at = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, nx: (from.z - to.z) / width, nz: (to.x - from.x) / width };
       builder.addRibbon({ ...at, y: 9 }, width + 0.9, 0, along);
       along += width + 0.9;
-      if (nx < 1) coverWall(builder, at, width, 9.6 + RIBBON_HEIGHT / 2, tower.max.y - 6, random, false);
-    }
+      if (i < 3) coverWall(builder, at, width, 9.6 + RIBBON_HEIGHT / 2, tower.max.y - 6, random, false);
+    });
     group.add(builder.build('OneTimesSquare'));
   }
 
@@ -768,43 +768,32 @@ function buildLandmarks(scene) {
 
     const rockMat = landmarkLimestoneMat;
 
-    const slabMain = new THREE.Mesh(new THREE.BoxGeometry(24, 212, 56), rockMat);
-    slabMain.position.set(-14, 106, 0);
-    slabMain.castShadow = true;
-    slabMain.receiveShadow = true;
-    rockGroup.add(slabMain);
-
-    const slabStep1 = new THREE.Mesh(new THREE.BoxGeometry(34, 135, 44), rockMat);
-    slabStep1.position.set(-14, 67.5, 0);
-    slabStep1.castShadow = true;
-    slabStep1.receiveShadow = true;
-    rockGroup.add(slabStep1);
-
-    for (const cz of [-18, 18]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(28, 28, 18), rockMat);
-      wing.position.set(18, 14, cz);
-      wing.castShadow = true;
-      wing.receiveShadow = true;
-      rockGroup.add(wing);
+    // In metres, from the middle of the lot: a thin slab, 100 x 31 m, stands towards Rockefeller Plaza with its broad sides
+    // to 49th & 50th St, on a low base; behind it, the studios and the 16-storey annex on 6th Avenue
+    for (const [x0, x1, depth, height] of [
+      [-60.5, 81.5, 58, 26], // base
+      [-81.5, -48, 45, 66], // annex
+      [-48, -23, 50, 40], // studios
+      [-14, 66, 41, 118], [-23, 77, 31, 222], [-17, 68, 30.4, 259] // tower
+    ]) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, height, depth), rockMat);
+      slab.position.set((x0 + x1) / 2, height / 2, 0);
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      rockGroup.add(slab);
+      if (depth !== 41) colliders.push({ minX: b.cx + x0, maxX: b.cx + x1, minZ: b.cz - depth / 2, maxZ: b.cz + depth / 2, maxY: height });
     }
+    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259, horizontal: 1, setbacks: true });
 
     const prometheus = new THREE.Mesh(
       new THREE.TorusGeometry(2.6, 0.45, 10, 20),
       new THREE.MeshStandardNodeMaterial({ color: 0xffc845, metalness: 0.65, roughness: 0.22 })
     );
-    prometheus.position.set(1, 3.8, 0);
+    prometheus.position.set(94, 3.8, 0); // across the plaza from the tower
     prometheus.rotation.y = Math.PI * 0.5;
     rockGroup.add(prometheus);
 
     group.add(rockGroup);
-    colliders.push({
-      minX: b.cx - 32,
-      maxX: b.cx + 4,
-      minZ: b.cz - 28,
-      maxZ: b.cz + 28,
-      maxY: 212
-    });
-    fitToSite([rockGroup], site('30 Rockefeller Plaza'), c0, { height: 259, setbacks: true });
   }
 
   // =========================================================================
@@ -997,24 +986,28 @@ function buildLandmarks(scene) {
     owtcGroup.add(podiumCollar);
 
     // True Flat-Faceted Chamfered Square Antiprism Shaft (8 razor-sharp triangular glass planes)
-    const shaft1Geo = new THREE.CylinderGeometry(23.5, 33.9, 235, 4).toNonIndexed();
-    shaft1Geo.computeVertexNormals();
-    const shaft1 = new THREE.Mesh(shaft1Geo, owtcMat);
-    shaft1.rotation.y = Math.PI * 0.25;
-    shaft1.position.y = 52 + 117.5;
-    shaft1.castShadow = true;
-    shaft1.receiveShadow = true;
-    owtcGroup.add(shaft1);
+    // from the 61 m wide square of the base to one as wide as its sides' middles are apart, turned by 45 degrees
+    const antiprism = [];
+    const foot = 24, shaftHeight = 235;
+    for (let i = 0; i < 4; i++) {
+      const turned = (k, r) => [r * Math.cos(k * Math.PI / 4), r * Math.sin(k * Math.PI / 4)];
+      const [ax, az] = turned(2 * i - 1, foot * Math.SQRT2), [bx, bz] = turned(2 * i + 1, foot * Math.SQRT2);
+      const [cx, cz] = turned(2 * i, foot), [dx, dz] = turned(2 * i + 2, foot);
+      antiprism.push(ax, 0, az, cx, shaftHeight, cz, bx, 0, bz);
+      antiprism.push(bx, 0, bz, cx, shaftHeight, cz, dx, shaftHeight, dz);
+      antiprism.push(0, shaftHeight, 0, dx, shaftHeight, dz, cx, shaftHeight, cz);
+    }
+    const shaftGeo = new THREE.BufferGeometry();
+    shaftGeo.setAttribute('position', new THREE.Float32BufferAttribute(antiprism, 3));
+    shaftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(antiprism.length / 3 * 2), 2));
+    shaftGeo.computeVertexNormals();
+    const shaft = new THREE.Mesh(shaftGeo, owtcMat);
+    shaft.position.y = 52;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    owtcGroup.add(shaft);
 
-    const shaft2Geo = new THREE.CylinderGeometry(33.9, 23.5, 235, 4).toNonIndexed();
-    shaft2Geo.computeVertexNormals();
-    const shaft2 = new THREE.Mesh(shaft2Geo, owtcMat);
-    shaft2.position.y = 52 + 117.5;
-    shaft2.castShadow = true;
-    shaft2.receiveShadow = true;
-    owtcGroup.add(shaft2);
-
-    const parapetRing = new THREE.Mesh(new THREE.CylinderGeometry(19, 19, 8, 16), warmFloodMat);
+    const parapetRing = new THREE.Mesh(new THREE.CylinderGeometry(15.5, 15.5, 8, 16), warmFloodMat);
     parapetRing.position.y = 291;
     owtcGroup.add(parapetRing);
 
