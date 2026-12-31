@@ -79,13 +79,12 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     n.curb = []; // pedestrians at or approaching its curbs
   }
 
-  // One instanced draw per level of detail; every pedestrian has a PersonRig that plants its footsteps on the
-  // sidewalk (no sliding), with their own build, height, sex, hair, clothes and gait
+  // One mesh per level of detail; every pedestrian has a PersonRig that plants its footsteps on the
+  // sidewalk (no sliding), with their own look, height and gait
   const pedCrowd = new PersonCrowd(NUM_PEDS);
   const peds = [];
   for (let i = 0; i < NUM_PEDS; i++) {
     const female = prand(i, 1) < 0.48;
-    const hairRoll = prand(i, 2);
     peds.push({
       placed: false,
       crossesStreets: i % 6 === 0, // some start near crossings; everyone can use them along their route
@@ -137,10 +136,11 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
         seed: i * 1.6180339 + 0.13,
         female,
         scale: (female ? 0.91 : 0.97) + prand(i, 4) * 0.1,
-        girth: 0.9 + prand(i, 5) * 0.24,
-        hair: female ? (hairRoll < 0.68 ? 1 : 0.3 + hairRoll * 0.25) : hairRoll < 0.08 ? 1 : hairRoll * 0.35,
         armSwing: 0.75 + prand(i, 6) * 0.5,
-        stride: 0.94 + prand(i, 7) * 0.12
+        stride: 0.94 + prand(i, 7) * 0.12,
+        extras: true,
+        slouch: 0.06 * prand(i, 9) ** 2,
+        hips: (female ? 1.1 : 0.7) + 0.5 * prand(i, 10)
       })
     });
   }
@@ -983,6 +983,9 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       fz -= p.ux * lateral;
     }
     const heading = partner ? Math.atan2(partner.x - p.x, partner.z - p.z) : Math.atan2(fx, fz);
+    // They take turns to speak, a few seconds each
+    p.rig.talking = partner ? (Math.floor(p.conversation.remaining / 2.6) % 2 === (p.conversation.a === p ? 0 : 1) ? 1 : 0) : -1;
+    p.rig.waiting = p.waiting || p.pause > 0;
     p.rig.update(dt, p.x, p.z, heading, pedGround, p, 0, draw);
     if (!draw) return;
     pedCrowd.add(p.rig, Math.sqrt(distSq));

@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { gunzipSync } = require('node:zlib');
 const { loadModule } = require('./helpers/module.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 
@@ -17,8 +18,8 @@ const vehiclePhysics = loadModule(readFileSync(join(__dirname, '../js/vehicle-ph
 // takes any method, swizzle or call and gives a node back.
 const node = new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : node), apply: () => node });
 const tslStub = new Proxy({
-  attributeArray: (count) => {
-    const value = { array: new Float32Array(count * 4), clearUpdateRanges() {}, addUpdateRange() {}, needsUpdate: false };
+  attributeArray: (count, type) => {
+    const value = { array: type === 'uint' ? new Uint32Array(count) : new Float32Array(count * 4), clearUpdateRanges() {}, addUpdateRange() {}, needsUpdate: false };
     const storage = { value, toReadOnly: () => storage, element: () => node };
     return storage;
   }
@@ -80,6 +81,11 @@ class Quaternion {
   constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }
   identity() { this.x = 0; this.y = 0; this.z = 0; this.w = 1; return this; }
   set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }
+  normalize() {
+    const l = Math.hypot(this.x, this.y, this.z, this.w) || 1;
+    this.x /= l; this.y /= l; this.z /= l; this.w /= l;
+    return this;
+  }
   clone() { return new Quaternion(this.x, this.y, this.z, this.w); }
   invert() { this.x = -this.x; this.y = -this.y; this.z = -this.z; return this; }
   slerp(q, t) { // normalized lerp along the shorter arc (enough for the tests)
@@ -180,6 +186,7 @@ class BufferGeometry {
     return this;
   }
   getIndex() { return this.index; }
+  setIndirect(indirect, offset) { this.indirect = indirect; this.indirectOffset = offset; return this; }
   computeVertexNormals() {
     const pos = this.attributes.position;
     if (pos && !this.attributes.normal) this.attributes.normal = new Float32BufferAttribute(new Float32Array(pos.array.length), 3);
@@ -204,40 +211,26 @@ class Mesh {
   }
 }
 
-function mergeGeometries(geos) {
-  let totalVerts = 0;
-  let totalIndices = 0;
-  const attrNames = Object.keys(geos[0].attributes);
-  for (const g of geos) {
-    totalVerts += g.attributes.position.count;
-    totalIndices += g.index ? g.index.count : g.attributes.position.count;
+class BoxGeometry extends BufferGeometry { // stands in for the props: one triangle
+  constructor() {
+    super();
+    this.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3));
+    this.setAttribute('normal', new Float32BufferAttribute(new Float32Array(9), 3));
+    this.setIndex([0, 1, 2]);
   }
-  const merged = new BufferGeometry();
-  for (const name of attrNames) {
-    const itemSize = geos[0].attributes[name].itemSize;
-    const out = new Float32Array(totalVerts * itemSize);
-    let offset = 0;
-    for (const g of geos) {
-      out.set(g.attributes[name].array, offset);
-      offset += g.attributes[name].array.length;
-    }
-    merged.setAttribute(name, new Float32BufferAttribute(out, itemSize));
-  }
-  const idx = new Uint32Array(totalIndices);
-  let iOff = 0, vOff = 0;
-  for (const g of geos) {
-    const count = g.attributes.position.count;
-    if (g.index) {
-      const src = g.index.array;
-      for (let i = 0; i < src.length; i++) idx[iOff++] = src[i] + vOff;
-    } else {
-      for (let i = 0; i < count; i++) idx[iOff++] = i + vOff;
-    }
-    vOff += count;
-  }
-  merged.setIndex(new BufferAttribute(idx, 1));
-  return merged;
+  translate() { return this; }
+  rotateX() { return this; }
 }
+class IndirectStorageBufferAttribute extends BufferAttribute {
+  constructor(count, itemSize) { super(new Uint32Array(count * itemSize), itemSize); }
+  clearUpdateRanges() {}
+  addUpdateRange() {}
+}
+
+// The real models & motion
+const peopleSource = readFileSync(join(__dirname, '../js/people-data.js'), 'utf8');
+const { parsePeople } = loadModule(`${/function parsePeople\([^]*?\n}/.exec(peopleSource)[0]}\nexport { parsePeople };`, { globals: { TextDecoder } });
+const PEOPLE = parsePeople(new Uint8Array(gunzipSync(readFileSync(join(__dirname, '../js/people.bin.gz')))));
 
 const ragdollModule = loadModule(readFileSync(join(__dirname, '../js/ragdoll.js'), 'utf8'));
 const pedestriansModule = loadModule(pedestriansSource, {
@@ -245,15 +238,25 @@ const pedestriansModule = loadModule(pedestriansSource, {
     './ragdoll.js': ragdollModule,
     './random.js': random,
     './tsl-materials.js': { withPreviousPosition: (position) => position },
-    'three/webgpu': { Vector3, Quaternion, Matrix4, BufferAttribute, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Mesh },
-    'three/tsl': tslStub,
-    'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries }
+    './people-data.js': { PEOPLE, PEOPLE_TEXTURE: {} },
+    'three/webgpu': { Vector3, Quaternion, Matrix4, BufferAttribute, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Mesh,
+      BoxGeometry, CylinderGeometry: BoxGeometry, IndirectStorageBufferAttribute },
+    'three/tsl': tslStub
   }
 });
-const { PERSON_BONES, PersonCrowd, PersonRig, buildPersonGeometry } = pedestriansModule;
-const STRIDE = 34; // 15 bones x 2 vec4s, 3 appearance vec4s, the info vec4
+const { PERSON_BONES, PersonCrowd, PersonRig } = pedestriansModule;
 
-test('PersonCrowd keeps 1 warm-up instance for 2 updates, then hides empty LODs', () => {
+const shown = (crowd) => Array.from(crowd.meshes, (m) => m.visible);
+// What a level's indirect draws draw: [model, the people it is drawn for]
+function drawn(lod) {
+  const { indirect, indirectOffset } = lod.mesh.geometry, list = lod.order.value.array;
+  return Array.from(indirectOffset, (o) => {
+    const model = o / 20, count = indirect.array[model * 5 + 1];
+    return [model, Array.from(list.subarray(list[model], list[model] + count))];
+  });
+}
+
+test('PersonCrowd draws one empty person for 2 warm-up updates, then hides empty LODs', () => {
   const crowd = new PersonCrowd(8, { farDistance: 34 });
   const rig = new PersonRig({ seed: 2.5 });
   rig.reset(0, 0, 0, () => 0, null);
@@ -261,41 +264,70 @@ test('PersonCrowd keeps 1 warm-up instance for 2 updates, then hides empty LODs'
   for (const frame of [1, 2]) {
     crowd.begin();
     crowd.end();
-    assert.equal(crowd.meshes[0].visible, true, `warm-up frame ${frame} near visible`);
-    assert.equal(crowd.meshes[0].count, 1);
-    assert.equal(crowd.meshes[1].visible, true, `warm-up frame ${frame} far visible`);
-    assert.equal(crowd.meshes[1].count, 1);
+    assert.deepEqual(shown(crowd), [true, true, true], `warm-up frame ${frame}`);
+    for (const lod of crowd.lods) assert.deepEqual(drawn(lod), [[0, [0]]]);
   }
-
   crowd.begin();
   crowd.end();
-  assert.equal(crowd.meshes[0].visible, false);
-  assert.equal(crowd.meshes[0].count, 0);
-  assert.equal(crowd.meshes[1].visible, false);
-  assert.equal(crowd.meshes[1].count, 0);
+  assert.deepEqual(shown(crowd), [false, false, false]);
 
-  crowd.begin();
-  crowd.add(rig, 12);
-  crowd.end();
-  assert.equal(crowd.meshes[0].visible, true);
-  assert.equal(crowd.meshes[0].count, 1);
-  assert.equal(crowd.meshes[1].visible, false);
-  assert.equal(crowd.meshes[1].count, 0);
+  for (const [distance, level] of [[5, 0], [20, 1], [60, 2]]) {
+    crowd.begin();
+    crowd.add(rig, distance);
+    crowd.end();
+    assert.deepEqual(shown(crowd), [0, 1, 2].map((l) => l === level), `someone ${distance} m away`);
+    assert.deepEqual(drawn(crowd.lods[level]), [[rig.who, [0]]]);
+  }
 });
 
-test('buildPersonGeometry assigns constant partId across every triangle so flat/interpolated part varyings never bleed', () => {
-  for (const detail of [1, 0]) {
-    const geo = buildPersonGeometry(detail);
-    const skin = geo.getAttribute('skin').array;
-    const idx = geo.getIndex().array;
-    for (let i = 0; i < idx.length; i += 3) {
-      const p0 = skin[idx[i] * 4 + 3];
-      const p1 = skin[idx[i + 1] * 4 + 3];
-      const p2 = skin[idx[i + 2] * 4 + 3];
-      assert.equal(p0, p1);
-      assert.equal(p1, p2);
-    }
+test('PersonCrowd draws each model once for all the people who look like it, and what they hold', () => {
+  const crowd = new PersonCrowd(40);
+  const rigs = Array.from({ length: 40 }, (_, i) => new PersonRig({ seed: i * 1.7, female: i % 2 === 1, extras: true }));
+  crowd.begin();
+  for (const rig of rigs) crowd.add(rig, 20);
+  crowd.end();
+  const draws = drawn(crowd.lods[1]);
+  const people = draws.filter(([model]) => model < PEOPLE.people.length), props = draws.filter(([model]) => model >= PEOPLE.people.length);
+  for (const [model, list] of people) for (const i of list) assert.equal(rigs[i].who, model);
+  assert.deepEqual(people.flatMap(([, list]) => list).sort((a, b) => a - b), rigs.map((_, i) => i), 'everybody once');
+  assert.deepEqual(props.flatMap(([, list]) => list), rigs.flatMap((r, i) => (r.holding ? [i] : [])), 'a cup for whoever has one');
+});
+
+test('people data: every model has its levels of detail, on bones that exist, and stands on the ground', () => {
+  assert.equal(PEOPLE.bones.join(), Object.keys(PERSON_BONES).join(), 'made for this skeleton');
+  assert.ok(PEOPLE.people.some((p) => p.female) && PEOPLE.people.some((p) => !p.female));
+  const budget = [8000, 2900, 950]; // triangles
+  PEOPLE.levels.forEach((level, l) => {
+    PEOPLE.people.forEach(({ name }, who) => {
+      const [start, count] = level.ranges[who];
+      assert.ok(count > 0 && count / 3 <= budget[l], `${name} has ${count / 3} triangles at level ${l}`);
+      let low = Infinity, high = -Infinity;
+      for (let i = start; i < start + count; i++) {
+        const v = level.index[i], y = level.position[v * 4 + 1] / 32767 * 2;
+        if (level.skin[v * 4 + 3] !== who || level.skin[v * 4] >= PEOPLE.bones.length || level.skin[v * 4 + 1] >= PEOPLE.bones.length) assert.fail(`${name}: vertex ${v}`);
+        low = Math.min(low, y);
+        high = Math.max(high, y);
+      }
+      assert.ok(Math.abs(low) < 0.02 && high > 1.7 && high < 1.95, `${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m at level ${l}`);
+    });
+  });
+});
+
+test('PersonRig swings its arms against its legs as it walks, by the captured motion', () => {
+  const rig = new PersonRig({ seed: 1 });
+  rig.reset(0, 0, 0, () => 0);
+  let z = 0, sum = 0, widest = 0;
+  for (let f = 0; f < 240; f++) {
+    z += 1.4 / 60;
+    rig.update(1 / 60, 0, z, 0, () => 0);
+    if (f < 90) continue;
+    const at = (bone) => boneWorldPos(rig, PERSON_BONES[bone]).z;
+    const arms = at('HAND_L') - at('HAND_R'), legs = at('FOOT_L') - at('FOOT_R');
+    sum += arms * legs;
+    widest = Math.max(widest, Math.abs(arms));
   }
+  assert.ok(sum < 0, 'the left hand goes forward with the right foot');
+  assert.ok(widest > 0.2 && widest < 0.9, `hands swing ${widest.toFixed(2)} m apart`);
 });
 
 test('renderPed skips hidden rig updates beyond 50m while preserving <=50m footstep audio gait', () => {
@@ -460,7 +492,7 @@ function legKneeBendDeg(rig, legIndex) {
 test('PersonRig walk and full-speed run keep smooth kneecushion, bounded swing stride, and springy flight', () => {
   const dt = 1 / 60;
   for (const speed of [1.45, 3.5, 8.2]) {
-    const rig = new PersonRig({ seed: 4.2, scale: 1.0, girth: 1.02, hair: 0.18, armSwing: 1.0 });
+    const rig = new PersonRig({ seed: 4.2, scale: 1.0 });
     let z = 0;
     rig.reset(0, 0, 0, () => 0);
     let minPelvisY = Infinity, maxPelvisY = -Infinity;
@@ -691,7 +723,7 @@ test('PersonRig jump prepares with countermovement, evolves continuously across 
 });
 
 test('PersonRig full-speed sprint stays vertically smooth even under uneven browser frame times', () => {
-  const rig = new PersonRig({ seed: 4.2, scale: 1.0, girth: 1.02, hair: 0.18, armSwing: 1.0 });
+  const rig = new PersonRig({ seed: 4.2, scale: 1.0 });
   const dtSeq = [0.0142, 0.0189, 0.0155, 0.0208, 0.0138, 0.0174, 0.0166];
   let z = 0;
   rig.reset(0, 0, 0, () => 0);
@@ -789,7 +821,7 @@ test('PersonRig running uses spring-mass vertical phase, shin-aligned swing feet
 // Points around each bone (its joint and 6 cm off it each way), in world space as posed
 function bonePoints(rig) {
   const out = [];
-  for (let b = 0; b < 15; b++) {
+  for (let b = 0; b < rig.bind.length; b++) {
     for (const [dx, dy, dz] of [[0, 0, 0], [0.06, 0, 0], [0, 0.06, 0], [0, 0, 0.06]]) {
       out.push(boneWorldPos(rig, b, rig.bind[b].clone().add(new Vector3(dx, dy, dz))));
     }
@@ -800,7 +832,7 @@ function bonePoints(rig) {
 test('PersonRig gives a ragdoll its joints and takes the bones back from them', () => {
   const dt = 1 / 60;
   for (const female of [false, true]) {
-    const rig = new PersonRig({ seed: 3.1, scale: female ? 0.95 : 1.04, female, girth: 1.05 });
+    const rig = new PersonRig({ seed: 3.1, scale: female ? 0.95 : 1.04, female });
     rig.reset(2, 5, 0.7, () => 0.22);
     let z = 5;
     for (let f = 0; f < 50; f++) {
@@ -825,7 +857,7 @@ test('PersonRig bind-pose ragdoll points rebuild the bind pose exactly', () => {
   const rig = new PersonRig({ seed: 1, scale: 1 });
   const points = rig.ragdollBind(new Float64Array(17 * 3));
   rig.fromRagdoll(points);
-  for (let b = 0; b < 15; b++) {
+  for (let b = 0; b < rig.bind.length; b++) {
     const o = b * 8;
     const angle = 2 * Math.acos(Math.min(1, Math.abs(rig.pose[o + 3])));
     assert.ok(angle < 1e-3, `bone ${b} unrotated (${(angle * 180 / Math.PI).toFixed(2)}°)`);

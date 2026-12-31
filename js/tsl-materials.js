@@ -3870,5 +3870,6 @@ export {
   createGodRayMaterial,
   createContactShadowMaterial,
   createCarFlareMaterial,
-  withPreviousPosition
+  withPreviousPosition,
+  bumpNormal
 };
