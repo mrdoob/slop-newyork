@@ -8,7 +8,7 @@ import {
 } from './city-config.js';
 import { parkGroundHeight } from './park-ground.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
-import { BODY_SPECS, buildCarGeometry, buildCarGlassGeometry, buildCarWheelGeometry, createCarMaterial, createCarGlassMaterial } from './cars.js';
+import { BODY_SPECS, buildCarBodyGeometry, buildCarGlassGeometry, buildCarWheelGeometry, createCarMaterial, createCarGlassMaterial } from './cars.js';
 import {
   STEERING,
   buildBicycleFrameGeometry,
@@ -525,9 +525,9 @@ class ThirdPersonControllerManager {
     const taxiMat = createCarMaterial({ player: { name: 'taxi', paint: 0xffbe14 } });
 
     // 1. The body & cabin, and their glass; nobody at the wheel, for the view from behind it
-    const body = new THREE.Mesh(buildCarGeometry('taxi', 0, { wheels: false, driver: false }), taxiMat);
+    const body = new THREE.Mesh(buildCarBodyGeometry('taxi', 0), taxiMat);
     body.castShadow = body.receiveShadow = true;
-    const glass = new THREE.Mesh(buildCarGlassGeometry('taxi', 0, { driver: false }), createCarGlassMaterial({ player: true }));
+    const glass = new THREE.Mesh(buildCarGlassGeometry('taxi', 0), createCarGlassMaterial({ player: true }));
     glass.renderOrder = 1;
     chassisPivot.add(body, glass);
     const carState = taxiMat.userData.carState; // brake, reverse & turn lights (see updateCar)

@@ -16,7 +16,7 @@ function regionsOf(s, level) {
   const bar = grille.dark ? GLOSS : CHROME;
   const r = {
     0: { m: PAINT }, under: { m: UNDER }, bumperF: { m: PAINT }, bumperR: { m: PAINT }, hood: { m: PAINT }, lid: { m: PAINT }, lid2: { m: PAINT }, fuel: { m: PAINT },
-    gap: { m: GAP, sink: level ? 0 : 0.007 },
+    gap: { m: body.SEAM, sink: level ? 0 : 0.007 },
     frame: { m: GLOSS, sink: 0.002 * deep }, frit: { m: GLOSS, sink: 0.004 * deep }, frit2: { m: GLOSS, sink: 0.004 * deep },
     arch: { open: 0.035, m: UNDER, wall: PAINT }, arch2: { open: 0.035, m: UNDER, wall: PAINT },
     clad: { m: PLASTIC }, bumper: { m: s.chrome ? CHROME : PLASTIC },
@@ -30,7 +30,7 @@ function regionsOf(s, level) {
   };
   for (let i = 0; i < 4; i++) {
     r[`door${i}`] = { m: PAINT };
-    for (const name of [`side${i}`, 'front', 'back']) r[name] = clear ? { open: 0.036, m: GLOSS } : { m: DARK_GLASS };
+    for (const name of [`side${i}`, 'front', 'back']) r[name] = clear ? { open: 0.036, m: body.RUBBER } : { m: DARK_GLASS };
   }
   if (clear && s.blindFrom) for (let i = s.blindFrom; i < 4; i++) r[`side${i}`] = { m: PAINT };
   return r;
@@ -39,7 +39,8 @@ function regionsOf(s, level) {
 const GLASS = { tint: [0, 0, 0, 0], finish: [0.03, 0, 0, 1] };
 const PRIVACY = { tint: [0, 0, 0, 1], finish: [0.03, 0, 0, 1] };
 
-const _cache = new Map();
+const _cache = new Map(), _skins = new Map();
+const remember = (key, make) => { if (!_skins.has(key)) _skins.set(key, make()); return _skins.get(key); };
 BODY_SPECS.bus = BUS_SPEC;
 
 /** { body, glass, wheel }: Builders. wheel: the left one, about its hub. `driver`: with someone at the wheel */
@@ -53,12 +54,14 @@ function modelCar(kind, level, { driver = true } = {}) {
   }
   const s = BODY_SPECS[kind], f = body.bodyShape(s);
   const b = new Builder(), glass = new Builder(), wheel = new Builder();
-  const { skin } = body.cutSkin(s, f, level);
+  const skin = remember(`${s.skin}${level}`, () => body.cutSkin(s, f, level).skin);
   b.surface(skin, regionsOf(s, level));
   if (level < 2) {
     // The lining: the skin again, coarser, from inside
+    const c = s.cabin;
+    const lining = remember(`${s.skin}lining`, () => {
     const { skin: lining } = body.cutSkin(s, f, 1, true);
-    const c = s.cabin, keep = [[], []];
+    const keep = [[], []];
     lining.R.forEach((region, i) => {
       const z = [0, 1, 2].reduce((a, k) => a + lining.P[lining.T[i * 3 + k] * 3 + 2] / 3, 0);
       const y = [0, 1, 2].reduce((a, k) => a + lining.P[lining.T[i * 3 + k] * 3 + 1] / 3, 0);
@@ -67,6 +70,8 @@ function modelCar(kind, level, { driver = true } = {}) {
       keep[0].push(...lining.T.slice(i * 3, i * 3 + 3)); keep[1].push(region);
     });
     [lining.T, lining.R] = keep;
+    return lining;
+    });
     const m = (x, y, z) => (y > f.edge(clamp(z, c.deck, c.cowl)) + 0.05 ? LINING : TRIM);
     b.surface(lining, { 0: { m, sink: 0.035, noWall: true } }, { inside: true });
     glass.surface(skin, {
@@ -95,4 +100,44 @@ function modelCar(kind, level, { driver = true } = {}) {
   return made;
 }
 
-export { modelCar, BODY_SPECS };
+/** Arrays of the builders of [builder, { wheel, x, y, z, turned }] parts, packed: 28 bytes a vertex */
+function packParts(parts) {
+  const count = parts.reduce((n, [b]) => n + b.position.length / 3, 0);
+  const position = new Float32Array(count * 3), normal = new Int8Array(count * 4), tint = new Uint8Array(count * 4), finish = new Uint8Array(count * 4), uv = new Uint16Array(count * 2);
+  const index = new (count > 65535 ? Uint32Array : Uint16Array)(parts.reduce((n, [b]) => n + b.index.length, 0));
+  let v = 0, i = 0;
+  for (const [b, { wheel = 0, x = 0, y = 0, z = 0, turned = false } = {}] of parts) {
+    const flip = turned ? -1 : 1; // (a half turn about the vertical: the right wheels)
+    for (const k of b.index) index[i++] = k + v;
+    for (let k = 0; k < b.position.length / 3; k++, v++) {
+      position[v * 3] = b.position[k * 3] * flip + x;
+      position[v * 3 + 1] = b.position[k * 3 + 1] + y;
+      position[v * 3 + 2] = b.position[k * 3 + 2] * flip + z;
+      normal[v * 4] = Math.round(b.normal[k * 3] * 127 * flip);
+      normal[v * 4 + 1] = Math.round(b.normal[k * 3 + 1] * 127);
+      normal[v * 4 + 2] = Math.round(b.normal[k * 3 + 2] * 127 * flip);
+      normal[v * 4 + 3] = wheel * 127;
+      for (let e = 0; e < 3; e++) tint[v * 4 + e] = Math.round(Math.sqrt(b.tint[k * 4 + e]) * 255); // (squared in the shader: finer steps in the dark)
+      tint[v * 4 + 3] = Math.round(b.tint[k * 4 + 3] * 255);
+      for (let e = 0; e < 4; e++) finish[v * 4 + e] = Math.round(b.finish[k * 4 + e] * 255);
+      uv[v * 2] = b.uv[k * 2] * 65535;
+      uv[v * 2 + 1] = b.uv[k * 2 + 1] * 65535;
+    }
+  }
+  return { position, normal, tint, finish, uv, index };
+}
+
+/** The arrays of a car's geometry. part: 'whole' (with wheels & driver), 'body' (without), 'glass', or a 'left' or 'right' wheel */
+function carArrays(kind, level, part) {
+  const { body, glass, wheel, spec } = modelCar(kind, level, { driver: part !== 'body' });
+  if (part === 'glass') return glass && packParts([[glass]]);
+  if (part === 'body') return packParts([[body]]);
+  if (part !== 'whole') return packParts([[wheel, { turned: part === 'right' }]]);
+  const parts = [[body]];
+  for (const side of [1, -1]) {
+    for (const end of [1, -1]) parts.push([wheel, { turned: side < 0, x: side * spec.wheelX, y: spec.wheelRadius, z: end * spec.wheelZ, wheel: end }]);
+  }
+  return packParts(parts);
+}
+
+export { modelCar, carArrays, packParts, BODY_SPECS };

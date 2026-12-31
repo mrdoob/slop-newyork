@@ -11,6 +11,7 @@ const { abs, cos, exp, hypot, max, min, sin, sqrt } = Math;
 
 const PAINT = stuff(0xffffff, 0.075, { paint: 1, metal: 0.004 });
 const GAP = stuff(0x050506, 0.9);
+const SEAM = stuff(0x050506, 0.4, { glow: GLOW.SEAM });
 const PLASTIC = stuff(0x17181a, 0.62);
 const UNDER = stuff(0x0a0a0b, 0.95);
 const RUBBER = stuff(0x0b0b0c, 0.75);
@@ -59,13 +60,11 @@ function bodyShape(s) {
     let side = w;
     if (below > 0) side -= s.tuck * min(below, 1.4) ** 2.2 + (s.hollow ?? 0.009) * exp(-(((below - 0.62) / 0.2) ** 2));
     else side -= tu * min(above, 1.5) ** 1.6 + crease * ease(0, 0.12, above);
-    for (const wz of [s.wheelZ, -s.wheelZ]) {
-      const r = hypot(y - s.wheelRadius, z - wz) - archR;
-      if (r < 0.12) side += s.archFlare * (1 - ease(0.02, 0.12, r)) * (1 - ease(0.5, 1, above));
-    }
+    const r = hypot(y - s.wheelRadius, abs(z) - s.wheelZ) - archR;
+    if (r < 0.12) side += s.archFlare * (1 - ease(0.02, 0.12, r)) * (1 - ease(0.5, 1, above));
     const u = x / w;
-    const front = z - (s.zFront - noseRake(y) - s.noseRake.plan * u * u);
-    const back = s.zRear + tailRake(y) + s.tailRake.plan * u * u - z;
+    const front = z < 0 ? -9 : z - (s.zFront - noseRake(y) - s.noseRake.plan * u * u);
+    const back = z > 0 ? -9 : s.zRear + tailRake(y) + s.tailRake.plan * u * u - z;
     let d = blend(blend(x - side, front, cornerF), back, cornerR);
     d = blend(d, y - ed - cr * (1 - u * u), z > c.cowl ? hoodR : s.deckRound ?? 0.035);
     d = blend(d, si - y, 0.05);
@@ -141,10 +140,13 @@ function cutter(shell) {
   };
 }
 
-/** A car's skin, cut into regions */
-function cutSkin(s, f, level, glassOnly = false) {
-  const q = DETAIL[level], c = s.cabin;
-  const shell = new Surface(f);
+const _shells = new Map();
+
+/** A car's whole skin, at the detail of a level */
+function wholeSkin(s, f, level) {
+  const key = `${s.skin}${level}`;
+  if (_shells.has(key)) return _shells.get(key).copy();
+  const q = DETAIL[level], shell = new Surface(f);
   const mid = s.spine ?? (f.sill(0) + f.edge(0)) / 2;
   const zf = s.zFront - 0.5, zr = s.zRear + 0.45, fan = 0.2;
   shell.sheet(q.nu, q.nv, (u, v) => {
@@ -154,6 +156,13 @@ function cutSkin(s, f, level, glassOnly = false) {
     return [0, mid, z, u === 0 || u === 1 ? 0 : cos(a) * co, sin(a) * co, sin(p)];
   }).weld();
   shell.refine(() => 9, q.rounds, { bend: q.bend, least: q.least });
+  _shells.set(key, shell);
+  return shell.copy();
+}
+
+/** A car's skin, cut into regions. `lining`: only the windows, as seen from inside */
+function cutSkin(s, f, level, lining = false) {
+  const q = DETAIL[level], c = s.cabin, shell = wholeSkin(s, f, level);
   const skin = cutter(shell);
 
   const { outline } = sideGlass(s, f);
@@ -171,26 +180,23 @@ function cutSkin(s, f, level, glassOnly = false) {
   };
   if (q.cut) for (const g of Object.values(G)) skin.fine(g, q.cut);
   const seal = level < 2 ? 0.014 : 0;
-  if (glassOnly) {
-    skin.cut((x, y, z) => G.side(x, y, z) - 0.004, 'side');
-    skin.cut((x, y, z) => G.front(x, y, z) - 0.004, 'front', [0]);
-    skin.cut((x, y, z) => G.back(x, y, z) - 0.004, 'back', [0]);
-    return { skin: skin.make() };
-  }
 
   // Windows, in their black surrounds, with the pillars between them
-  skin.cut(G.side, 'frame');
-  skin.cut(G.front, 'frit', [0]);
-  if (!s.noBackGlass) skin.cut(G.back, 'frit2', [0]);
+  if (!lining) {
+    skin.cut(G.side, 'frame');
+    skin.cut(G.front, 'frit', [0]);
+    if (!s.noBackGlass) skin.cut(G.back, 'frit2', [0]);
+  }
   if (level < 3) {
     const stops = [9, ...c.pillars, -9];
     for (let i = 0; i + 1 < stops.length; i++) {
       const a = stops[i] - 0.045, b = stops[i + 1] + 0.045;
-      skin.cut((x, y, z) => max(dlo(z, y) + seal, z - a, b - z), `side${i}`, ['frame']);
+      skin.cut((x, y, z) => max(x < 0.3 ? 1 : dlo(z, y) + seal, z - a, b - z), `side${i}`, [lining ? 0 : 'frame']);
     }
-    skin.cut((x, y, z) => G.front(x, y, z) + seal * 1.6, 'front', ['frit']);
-    skin.cut((x, y, z) => G.back(x, y, z) + seal * 1.6, 'back', ['frit2']);
+    skin.cut((x, y, z) => G.front(x, y, z) + seal * 1.6, 'front', [lining ? 0 : 'frit']);
+    skin.cut((x, y, z) => G.back(x, y, z) + seal * 1.6, 'back', [lining ? 0 : 'frit2']);
   }
+  if (lining) return { skin: skin.make() };
 
   // Wheel arches
   for (const [name, wz] of [['arch', s.wheelZ], ['arch2', -s.wheelZ]]) {
@@ -341,5 +347,5 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 
 export {
   bodyShape, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
-  PAINT, GAP, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, RUN, AMBER, TAIL, TAIL_BAR, BRAKE, REVERSE, lamp, Builder
+  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, RUN, AMBER, TAIL, TAIL_BAR, BRAKE, REVERSE, lamp, Builder
 };

@@ -16,7 +16,7 @@ import {
 } from './vehicle-lights.js';
 import { minStdRandom } from './random.js';
 import { flagRange } from './batching.js';
-import { BODY_SPECS, CarFleet, buildCarGeometry } from './cars.js';
+import { BODY_SPECS, CarFleet, buildCarBodyGeometry } from './cars.js';
 
 // Cars and buses follow the road graph, obey signals, yield at crossings and react to collisions.
 // Vehicles replenish around the player; pedestrian-system.js manages the nearby walking population.
@@ -305,7 +305,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     if (!shapes[kind]) {
       const spec = BODY_SPECS[kind];
       const tyre = kind === 'bus' ? 0.16 : 0.12;
-      shapes[kind] = vehicleShape(buildCarGeometry(kind, 3, { wheels: false }), {
+      shapes[kind] = vehicleShape(buildCarBodyGeometry(kind, 3), {
         wheels: [[spec.wheelX, spec.wheelZ, spec.wheelRadius, tyre], [spec.wheelX, -spec.wheelZ, spec.wheelRadius, tyre]]
       });
     }

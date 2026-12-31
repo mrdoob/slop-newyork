@@ -1,6 +1,6 @@
 import { GLOW, Builder, Surface, blend, clamp, lerp, shape, stuff } from './modelling.js';
 import { DECALS } from './car-decals.js';
-import { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, HEAD, RUN, AMBER, TAIL_BAR, BRAKE, REVERSE, cutter, lamp } from './car-body.js';
+import { PAINT, GAP, SEAM, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, HEAD, RUN, AMBER, TAIL_BAR, BRAKE, REVERSE, cutter, lamp } from './car-body.js';
 import { buildWheel, addWells, addPlate, addPerson, addSteeringWheel, tilt } from './car-parts.js';
 
 // The city's bus: a 40 ft low-floor New Flyer Xcelsior in the MTA's blue & gold, made as the cars are (car-body.js). Its right
@@ -77,7 +77,7 @@ function cutSide(f, side, level) {
       const mid = (a + b) / 2;
       region(onSide(box(a, b, 0.4, 2.56, 0.04)), 'door', [0, 'band']);
       if (level < 3) for (const [p, r] of [[a, mid], [mid, b]]) skin.cut(onSide(box(p + 0.05, r - 0.05, 0.52, 2.42, 0.05)), 'pane', ['door']);
-      if (level < 2) skin.cut(onSide((z) => abs(z - mid) - 0.006), 'gap', ['door']);
+      if (level < 2) skin.cut(onSide((z) => abs(z - mid) - 0.006), 'slit', ['door']);
     }
   }
   for (const wz of [s.wheelZ, -s.wheelZ]) region((x, y, z) => (x < 0.6 ? 1 : Math.hypot(y - s.wheelRadius, z - wz) - f.archR), wz > 0 ? 'arch' : 'arch2');
@@ -116,7 +116,7 @@ const REGIONS = (level) => {
   const deep = level === 0 ? 1 : 0, clear = level < 2;
   const pane = clear ? { open: 0.05, m: GLOSS } : { m: LIT_GLASS };
   return {
-    0: { m: (x, y, z, n) => (n[1] < -0.6 ? UNDER : PAINT) }, body: { m: PAINT }, gold: { m: GOLD }, sky: { m: SKY }, gap: { m: GAP },
+    0: { m: (x, y, z, n) => (n[1] < -0.6 ? UNDER : PAINT) }, body: { m: PAINT }, gold: { m: GOLD }, sky: { m: SKY }, gap: { m: SEAM }, slit: { m: GAP },
     band: { m: GLOSS }, mask: { m: GLOSS }, front: pane, pane, door: { m: GLOSS, sink: 0.02 * deep },
     arch: { open: 0.05, m: PAINT }, arch2: { open: 0.05, m: PAINT }, bumper: { m: PLASTIC },
     head: { m: level ? HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC }, louvre: { m: GAP, sink: 0.05 * deep }, slat: { m: PLASTIC, sink: 0.012 * deep },

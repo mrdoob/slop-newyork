@@ -27,7 +27,6 @@ const tilt = (b, mark, a, y, z) => {
 function buildWheel(b, R, { rim, width, spokes = 5, twin = false, wide = 0.05, dish = 0.03, finish = SATIN, steel = false, cap = false, dark: black = false }, level) {
   if (black) finish = stuff(0x1a1b1d, 0.45);
   const n = [36, 20, 12, 8][level], h = width / 2, wall = R - rim;
-  const at = (points) => points.map(([r, x]) => [r, x]);
   if (level === 3) {
     b.lathe([[0, h * 0.8], [rim, h * 0.8]], n, cap || steel ? finish : { ...finish, tint: finish.tint.map((v, i) => (i < 3 ? v * 0.55 : v)) });
     b.lathe([[rim, h * 0.8], [R, h * 0.8], [R, -h]], n, RUBBER);
@@ -38,7 +37,7 @@ function buildWheel(b, R, { rim, width, spokes = 5, twin = false, wide = 0.05, d
   if (level === 0) for (const x of [0.5, 0.17, -0.17, -0.5]) tyre.push([R, h * x + 0.012], [R - 0.008, h * x + 0.005], [R - 0.008, h * x - 0.005], [R, h * x - 0.012]);
   else tyre.push([R, h * 0.6], [R, -h * 0.6]);
   tyre.push([R - 0.006, -h * 0.82], [R - 0.022, -h * 0.95], [rim, -h * 0.9]);
-  b.lathe(at(tyre), n, RUBBER);
+  b.lathe(tyre, n, RUBBER);
   const face = h * 0.8;
   const dark = stuff(0x101113, 0.6);
   // The rim's lip & barrel, and the brake inside
@@ -111,12 +110,18 @@ function addSide(b, s, f, level) {
     const cx = x + 0.06 + 0.11 * mx;
     const m = b.mark();
     b.box([cx, y, z], [0.098 * mx, 0.062 * my, 0.05 * mz], s.mirrorDark ? PLASTIC : PAINT, 0.048, [4, 2, 1][level]);
+    // (its back flat, for the glass)
+    const flat = z - 0.018 * mz;
+    if (level < 2) b.move(m, ([px, py, pz], n) => [[px, py, max(pz, flat)], pz < flat ? [0, 0, -1] : n]);
     b.move(m, ([px, py, pz], n) => [[px, y + (py - y) * (1 - 0.25 * (px - cx) / (0.1 * mx) * 0.5), pz - 0.25 * (px - cx)], n]);
     if (level < 2) {
       b.tube([[x - 0.03, y - 0.075 * my, z + 0.02], [x + 0.04, y - 0.06 * my, z + 0.015], [cx - 0.04, y - 0.045 * my, z + 0.01]], [0.03, 0.012], 8, PLASTIC);
-      const g = [0.074 * mx, 0.042 * my], zb = z - 0.0505 * mz;
-      const p = (u, v) => [cx + u * g[0], y + v * g[1], zb - 0.25 * u * g[0] - 0.002];
-      b.quad([p(1, -1), p(-1, -1), p(-1, 1), p(1, 1)], stuff(0x9aa4ae, 0.03, { metal: 1 }));
+      const m = stuff(0x9aa4ae, 0.03, { metal: 1 }), rim = Array.from({ length: 24 }, (_, i) => {
+        const a = (i / 24) * PI * 2, k = (abs(cos(a)) ** 5 + abs(sin(a)) ** 5) ** -0.2;
+        return [cos(a) * k * 0.084 * mx, sin(a) * k * 0.05 * my];
+      });
+      const at = ([u, v]) => b.vertex(cx + u, y + v * (1 - 1.25 * u / mx), flat - 0.25 * u - 0.002, -0.24, 0, -0.97, m), middle = at([0, 0]), ids = rim.map(at);
+      ids.forEach((id, i) => b.index.push(middle, ids[(i + 1) % 24], id));
     }
   }
   if (level < 2) {
@@ -260,7 +265,7 @@ function addPerson(b, x, z, y, level, { shirt, skin, hair, drives = true, wheel 
   const k = level ? 1 : 2, n = level ? 8 : 14;
   const m = b.mark();
   b.box([x, y + 0.27, z + 0.13], [0.2, 0.28, 0.105], shirt, 0.1, k);
-  b.lathe([[0.06, 0.48], [0.05, 0.68]], n, skin, { at: [x, y, z + 0.12], axis: 'y', flip: true });
+  b.lathe([[0.056, 0.48], [0.046, 0.68]], n, skin, { at: [x, y, z + 0.12], axis: 'y', flip: true });
   tilt(b, m, -0.2, y, z + 0.13);
   const hy = y + 0.72, hz = z + 0.03, ball = (rx, ry, rz, cy, cz, mm, from = 0, to = PI) => b.grid(Array.from({ length: n / 2 + 1 }, (_, j) => Array.from({ length: n }, (_, i) => {
     const a = lerp(from, to, j / (n / 2)), g = (i / n) * PI * 2;

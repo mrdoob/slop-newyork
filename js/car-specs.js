@@ -415,6 +415,7 @@ for (const s of Object.values(BODY_SPECS)) {
   const middle = ({ inner: [u0, b0, t0], outer: [u1, b1, t1] }) => [Math.min((u0 + Math.min(u1, 1)) / 2, 0.8), (b0 + t0 + b1 + t1) / 4];
   s.headlight = middle(s.front.lamp);
   s.taillight = middle(s.rear.lamp);
+  s.skin = s.police ? 'suv' : s.name; // (kinds of the same shape share it)
 }
 
 export { BODY_SPECS };

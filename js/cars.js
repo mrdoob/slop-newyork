@@ -1,11 +1,11 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, attribute, clamp, cos, dot, float, lights, max, mix, normalLocal, normalView, positionViewDirection, pow, select, sign, sin,
+  Fn, abs, attribute, clamp, cos, dot, float, lights, max, mix, normalLocal, normalView, positionView, positionViewDirection, pow, select, sign, sin,
   smoothstep, step, texture, time, uniform, uv, varying, vec2, vec3
 } from 'three/tsl';
 import { cityUniforms, withPreviousPosition } from './tsl-materials.js';
 import { GLOW } from './modelling.js';
-import { modelCar, BODY_SPECS } from './car-models.js';
+import { carArrays, packParts, BODY_SPECS } from './car-models.js';
 import { SIZE, paintDecals } from './car-decals.js';
 
 // Cars, vans & pickups, drawn: the shapes that car-models.js makes at four levels of detail, one draw for all bodies & wheels
@@ -14,61 +14,53 @@ import { SIZE, paintDecals } from './car-decals.js';
 
 const LEVELS = 4;
 
-/** A geometry from the builders of [builder, { wheel, x, y, z, turned }] parts, packed: 28 bytes a vertex */
-function pack(parts) {
-  const count = parts.reduce((n, [b]) => n + b.position.length / 3, 0);
-  const position = new Float32Array(count * 3), normal = new Int8Array(count * 4), tint = new Uint8Array(count * 4), finish = new Uint8Array(count * 4), uvs = new Uint16Array(count * 2);
-  const index = new (count > 65535 ? Uint32Array : Uint16Array)(parts.reduce((n, [b]) => n + b.index.length, 0));
-  let v = 0, i = 0;
-  for (const [b, { wheel = 0, x = 0, y = 0, z = 0, turned = false } = {}] of parts) {
-    const flip = turned ? -1 : 1; // (a half turn about the vertical: the right wheels)
-    for (const k of b.index) index[i++] = k + v;
-    for (let k = 0; k < b.position.length / 3; k++, v++) {
-      position[v * 3] = b.position[k * 3] * flip + x;
-      position[v * 3 + 1] = b.position[k * 3 + 1] + y;
-      position[v * 3 + 2] = b.position[k * 3 + 2] * flip + z;
-      normal[v * 4] = Math.round(b.normal[k * 3] * 127 * flip);
-      normal[v * 4 + 1] = Math.round(b.normal[k * 3 + 1] * 127);
-      normal[v * 4 + 2] = Math.round(b.normal[k * 3 + 2] * 127 * flip);
-      normal[v * 4 + 3] = wheel * 127;
-      for (let e = 0; e < 3; e++) tint[v * 4 + e] = Math.round(Math.sqrt(b.tint[k * 4 + e]) * 255); // (squared in the shader: finer steps in the dark)
-      tint[v * 4 + 3] = Math.round(b.tint[k * 4 + 3] * 255);
-      for (let e = 0; e < 4; e++) finish[v * 4 + e] = Math.round(b.finish[k * 4 + e] * 255);
-      uvs[v * 2] = b.uv[k * 2] * 65535;
-      uvs[v * 2 + 1] = b.uv[k * 2 + 1] * 65535;
-    }
-  }
+/** A geometry of the arrays that packParts() makes */
+function geometryOf({ position, normal, tint, finish, uv, index }) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 4, true));
   geometry.setAttribute('tint', new THREE.BufferAttribute(tint, 4, true));
   geometry.setAttribute('finish', new THREE.BufferAttribute(finish, 4, true));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2, true));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   return geometry;
 }
 
-/** A car's body at a level of detail, with its wheels in place (normal.w: 1 on the front ones, -1 on the rear ones) unless told not to */
-function buildCarGeometry(kind, level, { wheels = true, driver = true } = {}) {
-  const { body, wheel, spec } = modelCar(kind, level, { driver });
-  const parts = [[body]];
-  if (wheels) {
-    for (const side of [1, -1]) {
-      for (const end of [1, -1]) parts.push([wheel, { turned: side < 0, x: side * spec.wheelX, y: spec.wheelRadius, z: end * spec.wheelZ, wheel: end }]);
-    }
-  }
-  return pack(parts);
-}
+const pack = (parts) => geometryOf(packParts(parts));
 
-function buildCarGlassGeometry(kind, level, options) {
-  const { glass } = modelCar(kind, level, options);
-  return glass && pack([[glass]]);
+// Modelling them all takes a second or two: workers do it while the city is built. What they haven't made is made on the spot.
+const _made = new Map();
+function modelCars() {
+  if (typeof Worker === 'undefined' || typeof document === 'undefined') return Promise.resolve();
+  const jobs = [['bus'], ['taxi'], ['suv', 'police'], ['pickup'], ['sedan'], ['minivan'], ['van']];
+  const count = Math.min(3, Math.max(1, (navigator.hardwareConcurrency ?? 4) - 1));
+  return Promise.all(Array.from({ length: count }, () => new Promise((done) => {
+    const worker = new Worker(new URL('./car-worker.js', import.meta.url), { type: 'module' });
+    const next = () => {
+      const job = jobs.shift();
+      if (job) return worker.postMessage(job);
+      worker.terminate();
+      done();
+    };
+    worker.onmessage = ({ data }) => { for (const [key, arrays] of data) _made.set(key, arrays); next(); };
+    worker.onerror = () => { worker.terminate(); done(); };
+    next();
+  })));
 }
+const carsModelled = modelCars();
 
+const build = (...what) => {
+  const arrays = _made.get(what.join()) ?? carArrays(...what);
+  return arrays && geometryOf(arrays);
+};
+
+/** A car's body at a level of detail, with its wheels in place (normal.w: 1 on the front ones, -1 on the rear ones) & its driver */
+const buildCarGeometry = (kind, level) => build(kind, level, 'whole');
+const buildCarGlassGeometry = (kind, level) => build(kind, level, 'glass');
+/** The body alone, for a car whose wheels & driver are meshes of their own */
+const buildCarBodyGeometry = (kind, level) => build(kind, level, 'body');
 /** One wheel about its hub: side 1 is the car's left */
-function buildCarWheelGeometry(kind, side) {
-  return pack([[modelCar(kind, 0).wheel, { turned: side < 0 }]]);
-}
+const buildCarWheelGeometry = (kind, side) => build(kind, 0, side > 0 ? 'left' : 'right');
 
 let _decals = null;
 function decalTexture() {
@@ -171,7 +163,9 @@ function createCarMaterial({ player = null } = {}) {
   const tint = attribute('tint', 'vec4');
   // (no paint is as white as 0xffffff)
   const coat = paint.mul(mix(float(0.8), float(0.62), smoothstep(0.35, 0.92, dot(paint, vec3(0.299, 0.587, 0.114)))));
-  const own = tint.xyz.mul(tint.xyz).mul(mix(vec3(1), coat, tint.w));
+  // (seams thinner than a pixel would be dashes: they fade away with the distance)
+  const seam = step(12.5, finish.z.mul(15)).mul(smoothstep(4, 14, positionView.z.negate()));
+  const own = mix(tint.xyz.mul(tint.xyz).mul(mix(vec3(1), coat, tint.w)), coat, seam);
   // Street dust, thickest along the sills
   const dust = smoothstep(0.75, 0.15, p.y).mul(0.75).add(0.08).mul(dirt).mul(tint.w.mul(0.5).add(0.5));
   // Every cab has its advertisement and every car its plate, told by its dirt
@@ -311,4 +305,4 @@ class CarFleet {
   }
 }
 
-export { BODY_SPECS, LEVELS, CarBatch, CarFleet, pack, buildCarGeometry, buildCarGlassGeometry, buildCarWheelGeometry, createCarMaterial, createCarGlassMaterial, decalTexture };
+export { BODY_SPECS, LEVELS, CarBatch, CarFleet, pack, carsModelled, buildCarGeometry, buildCarBodyGeometry, buildCarGlassGeometry, buildCarWheelGeometry, createCarMaterial, createCarGlassMaterial, decalTexture };

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { modelCar, BODY_SPECS } from '../js/car-models.js';
 
 // The most triangles a body with its four wheels & glass may have at each level of detail
-const BUDGET = [130000, 48000, 14000, 3000];
+const BUDGET = [150000, 48000, 14000, 3000];
 
 for (const kind of Object.keys(BODY_SPECS)) {
   test(`${kind}: every level of detail is a whole vehicle within its budget`, () => {

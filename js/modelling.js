@@ -30,7 +30,7 @@ function curve(points) {
 function blend(a, b, r) {
   if (a <= -r || b <= -r) return max(a, b);
   const u = (a + r) / r, v = (b + r) / r;
-  return r * ((u ** 2.4 + v ** 2.4) ** (1 / 2.4) - 1);
+  return r * ((u * u * sqrt(max(u, 0)) + v * v * sqrt(max(v, 0))) ** 0.4 - 1);
 }
 
 // ---- Outlines: signed distance (negative inside) to closed shapes in a plane ------------------------------------------
@@ -58,12 +58,13 @@ function rounded(points, radius = 0) {
 function polygonDistance(points) {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [x, y] of points) { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y); }
+  const p = new Float64Array(points.flatMap(([x, y]) => [x, y])), n = p.length;
   return (x, y) => {
     const far = max(x0 - x, x - x1, y0 - y, y - y1);
     if (far > 0.12) return far;
     let d = Infinity, inside = false;
-    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-      const [ax, ay] = points[j], [bx, by] = points[i];
+    for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+      const ax = p[j], ay = p[j + 1], bx = p[i], by = p[i + 1];
       const ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay;
       const t = clamp((wx * ex + wy * ey) / (ex * ex + ey * ey || 1), 0, 1);
       d = min(d, (wx - ex * t) ** 2 + (wy - ey * t) ** 2);
@@ -93,8 +94,10 @@ const shape = (points, radius) => polygonDistance(rounded(points, radius));
 
 /** The unit normal of f at a point */
 function gradient(f, x, y, z, out = [0, 0, 0]) {
+  // four corners of a cube
   const e = 1e-3;
-  const gx = f(x + e, y, z) - f(x - e, y, z), gy = f(x, y + e, z) - f(x, y - e, z), gz = f(x, y, z + e) - f(x, y, z - e);
+  const a = f(x + e, y + e, z + e), b = f(x - e, y - e, z + e), c = f(x + e, y - e, z - e), d = f(x - e, y + e, z - e);
+  const gx = a - b + c - d, gy = a - b - c + d, gz = a + b - c - d;
   const l = hypot(gx, gy, gz) || 1;
   out[0] = gx / l; out[1] = gy / l; out[2] = gz / l;
   return out;
@@ -106,6 +109,18 @@ class Surface {
     this.P = []; // positions, flat
     this.T = []; // triangles, flat
     this.R = []; // each triangle's region
+    this.N = []; // normals, as they are asked for
+  }
+
+  /** The surface's normal at vertex k */
+  normal(k) {
+    return (this.N[k] ??= gradient(this.f, this.P[k * 3], this.P[k * 3 + 1], this.P[k * 3 + 2]));
+  }
+
+  copy() {
+    const s = new Surface(this.f);
+    s.P = this.P.slice(); s.T = this.T.slice(); s.R = this.R.slice(); s.N = this.N;
+    return s;
   }
 
   /** Where a ray from inside leaves the shape */
@@ -167,7 +182,7 @@ class Surface {
       if (nx * g[0] + ny * g[1] + nz * g[2] >= 0) T.push(a, b, c); else T.push(a, c, b);
       R.push(this.R[t / 3]);
     }
-    this.P = P; this.T = T; this.R = R;
+    this.P = P; this.T = T; this.R = R; this.N = [];
     return this;
   }
 
@@ -198,8 +213,7 @@ class Surface {
    * `rounds` times over
    */
   refine(size, rounds = 4, { bend = 0, least = 0.01 } = {}) {
-    const normals = [], flat = cos(bend);
-    const normalOf = (k) => (normals[k] ??= gradient(this.f, this.P[k * 3], this.P[k * 3 + 1], this.P[k * 3 + 2], [0, 0, 0]));
+    const flat = cos(bend);
     const limit = new Map();
     for (let r = 0; r < rounds; r++) {
       const { P, T, R } = this;
@@ -211,7 +225,7 @@ class Surface {
           const d = hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
           l = d > size((P[a * 3] + P[b * 3]) / 2, (P[a * 3 + 1] + P[b * 3 + 1]) / 2, (P[a * 3 + 2] + P[b * 3 + 2]) / 2, d);
           if (!l && bend && d > least) {
-            const m = normalOf(a), n = normalOf(b);
+            const m = this.normal(a), n = this.normal(b);
             l = m[0] * n[0] + m[1] * n[1] + m[2] * n[2] < flat;
           }
           limit.set(key, l);
@@ -245,25 +259,29 @@ class Surface {
   /** Cuts the triangles of `within` (regions; all by default) along g = 0, and makes a region of what lies where g < 0 */
   cut(g, region, within = null) {
     const { P, T, R } = this;
-    const value = new Map(), cache = new Map();
+    const cache = new Map(), value = [];
     const at = (k) => {
-      let v = value.get(k);
+      let v = value[k];
       if (v === undefined) {
         v = g(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]);
-        if (abs(v) < 2e-4) v = 0;
-        value.set(k, v);
+        value[k] = v = abs(v) < 2e-4 ? 0 : v;
       }
       return v;
     };
-    const T2 = [], R2 = [];
     const cross = (a, b) => this.split(cache, a, b, at(a) / (at(a) - at(b)));
-    for (let t = 0; t < T.length; t += 3) {
-      let a = T[t], b = T[t + 1], c = T[t + 2];
+    const count = T.length;
+    for (let t = 0; t < count; t += 3) {
       const own = R[t / 3];
-      const put = (i, j, k, inside) => { T2.push(i, j, k); R2.push(inside ? region : own); };
-      if (own === null || (within && !within.includes(own))) { put(a, b, c, false); continue; }
-      const lo = min(at(a), at(b), at(c)), hi = max(at(a), at(b), at(c));
-      if (lo >= 0 || hi <= 0) { put(a, b, c, lo < 0); continue; }
+      if (own === null || (within && !within.includes(own))) continue;
+      let a = T[t], b = T[t + 1], c = T[t + 2], free = true;
+      const va = at(a), vb = at(b), vc = at(c);
+      if (va >= 0 && vb >= 0 && vc >= 0) continue;
+      if (va <= 0 && vb <= 0 && vc <= 0) { R[t / 3] = region; continue; }
+      // the first piece takes the triangle's place
+      const put = (i, j, k, inside) => {
+        if (free) { T[t] = i; T[t + 1] = j; T[t + 2] = k; R[t / 3] = inside ? region : own; free = false; }
+        else { T.push(i, j, k); R.push(inside ? region : own); }
+      };
       // turn it so that a is alone on its side, or on the line with b and c either side of it
       const s = (k) => Math.sign(at(k));
       while (!((s(a) === 0 && s(b) * s(c) < 0) || (s(a) !== 0 && s(b) !== s(a) && s(c) !== s(a)))) [a, b, c] = [b, c, a];
@@ -277,7 +295,6 @@ class Surface {
         if (n !== c) put(b, c, n, s(a) > 0);
       }
     }
-    this.T = T2; this.R = R2;
     return this;
   }
 }
@@ -297,7 +314,7 @@ function stuff(hex, rough, { metal = 0, paint = 0, glow = 0, power = 1 } = {}) {
 }
 
 /** What a lamp does. 0: nothing */
-const GLOW = { HEAD: 1, RUN: 2, TURN: 3, TAIL: 4, BRAKE: 5, REVERSE: 6, SIGN: 7, RED: 8, BLUE: 9, DASH: 10, WHITE: 11, LIT: 12 };
+const GLOW = { HEAD: 1, RUN: 2, TURN: 3, TAIL: 4, BRAKE: 5, REVERSE: 6, SIGN: 7, RED: 8, BLUE: 9, DASH: 10, WHITE: 11, LIT: 12, SEAM: 13 };
 
 class Builder {
   constructor() {
@@ -309,8 +326,9 @@ class Builder {
   vertex(x, y, z, nx, ny, nz, m, u = 0, v = 0) {
     this.position.push(x, y, z);
     this.normal.push(nx, ny, nz);
-    this.tint.push(...m.tint);
-    this.finish.push(...m.finish);
+    const { tint: t, finish: f } = m;
+    this.tint.push(t[0], t[1], t[2], t[3]);
+    this.finish.push(f[0], f[1], f[2], f[3]);
     this.uv.push(u, v);
     return this.position.length / 3 - 1;
   }
@@ -355,14 +373,9 @@ class Builder {
    * default), and, for openings (`open`), only those walls. m may be a function of (x, y, z, normal).
    */
   surface(s, regions, { inside = false } = {}) {
-    const { P, T, R, f } = s;
+    const { P, T, R } = s;
     const from = this.mark(), side = inside ? -1 : 1;
-    const normals = new Map();
-    const normalOf = (k) => {
-      let n = normals.get(k);
-      if (!n) normals.set(k, (n = gradient(f, P[k * 3], P[k * 3 + 1], P[k * 3 + 2], [0, 0, 0])));
-      return n;
-    };
+    const normalOf = (k) => s.normal(k);
     const made = new Map();
     const put = (k, name, r) => {
       let ids = made.get(name);
@@ -381,12 +394,19 @@ class Builder {
       if (!r) return 0;
       return r.open || !r.sink ? r.open || 0 : typeof r.sink === 'function' ? r.sink(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]) : r.sink;
     };
+    // Which vertices lie between two regions: only edges between two of those can have a wall
+    const first = [], between = [];
+    for (let t = 0; t < T.length; t++) {
+      const k = T[t], name = R[(t / 3) | 0];
+      if (first[k] === undefined) first[k] = name; else if (first[k] !== name) between[k] = true;
+    }
     const edges = new Map();
     for (let t = 0; t < T.length; t += 3) {
       const name = R[t / 3], r = regions[name];
       if (r && !r.open) this.index.push(put(T[t], name, r), put(T[t + 1], name, r), put(T[t + 2], name, r));
       for (let e = 0; e < 3; e++) {
         const a = T[t + e], b = T[t + ((e + 1) % 3)];
+        if (!between[a] || !between[b]) continue;
         const key = a < b ? a * 1e6 + b : b * 1e6 + a;
         const other = edges.get(key);
         if (other === undefined) edges.set(key, [name, a, b]);
