@@ -159,11 +159,19 @@ class CityAudioSources {
     item.seed = rig.seed;
     item.phase = rig.phase;
     item.player = player;
-    item.soft = player && this.snapshot.park > 0 && !['road', 'path', 'plaza', 'court', 'rock'].some((c) => coverDistance(c, x, z) > 0); // Central Park's lawns & woods
     item.conversation = player ? null : id.conversation || null;
     const left = rig.feet[0], right = rig.feet[1];
     item.leftX = left.px; item.leftY = left.py; item.leftZ = left.pz;
     item.rightX = right.px; item.rightY = right.py; item.rightZ = right.pz;
+  }
+
+  // What is underfoot: Central Park's lawns & woods give way, streets are asphalt
+  ground(x, z) {
+    if (this.snapshot.park > 0) {
+      if (['road', 'path'].some((c) => coverDistance(c, x, z) > 0)) return 'asphalt';
+      return ['plaza', 'court', 'rock'].some((c) => coverDistance(c, x, z) > 0) ? 'concrete' : 'grass';
+    }
+    return this.controllers.isPointOnSidewalk?.(x, z) === false ? 'asphalt' : 'concrete';
   }
 
   streetVehicles(vehicles, elapsed, seedOffset) {

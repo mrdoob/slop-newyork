@@ -1,6 +1,7 @@
 // Touch input stays separate from the keyboard, so releasing a finger never releases a held key.
 const DEAD_ZONE = 0.15;
 const MAX_RADIUS = 44;
+const SPRINT_REACH = 1.8; // Pulled this many radii out, the stick makes a person sprint
 // What the buttons do in each mode; those without a label are hidden
 const BUTTON_LABELS = {
   person: { up: 'Jump' },
@@ -129,6 +130,7 @@ class TouchControls {
     this.controller.setTouchInput('right', Math.max(0, x * strength));
     this.controller.setTouchInput('forward', Math.max(0, -y * strength));
     this.controller.setTouchInput('backward', Math.max(0, y * strength));
+    this.controller.setTouchInput('sprint', distance > this.stickRadius * SPRINT_REACH);
   }
 
   releaseCapture(element, pointerId) {
@@ -142,7 +144,7 @@ class TouchControls {
     this.stick.classList.remove('is-pressed');
     this.knob.style.setProperty('--stick-x', '0px');
     this.knob.style.setProperty('--stick-y', '0px');
-    for (const action of ['forward', 'backward', 'left', 'right']) this.controller.setTouchInput(action, 0);
+    for (const action of ['forward', 'backward', 'left', 'right', 'sprint']) this.controller.setTouchInput(action, 0);
   }
 
   updateButton(button, action) {

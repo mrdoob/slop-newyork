@@ -285,3 +285,20 @@ test('the follow cameras keep their distance at speed and widen their field of v
     assert.equal(h.camera.camera.fov, 50);
   }
 });
+
+test('on foot the whole person is in view, and a building behind them brings the camera closer', () => {
+  const person = { position: new Vector3(0, 0, 100), heading: 0, speed: 0, type: 'person', chaseDistance: 4.2, chaseHeight: 1.55, cameraTargetOffset: new Vector3(0, 1.55, 0) };
+  const h = cameraHarness(person);
+  for (let i = 0; i < 60; i++) h.camera.update(1 / 60, i / 60);
+  const { position, target, fov } = h.camera.camera;
+  const pitch = (y, z) => Math.atan2(y - position.y, z - position.z) * 180 / Math.PI, axis = pitch(target.y, target.z);
+  for (const [name, y] of [['feet', 0], ['head', 1.8]]) assert.ok(Math.abs(pitch(y, 100) - axis) < fov / 2 - 2, `the ${name} are in the picture`);
+
+  const free = 100 - position.z;
+  h.camera.controllerManager.clearWay = () => 0.5;
+  h.camera.update(1 / 60, 1);
+  assert.ok(100 - position.z < free * 0.55, 'the camera is in front of the wall at once');
+  h.camera.controllerManager.clearWay = () => 1;
+  for (let i = 0; i < 240; i++) h.camera.update(1 / 60, 1 + i / 60);
+  assert.ok(Math.abs(100 - position.z - free) < 0.02, 'and goes back once the way is clear');
+});
