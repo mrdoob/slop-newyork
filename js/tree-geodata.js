@@ -2,43 +2,6 @@
 // NYC Parks Forestry Tree Points: https://data.cityofnewyork.us/resource/hn5i-inap.json
 // Snapshot SHA-256: e659b1f75bf76a5f3e0ad8825e24fc01e5d48e61396ffb1328e25d330b4dc613
 // 70,680 unique living tree locations, quantized to 0.5 m.
-const response = await fetch(new URL('./tree-geodata.bin.gz', import.meta.url));
-if (!response.ok) throw new Error(`Tree data request failed: ${response.status}`);
-// Servers that send .gz files as Content-Encoding: gzip hand over bytes the browser has already inflated
-const body = new Uint8Array(await response.arrayBuffer());
-const data = body[0] === 0x1f && body[1] === 0x8b
-  ? new Uint8Array(await new Response(new Response(body).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
-  : body;
-const invalidData = () => new Error('Invalid tree data.');
-if (data.length < 12) throw invalidData();
-const header = new DataView(data.buffer);
-const count = header.getUint32(4, true), zStart = 12 + header.getUint32(8, true);
-if (header.getUint32(0, true) !== 0x3154594e || count === 0 ||
-  count > zStart - 12 || count > data.length - zStart) throw invalidData();
+import { load } from './city-data.js';
 
-// NYT1 stores separate X/Z streams of signed coordinate deltas on a 0.5 m grid.
-function stream(start, end) {
-  let cursor = start;
-  return {
-    delta() {
-      let value = 0, shift = 0, byte;
-      do {
-        if (cursor >= end || shift >= 28) throw invalidData();
-        byte = data[cursor++];
-        value |= (byte & 127) << shift;
-        shift += 7;
-      } while (byte & 128);
-      return (value >>> 1) ^ -(value & 1);
-    },
-    done: () => cursor === end
-  };
-}
-const xs = stream(12, zStart), zs = stream(zStart, data.length);
-export const REAL_TREES = new Float32Array(count * 2);
-let x = 0, z = 0;
-for (let i = 0; i < REAL_TREES.length; i += 2) {
-  x += xs.delta(); z += zs.delta();
-  REAL_TREES[i] = x * 0.5;
-  REAL_TREES[i + 1] = z * 0.5;
-}
-if (!xs.done() || !zs.done()) throw invalidData();
+export const REAL_TREES = Float32Array.from(await load(new URL('./tree-geodata.bin', import.meta.url)), (v) => v * 0.5);

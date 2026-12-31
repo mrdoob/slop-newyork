@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import '../tools/local-fetch.mjs';
 
-// The survey loads with fetch, which Node lacks for files
-const network = globalThis.fetch;
-globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(await readFile(fileURLToPath(url))) : network(url));
 const { PARK, PARK_TERRAIN, WAY } = await import('../js/park-geodata.js');
 const { parkGroundHeight, parkTerrainHeight } = await import('../js/park-ground.js');
 
