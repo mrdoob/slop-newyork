@@ -62,6 +62,16 @@ const CAR_DRIVE = {
   loadShift: 0.18 // height of the center of mass over the wheelbase: how much weight braking moves onto the front wheels
 };
 
+// On foot (m/s): what the keys give by themselves & with the walk or sprint key held
+const ON_FOOT = {
+  walk: 1.45, run: 4.2, sprint: 6.6, back: 1.7,
+  // Speeding up is quickest off the mark and slowest near full speed; stopping takes a few steps (m/s²)
+  start: 5.5, topUp: 1.6, stop: 7,
+  turnRate: 2.6, // rad/s, unless the feet could not hold that at the speed...
+  grip: 9, // ...within this sideways pull (m/s²)
+  jump: 3.6, gravity: 11 // off the ground at 3.6 m/s: some 0.6 m high
+};
+
 // Share of its grip a tire turns into sideways force at slip angle `slip` (rad): rising to all of it at slipPeak,
 // then falling off as it slides
 function tireForce(slip) {
@@ -241,7 +251,8 @@ class ThirdPersonControllerManager {
       left: false,
       right: false,
       up: false,
-      down: false
+      down: false,
+      sprint: false
     };
 
     this.entities = {
@@ -292,7 +303,8 @@ class ThirdPersonControllerManager {
       left: ['KeyA', 'ArrowLeft'],
       right: ['KeyD', 'ArrowRight'],
       up: ['Space', 'KeyE'],
-      down: ['KeyQ', 'KeyC']
+      down: ['KeyQ', 'KeyC'],
+      sprint: ['ShiftLeft', 'ShiftRight']
     };
     const actionsByCode = new Map(Object.entries(bindings).flatMap(([action, codes]) => codes.map((code) => [code, action])));
     this._pressedCodes = new Set();
@@ -513,12 +525,12 @@ class ThirdPersonControllerManager {
     // One skinned person, posed in world space every frame by its rig (walk, run, turn, jump)
     const crowd = new PersonCrowd(1, { farDistance: Infinity });
     crowd.meshes.forEach((m) => this.scene.add(m));
-    const rig = new PersonRig({ seed: 4.2, model: 'Male_Adult_12' });
+    const rig = new PersonRig({ seed: 4.2, model: 'Male_Adult_12', athletic: true, jump: ON_FOOT.jump });
 
     // Soft Under-Foot Contact Shadow (AO)
     const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
     shadowGeo.rotateX(-Math.PI * 0.5);
-    const pedShadow = new THREE.Mesh(shadowGeo, createContactShadowMaterial());
+    const pedShadow = new THREE.Mesh(shadowGeo, createContactShadowMaterial({ person: true }));
     pedShadow.position.y = 0.02;
     pedShadow.renderOrder = 998;
     root.add(pedShadow);
@@ -540,9 +552,13 @@ class ThirdPersonControllerManager {
       verticalVel: 0,
       jumping: false,
       jumpPrep: 0,
+      turning: 0, // rad/s
+      exertion: 0, // how far out of breath (0 to 1)
+      eyes: new THREE.Vector3(0, 1.68, 0), // from the ground under the person, as the body moves them
       cameraTargetOffset: new THREE.Vector3(0, 1.55, 0),
-      chaseDistance: 4.3,
-      chaseHeight: 1.95
+      // Head to toe in view, at eye level or a little over it
+      chaseDistance: 4.2,
+      chaseHeight: 1.55
     };
   }
 
@@ -933,6 +949,20 @@ class ThirdPersonControllerManager {
     return buildingContact(c, x, y, z, body, out);
   }
 
+  // How far (0 to 1) a ball of radius r gets from (x, y, z) towards `to` before a building or street furniture
+  clearWay(x, y, z, to, r) {
+    const dx = to.x - x, dy = to.y - y, dz = to.z - z, length = Math.hypot(dx, dy, dz);
+    const near = this.nearColliders(x + dx * 0.5, z + dz * 0.5, length * 0.5 + r);
+    if (!near.length) return 1;
+    const contact = this._clearContact ??= { nx: 0, nz: 0, depth: 0 };
+    const steps = Math.ceil(length / 0.15);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      for (const c of near) if (this.sphereContact(c, x + dx * t, y + dy * t, z + dz * t, r, contact)) return (i - 1) / steps;
+    }
+    return 1;
+  }
+
   resolveHorizontalCollision(pos, radius, carEntity = null, entity = carEntity) {
     // The detailed island (the helicopter may roam out over the harbour & the boroughs)
     const mode = entity?.type || this.activeMode;
@@ -1049,13 +1079,16 @@ class ThirdPersonControllerManager {
         if (p.mesh) p.mesh.visible = true;
         const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
         const air = p.position.y - groundY;
-        const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.085) : air > 0.3 ? air : 0;
+        const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.12) : air > 0.3 ? air : 0;
         if (p.shadow) {
           p.shadow.position.y = groundY - p.position.y + 0.02;
           const sScale = Math.max(0.45, 1 - Math.max(0, jumpAir) * 0.35);
           p.shadow.scale.set(sScale, sScale, 1);
         }
+        p.rig.exertion = p.exertion;
         p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, jumpAir);
+        p.rig.eyes?.(p.eyes);
+        p.eyes?.sub(p.position);
         p.crowd.begin();
         p.crowd.add(p.rig, 0);
         p.crowd.end();
@@ -1176,18 +1209,25 @@ class ThirdPersonControllerManager {
   updatePerson(dt) {
     if (dt <= 0) return;
     const p = this.entities.person;
-    const maxSpeed = 8.2;
-    const turnRate = 2.6;
+    const { walk, run, sprint } = ON_FOOT;
 
+    // Sticks go from a walk, halfway out, to a run
+    const push = +this.keys.forward || 0;
     let targetSpeed = 0;
-    if (this.keys.forward) targetSpeed = maxSpeed * this.keys.forward;
-    else if (this.keys.backward) targetSpeed = -maxSpeed * 0.65 * this.keys.backward;
+    if (push) targetSpeed = this.keys.sprint ? sprint : this.keys.down ? walk * push
+      : push < 0.5 ? walk * push * 2 : walk + (run - walk) * (push - 0.5) * 2;
+    else if (this.keys.backward) targetSpeed = -ON_FOOT.back * this.keys.backward;
 
-    if (this.keys.left) p.heading += turnRate * dt * this.keys.left;
-    if (this.keys.right) p.heading -= turnRate * dt * this.keys.right;
+    const turnRate = Math.min(ON_FOOT.turnRate, ON_FOOT.grip / Math.max(1, Math.abs(p.speed)));
+    const turn = turnRate * ((+this.keys.left || 0) - (+this.keys.right || 0));
+    p.turning = (p.turning || 0) + (turn - (p.turning || 0)) * (1 - Math.exp(-dt * 14));
+    p.heading += p.turning * dt;
 
     const accelerating = Math.abs(targetSpeed) > Math.abs(p.speed) && p.speed * targetSpeed >= 0;
-    const acceleration = accelerating ? 5.5 * Math.abs(targetSpeed) / maxSpeed : 12;
+    const acceleration = accelerating
+      ? (ON_FOOT.start + (ON_FOOT.topUp - ON_FOOT.start) * Math.min(1, Math.abs(p.speed) / sprint))
+        * Math.min(1, Math.max(0.3, Math.abs(targetSpeed) / run)) // (nobody lunges into a stroll)
+      : ON_FOOT.stop;
     p.speed += Math.max(-acceleration * dt, Math.min(acceleration * dt, targetSpeed - p.speed));
 
     const prevX = p.position.x;
@@ -1209,8 +1249,12 @@ class ThirdPersonControllerManager {
       else if (p.speed < 0 && actualFwd > p.speed) p.speed = Math.min(0, actualFwd);
     }
 
+    // Out of breath within a quarter of a minute of sprinting, and over it again in half a minute
+    const effort = Math.max(0, Math.min(1, (Math.abs(p.speed) - 2.4) / (sprint - 2.4)));
+    p.exertion = (p.exertion || 0) + (effort - (p.exertion || 0)) * (1 - Math.exp(-dt / (effort > (p.exertion || 0) ? 9 : 13)));
+
     const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person', p.position.y);
-    const JumpLeadTime = 0.085;
+    const JumpLeadTime = 0.12;
     if (this.keys.up && p.position.y <= groundY + 0.02 && !p.jumping && !(p.jumpPrep > 0)) {
       p.jumpPrep = JumpLeadTime;
     }
@@ -1219,7 +1263,7 @@ class ThirdPersonControllerManager {
       p.position.y += (groundY - p.position.y) * (1 - Math.exp(-dt * 18));
       if (Math.abs(groundY - p.position.y) < 1e-3) p.position.y = groundY;
       if (p.jumpPrep === 0) {
-        p.verticalVel = 5.2;
+        p.verticalVel = ON_FOOT.jump;
         p.jumping = true;
       }
     }
@@ -1228,7 +1272,7 @@ class ThirdPersonControllerManager {
         p.jumping = true;
         p.jumpPrep = 0;
       }
-      p.verticalVel -= 14.5 * dt;
+      p.verticalVel -= ON_FOOT.gravity * dt;
       p.position.y += p.verticalVel * dt;
       if (p.position.y <= groundY) {
         p.position.y = groundY;

@@ -1,5 +1,6 @@
 import { setControlRate } from './audio-synthesis.js';
 import { squealSamples, struck } from './audio-vehicles.js';
+import { createFootResources } from './audio-footsteps.js';
 
 const TAU = Math.PI * 2;
 const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -35,37 +36,6 @@ function makeBuffer(ctx, duration, synthesize, peak = 0.6) {
   const scale = maximum > 0 ? peak / maximum : 0;
   for (let i = 0; i < samples.length; i++) samples[i] *= scale;
   return buffer;
-}
-
-function footstep(ctx, seed, soft = false) {
-  const random = randomSource(seed);
-  const soleTime = 0.024 + random() * 0.035;
-  const scuffTime = soleTime + 0.025 + random() * 0.025;
-  const contacts = Array.from({ length: 5 }, () => ({
-    time: random() * 0.10, decay: 170 + random() * 300, level: 0.025 + random() * 0.075
-  }));
-  const coefficients = [180, 1050, 4600].map((frequency) => 1 - Math.exp(-TAU * frequency / ctx.sampleRate));
-  const bands = [0, 0, 0];
-  return makeBuffer(ctx, 0.23, (t) => {
-    const noise = random() * 2 - 1;
-    for (let i = 0; i < bands.length; i++) bands[i] += (noise - bands[i]) * coefficients[i];
-    const body = bands[1] - bands[0], grit = bands[2] - bands[1];
-    const heel = (1 - Math.exp(-t * 1900)) * Math.exp(-t * 105);
-    const sole = Math.max(0, t - soleTime);
-    const roll = (1 - Math.exp(-sole * 1100)) * Math.exp(-sole * 58);
-    const scuff = Math.max(0, t - scuffTime);
-    const drag = (1 - Math.exp(-scuff * 130)) * Math.exp(-scuff * 38);
-    let fragments = 0;
-    for (const contact of contacts) {
-      if (t > contact.time) fragments += Math.exp(-(t - contact.time) * contact.decay) * contact.level;
-    }
-    // Park ground gives way: a dull thud and the rustle of grass, without the hard heel
-    if (soft) return (bands[0] * 0.9 + body * 0.4) * heel + (bands[0] * 0.5 + body * 0.45) * roll + grit * drag * 0.3;
-    // Short, differently coloured heel and sole contacts, followed by irregular concrete grit. No pitched kick.
-    return (bands[0] * 0.25 + body * 0.9 + grit * 0.55) * heel
-      + (bands[0] * 0.3 + body * 0.65 + grit * 0.15) * roll
-      + (grit * 0.22 + (noise - bands[2]) * 0.035) * drag + grit * fragments;
-  }, 0.55);
 }
 
 function speechFragment(ctx, speaker, seed) {
@@ -498,8 +468,7 @@ export function createEventResources(ctx, resources) {
   ];
   return {
     ...resources,
-    footsteps: Array.from({ length: 8 }, (_, i) => footstep(ctx, i + 1)),
-    softFootsteps: Array.from({ length: 5 }, (_, i) => footstep(ctx, i + 41, true)),
+    ...createFootResources(ctx, makeBuffer, randomSource),
     syllables: speakers.map((speaker, voice) => Array.from({ length: 4 }, (_, i) => speechFragment(ctx, speaker, i + voice * 4 + 20))),
     horns: [0.22, 0.37, 0.55].map((duration, i) => horn(ctx, duration, 17 + i)),
     crashes: {
@@ -522,7 +491,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
   const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2, bell: 0.22, shift: 0.13, bump: 0.8 };
+  const levels = { footstep: 0.3, breath: 0.05, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2, bell: 0.22, shift: 0.13, bump: 0.8 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -573,9 +542,14 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   };
 
   if (kind === 'footstep') {
-    const speed = clamp(Math.abs(finite(options.speed)) / 8);
-    const steps = options.soft ? resources.softFootsteps : resources.footsteps;
-    play(steps[Math.floor(random() * steps.length)], start, 0.9 + random() * 0.17 + speed * 0.13);
+    const running = options.speed > 2.3, steps = (resources.steps[options.ground] ?? resources.steps.concrete)[running ? 'run' : 'walk'];
+    const any = (buffers) => buffers[Math.floor(random() * buffers.length)];
+    play(any(steps), start, (options.heavy ? 0.82 : 0.94) + random() * 0.12, 0.85 + random() * 0.15);
+    if (options.heavy) play(any(steps), start + 0.012 + random() * 0.02, 0.9 + random() * 0.1, 0.8); // both feet, down from a jump
+    // Clothes brush past each other as the other leg swings through
+    if (options.clothes) play(any(resources.swishes), start + 0.09, 0.9 + random() * 0.2, options.clothes);
+  } else if (kind === 'breath') {
+    play(resources.breaths[options.inhale ? 0 : 1][Math.floor(random() * resources.breaths[0].length)], start, options.rate);
   } else if (kind === 'talk') {
     const identity = randomSource(finite(options.voiceSeed, finite(options.seed, 1)));
     const voice = resources.syllables[Math.floor(identity() * resources.syllables.length)];
