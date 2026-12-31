@@ -70,7 +70,7 @@ function face(q, s) {
   // what blood, bone & shade do to its tones
   if (front > 0) {
     const shaven = woman ? 0 : ease(1.634, 1.624, y);
-    tone(q, front * (1 - (0.6 + 0.12 * woman) * bell(y, 1.634, 0.0085) * ease(0.03, 0.02, x) - 0.35 * bell(x, 0.018, 0.009) * bell(y, 1.681, 0.009) - (0.2 + 0.45 * deep) * shaven), 'skin', woman, x, y, 0.35 * shaven);
+    tone(q, front * (1 - (0.68 + 0.17 * woman) * bell(y, 1.634, 0.0095) * ease(0.03, 0.02, x) - (0.5 + 0.2 * woman) * bell(x, 0.018, 0.009) * bell(y, 1.681, 0.01) - (0.2 + 0.45 * deep) * shaven), 'skin', woman, x, y, 0.35 * shaven);
   }
   tint(q, ease(0.05, 0.07, x) * ease(1.58, 1.62, y), 0.84, 0.82, 0.8);
   tint(q, ease(0.028, 0.05, x + (1.6 - y) * 0.5) * ease(1.618, 1.59, y), 0.78, 0.76, 0.72);
@@ -91,11 +91,14 @@ function face(q, s) {
       dark(q, 1 - 0.12 * age * noise(s.x * 260, y * 260));
       tint(q, 0.4 * age * ease(0.8, 0.92, noise(w * 210 + 40, y * 210)), 0.86, 0.75, 0.68);
     }
+    // light that comes through the skin where shade falls: under the nose, beside its root
+    tint(q, front * (1 - 0.45 * deep) * bell(y, 1.6335, 0.0042) * ease(0.0185, 0.012, x), 1.75, 1.42, 1.36);
+    tint(q, front * (1 - 0.3 * deep) * bell(x, 0.0165, 0.0055) * bell(y, 1.683, 0.0075), 1.24, 1.16, 1.13);
     // nostrils
     if (x < 0.026 && Math.abs(y - 1.637) < 0.014) {
       const wx = (x - 0.0125) / 0.0068, wy = (y - 1.6378) / 0.0066;
       tint(q, 0.35 * front * bell(Math.hypot(wx, wy), 1, 0.16) * ease(-0.45, 0.35, wx) * ease(-1.05, -0.6, wy) * ease(1.1, 0.7, wy), 0.6, 0.42, 0.4);
-      tint(q, (0.8 - 0.2 * woman) * front * ease(1.3, 0.5, Math.hypot((x - 0.0076) / (0.0041 - 0.0006 * woman), (y - 1.6312 - 0.12 * (x - 0.0076)) / 0.0015)), 0.36, 0.22, 0.2);
+      tint(q, (0.75 - 0.25 * woman) * front * ease(1.3, 0.5, Math.hypot((x - 0.0076) / (0.0041 - 0.0006 * woman), (y - 1.6312 - 0.12 * (x - 0.0076)) / 0.0015)), 0.36, 0.22, 0.2);
     }
     // lips, soft at their edges, & the dark between them
     const mouth = x < 0.05 && Math.abs(my) < 0.025, [up, down, line] = mouth ? lipEdges(x, f) : [0, 0, 0], c = x / MOUTH_X, at = my - line;
@@ -115,7 +118,7 @@ function face(q, s) {
     const by = y - f.brow * 1e-4;
     if (by > EYE_Y + 0.004 && by < EYE_Y + 0.034) {
       const out = clamp((x - 0.0135) / 0.039, 0, 1), strand = noise((x - (by - EYE_Y) / lerp(0.7, 5, out)) * 1900, y * 150 + x * 110);
-      tone(q, front * brows * (0.9 + 1.15 * strand) * (age ? 0.5 : 1), 'brow', woman, x, by, age ? 0.8 : 0);
+      tone(q, front * brows * (0.9 + 1.15 * strand) * (age ? 0.5 : 1 - 0.18 * woman), 'brow', woman, x, by, age ? 0.8 : 0);
     }
     // eyes: white, iris, pupil & a glint, under the shade of the upper lid; lashes
     const near = Math.abs(ex) < 0.018 && Math.abs(ey) < 0.014, [lidUp, lidDown] = near ? eyeOpening(ex, f) : [0, 0], e = near ? ex / (EYE_WIDE * (1 + f.eyeWide * 1e-3)) : 9;
@@ -139,13 +142,13 @@ function face(q, s) {
     // Beards: denser on the chin & under the nose, thin on the cheeks, none beside the lower lip
     const hair = Math.max(beard, stubble);
     if (hair && y < 1.665) {
-      const uneven = 0.006 * (noise(s.x * 160, y * 160) - 0.5), cheek = 1.597 + 0.052 * ease(0.03, 0.072, x) + uneven;
+      const uneven = 0.004 * (noise(s.x * 70, y * 70) - 0.5), cheek = 1.597 + 0.052 * ease(0.03, 0.072, x) + uneven;
       const jaw = ease(cheek + 0.013, cheek - 0.009, y) * ease(1.53, 1.556, y) * ease(0.56, 0.44, a);
-      const tash = ease(up - 0.0006, up + 0.003, at) * ease(0.0205, 0.0125, at + 0.22 * x + uneven) * ease(0.04, 0.026, x) * (1 - 0.35 * bell(x, 0, 0.002)) * (beard ? 1 : 0.5);
+      const tash = ease(up - 0.001, up + 0.002, at) * ease(0.0215, 0.0125, at + 0.22 * x + uneven) * ease(0.04, 0.026, x) * (1 - 0.35 * bell(x, 0, 0.002)) * (beard ? 1 : 0.5);
       const beside = bell(x, 0.031, 0.0065) * ease(1.622, 1.608, y) * ease(1.585, 1.597, y);
       const bare = Math.max(lips, 0.55 * bell(x, 0.013, 0.005) * bell(at, down - 0.0045, 0.0032)), there = Math.max(jaw, tash, 0.85 * beside) * (1 - bare);
       const hairs = 0.6 * noise(s.x * 1300 + y * 500, y * 340) + 0.4 * noise(s.x * 2100 - y * 600, y * 500 + 9);
-      const full = beard ? clamp(there * 1.4 - 0.65 * hairs * (1.25 - there), 0, 1) * 0.86 : there * stubble * (1 - 0.6 * deep) * (0.4 + 0.7 * noise(s.x * 1600, y * 1600));
+      const full = beard ? clamp(there * 1.35 - 0.4 * hairs * (1.25 - there), 0, 1) * 0.84 : there * stubble * (1 - 0.6 * deep) * (0.4 + 0.7 * noise(s.x * 1600, y * 1600));
       const [r, g, b] = age ? [0.6, 0.6, 0.62] : beard ? [0.15, 0.115, 0.1] : [0.34, 0.32, 0.31];
       tint(q, full, r, g, b);
       if (beard) dark(q, 1 + 0.5 * full * (hairs - 0.45));
@@ -155,7 +158,7 @@ function face(q, s) {
   const up = Math.atan2(s.y - 1.7, Math.hypot(s.x, s.z + 0.004)), beyond = f.roots(Math.abs((round * 180) / PI)) - (up * 180) / PI;
   if (beyond < 9) {
     const hairs = 0.7 * noise(round * 160 + 0.15 * beyond, up * 14) + 0.3 * noise(round * 330, up * 30);
-    tint(q, 0.93 * clamp(ease(6, 0, beyond) * (0.45 + 1.1 * hairs) - 0.4 * ease(0, 6, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.15, 0.115, 0.1]));
+    tint(q, 0.93 * clamp(ease(6, 0.5, beyond) * (0.75 + 0.9 * hairs) - 0.4 * ease(0, 6, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.15, 0.115, 0.1]));
   }
 }
 const skin = (q, s) => dark(q, 0.93 + 0.1 * fbm(s.x * 60, s.y * 60) + 0.05 * (grain(s.i, s.j) - 0.5));
@@ -405,7 +408,7 @@ const PAINT = {
     const line = (d) => { seam(q, d, 0.4); stitches(q, d - 0.003, s.x + s.y, 0.42, 0.26, 0.1); };
     line(s.y - (s.z > 0 ? 1.36 : 1.38)); line((s.v - 0.93) * 0.55);
     if (s.z > 0) {
-      line(ax - at - 0.022); line(ax - 0.12 + 0.18 * (1.36 - s.y));
+      if (s.y < 1.465) line(ax - at - 0.022); if (s.y < 1.36) line(ax - 0.12 + 0.18 * (1.36 - s.y));
       const f = Math.max(Math.abs(ax - 0.118) - 0.034, s.y - 1.36, 1.325 - s.y - 0.2 * (0.034 - Math.abs(ax - 0.118)));
       q.h += 0.002 * ease(0.001, -0.001, f); dark(q, 1 - 0.4 * ink(f, 0.001));
       for (let y = 1.42; y > 0.95; y -= 0.09) button(q, ax - at - 0.011, s.y - y, 0.0065, 0.35);
