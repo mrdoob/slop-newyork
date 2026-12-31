@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import '../tools/local-fetch.mjs';
 
-const network = globalThis.fetch;
-globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(await readFile(fileURLToPath(url))) : network(url));
 const { TOWERS } = await import('../js/tower-geodata.js');
 const { polygonContains } = await import('../js/building-collision.js');
 const { GEO } = await import('../js/nyc-geodata.js');

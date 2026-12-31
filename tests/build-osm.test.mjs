@@ -3,24 +3,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
+import { pathToFileURL } from 'node:url';
+import '../tools/local-fetch.mjs';
 import {
   createFrame, parseLength, parseYear, buildingHeight, buildingYear, canonicalRing, canonicalPolygons, joinWays,
-  selfIntersects, signedArea, extract, packBuildings, packTrees, buildingModule, treeModule, parseArgs, overpassQuery
+  selfIntersects, signedArea, extract, writeBuildings, writeTrees, parseArgs, overpassQuery
 } from '../tools/build-osm.mjs';
 
 const TOOL = new URL('../tools/build-osm.mjs', import.meta.url);
 
-// Load a generated module through its own loader, serving its .bin.gz from disk (as tests/building-geodata.test.cjs)
+// A generated module, which loads its data through the game's own files
+let copies = 0;
 async function loadModule(file, name) {
   const dir = path.dirname(file);
-  const source = fs.readFileSync(file, 'utf8')
-    .replace('import.meta.url', JSON.stringify(`https://example.test/js/${path.basename(file)}`))
-    .replace(`export const ${name}`, `const ${name}`);
-  return new vm.Script(`(async () => { ${source}\nreturn ${name}; })()`).runInNewContext({
-    URL, Response, DecompressionStream,
-    fetch: async (url) => new Response(fs.readFileSync(path.join(dir, path.basename(url.pathname))))
-  });
+  for (const f of ['city-data.js', 'unpack.js']) fs.copyFileSync(new URL(`../js/${f}`, import.meta.url), path.join(dir, f));
+  fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }');
+  return (await import(`${pathToFileURL(file)}?${copies++}`))[name];
 }
 
 test('the frame puts true north on -z, turns with the bearing and keeps metres', () => {
@@ -127,18 +125,14 @@ test('packed data decodes through the generated loaders exactly', async () => {
   const { buildings, trees } = extract(OSM, { toWorld: frame.toWorld, bbox: BBOX });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'build-osm-'));
   try {
-    const { gzipSync } = await import('node:zlib');
-    fs.writeFileSync(path.join(dir, 'building-geodata.bin.gz'), gzipSync(packBuildings(buildings)));
-    fs.writeFileSync(path.join(dir, 'building-geodata.js'), buildingModule(buildings.length, 'building-geodata.bin.gz', 'test'));
-    fs.writeFileSync(path.join(dir, 'tree-geodata.bin.gz'), gzipSync(packTrees(trees)));
-    fs.writeFileSync(path.join(dir, 'tree-geodata.js'), treeModule(trees.length, 'tree-geodata.bin.gz', 'test'));
+    writeBuildings(dir, buildings, 'test');
+    writeTrees(dir, trees, 'test');
     const decoded = await loadModule(path.join(dir, 'building-geodata.js'), 'REAL_BUILDINGS');
     assert.equal(decoded.length, buildings.length);
     decoded.forEach((b, i) => {
       assert.equal(b.height, buildings[i].height);
       assert.equal(b.year, buildings[i].year);
-      // (JSON: the loader's arrays come from another realm)
-      assert.equal(JSON.stringify(b.polygons.map((p) => [p.outer, ...p.holes].map((r) => r.map((q) => [q.x * 2, q.z * 2])))), JSON.stringify(buildings[i].polygons));
+      assert.deepEqual(b.polygons.map((p) => [p.outer, ...p.holes].map((r) => r.map((q) => [q.x * 2, q.z * 2]))), buildings[i].polygons);
       assert.ok(Number.isFinite(b.cx + b.cz + b.minX + b.maxZ));
     });
     const decodedTrees = await loadModule(path.join(dir, 'tree-geodata.js'), 'REAL_TREES');
@@ -146,14 +140,6 @@ test('packed data decodes through the generated loaders exactly', async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('the generated modules carry the same loaders as the Python generators', () => {
-  // The runtime treats both sources alike: everything below the header comments must match the NYC modules
-  const body = (text) => text.split('\n').filter((l) => !l.startsWith('//')).join('\n');
-  const repo = (f) => fs.readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
-  assert.equal(body(buildingModule(1, 'building-geodata.bin.gz', 'x')), body(repo('building-geodata.js')));
-  assert.equal(body(treeModule(1, 'tree-geodata.bin.gz', 'x')), body(repo('tree-geodata.js')));
 });
 
 test('the command line validates its options and writes both modules from a saved response', async () => {
@@ -174,9 +160,9 @@ test('the command line validates its options and writes both modules from a save
     const log = run();
     assert.match(log, /2 buildings/);
     assert.match(log, /2 trees/);
-    const first = fs.readFileSync(path.join(dir, 'building-geodata.bin.gz'));
+    const first = fs.readFileSync(path.join(dir, 'building-geodata.bin'));
     run();
-    assert.deepEqual(fs.readFileSync(path.join(dir, 'building-geodata.bin.gz')), first, 'the same input writes byte-identical data');
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'building-geodata.bin')), first, 'the same input writes byte-identical data');
     const buildings = await loadModule(path.join(dir, 'building-geodata.js'), 'REAL_BUILDINGS');
     assert.equal(buildings.length, 2);
     assert.ok(buildings.every((b) => b.year >= 1900));

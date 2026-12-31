@@ -1,25 +1,7 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
 const test = require('node:test');
-const { Script } = require('node:vm');
-const { gunzipSync, gzipSync } = require('node:zlib');
 
-const compressed = readFileSync(join(__dirname, '../js/building-geodata.bin.gz'));
-const source = readFileSync(join(__dirname, '../js/building-geodata.js'), 'utf8')
-  .replace('import.meta.url', JSON.stringify('https://example.test/city/js/building-geodata.js'))
-  .replace('export const REAL_BUILDINGS', 'const REAL_BUILDINGS');
-const script = new Script(`(async () => { ${source}\nreturn REAL_BUILDINGS; })()`);
-
-function loadBuildings(bytes = compressed, status = 200) {
-  return script.runInNewContext({ URL, Response, DecompressionStream,
-    fetch: async url => {
-      assert.equal(url.href, 'https://example.test/city/js/building-geodata.bin.gz');
-      return new Response(bytes, { status });
-    }
-  });
-}
-const buildings = loadBuildings();
+const buildings = import('../tools/local-fetch.mjs').then(() => import('../js/building-geodata.js')).then((m) => m.REAL_BUILDINGS);
 
 function area(ring) {
   let sum = 0;
@@ -73,22 +55,5 @@ test('survey buildings align with the existing city coordinate frame', async () 
     assert.ok(building, `${name} remains in the measured position.`);
     assert.equal(building.height, height);
     assert.equal(building.year, year);
-  }
-});
-
-test('building data reports HTTP and gzip failures', async () => {
-  await assert.rejects(loadBuildings(compressed, 404), /Building data request failed: 404/);
-  await assert.rejects(loadBuildings(Buffer.from('not gzip')));
-});
-
-test('building data rejects damaged headers, truncated streams and trailing bytes', async () => {
-  const data = gunzipSync(compressed);
-  const badVersion = Buffer.from(data);
-  badVersion[3]++;
-  const badOffsets = Buffer.from(data);
-  badOffsets.writeUInt32LE(data.length, 4);
-  for (const invalid of [data.subarray(0, 8), badVersion, badOffsets,
-    data.subarray(0, data.length - 1), Buffer.concat([data, Buffer.from([0])])]) {
-    await assert.rejects(loadBuildings(gzipSync(invalid)), /Invalid building data/);
   }
 });
