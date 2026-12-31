@@ -1368,6 +1368,11 @@ function buildCityGrid(scene) {
   // Ground footprints that traffic and pedestrians must keep clear of (medians, plazas, monuments, parks)
   const footprints = [];
   const addFootprint = (x, z, w, d) => footprints.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+  // Plazas & parks keep the traffic off all of their bounds, but people only off what stands on them
+  const keepTrafficOff = ({ minX, maxX, minZ, maxZ }) => footprints.push({ minX, maxX, minZ, maxZ, trafficOnly: true });
+  const keepPeopleOff = (pts) => footprints.push({ ...polygonBounds(pts), polygon: { outer: pts, holes: [] }, pedestrianOnly: true });
+  const keepPeopleOffBox = (x, z, w, d) => footprints.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, pedestrianOnly: true });
+  const plazas = []; // outlines people walk on besides the sidewalks
 
   // =========================================================================
   // 1. NEW YORK HARBOR, HUDSON RIVER, EAST RIVER & HARLEM RIVER WATER PLANE
@@ -1511,6 +1516,7 @@ function buildCityGrid(scene) {
   }
   function addPlanter(x, z, w, d, baseY = PLAZA_Y) {
     addBox(graniteMat, x, baseY, z, w, 0.55, d);
+    keepPeopleOffBox(x, z, w, d);
     addBox(medianHedgeMat, x, baseY + 0.55, z, w - 0.35, 0.3, d - 0.35, 0, false);
   }
   function addPlanterTree(x, z, species = 1, scale = 0.85) {
@@ -1566,13 +1572,10 @@ function buildCityGrid(scene) {
   const hsDef = PLAZA_DEFS.find((d) => d.name === 'Herald Square');
   const tsPieces = tsDef ? plazaPieces(tsDef, 47, 42, '7') : [];
   const hsPieces = hsDef ? plazaPieces(hsDef, 35, 33, '6') : [];
-  const footprintOf = (pts) => {
-    const b = polygonBounds(pts);
-    addFootprint((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, b.maxX - b.minX, b.maxZ - b.minZ);
-  };
   for (const pc of [...tsPieces, ...hsPieces]) {
     addPavedPlaza(pc.pts, 1);
-    footprintOf(pc.pts);
+    keepTrafficOff(polygonBounds(pc.pts));
+    plazas.push(pc.pts);
   }
   // Times Square: long, low granite benches of the 2017 plaza redesign in staggered rows along the bowtie, planters
   // closing each piece towards the cross streets
@@ -1590,10 +1593,15 @@ function buildCityGrid(scene) {
     for (let z = pc.zN + 6; z <= pc.zS - 6; z += 12) {
       for (const [dx, dz] of [[-0.22, 0], [0.22, -6]]) {
         const x = bx.cx + (bx.maxX - bx.minX) * dx;
-        if (insidePiece(pc, x, z + dz, 2)) addBox(graniteMat, x, PLAZA_Y, z + dz, 1.25, 0.46, 8.0);
+        if (!insidePiece(pc, x, z + dz, 2)) continue;
+        addBox(graniteMat, x, PLAZA_Y, z + dz, 1.25, 0.46, 8.0);
+        keepPeopleOffBox(x, z + dz, 1.25, 8.0);
       }
     }
-    for (const z of [pc.zN + 2.2, pc.zS - 2.2]) if (insidePiece(pc, bx.cx, z, 0.8)) addPlanter(bx.cx, z, Math.min(5.5, (bx.maxX - bx.minX) * 0.5), 1.6);
+    for (const z of [pc.zN + 2.2, pc.zS - 2.2]) {
+      if (!insidePiece(pc, bx.cx, z, 0.8)) continue;
+      addPlanter(bx.cx, z, Math.min(5.5, (bx.maxX - bx.minX) * 0.5), 1.6);
+    }
   }
 
   // Duffy Square TKTS booth (47th St & Broadway): 27 ruby-red glass bleacher steps rising ~5 m to the north, seats
@@ -1621,6 +1629,7 @@ function buildCityGrid(scene) {
     // Glazed ticket booth face under the top of the bleachers (47th St side) & a steel canopy edge
     addBox(tktsGlassMat, tkX, PLAZA_Y, tkFrontZ - tkRun - 0.15, tkW - 0.4, tkRise - 0.25, 0.3);
     addBox(steelMat, tkX, PLAZA_Y + tkRise - 0.25, tkFrontZ - tkRun - 0.2, tkW + 0.2, 0.25, 0.5);
+    keepPeopleOffBox(tkX, tkFrontZ - tkRun * 0.5, tkW, tkRun + 0.6);
     // Sloped steel handrails up both sides and the centre of the steps
     const tkSlope = Math.atan2(tkRise, tkRun);
     const tkRailLen = Math.hypot(tkRise, tkRun);
@@ -1636,6 +1645,7 @@ function buildCityGrid(scene) {
     }
     // Father Duffy statue: bronze chaplain before a granite Celtic cross at the south end of the square
     addBox(graniteMat, tkX, PLAZA_Y, tkFrontZ + 4.4, 1.2, 1.35, 1.2);
+    keepPeopleOffBox(tkX, tkFrontZ + 4.4, 1.2, 1.2);
     const duffyFigure = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.85, 8), bronzeMat);
     duffyFigure.position.set(tkX, PLAZA_Y + 1.35 + 0.925, tkFrontZ + 4.6);
     duffyFigure.castShadow = true;
@@ -1674,7 +1684,8 @@ function buildCityGrid(scene) {
     const sw = offsetPolygonInward(piece, 0.25);
     if (sw) group.add(createExtrudedPolygonMesh(sw, 0.03, 0.19, sidewalkMat));
   }
-  addFootprint((cpBlock.minX + cpBlock.maxX) * 0.5, (cpBlock.minZ + cpBlock.maxZ) * 0.5, cpBlock.maxX - cpBlock.minX, cpBlock.maxZ - cpBlock.minZ);
+  keepTrafficOff(cpBlock);
+  keepPeopleOff(cpOutline);
   const parkColliders = [];
   const parkGroup = new THREE.Group();
   parkGroup.name = 'CentralPark';
@@ -1809,7 +1820,7 @@ function buildCityGrid(scene) {
     const maxZ = pk.z + pk.d * 0.5;
     const slab = pk.clipToShore ? clipPolygonToConvex(MANHATTAN_COASTLINE, rectPolygon(minX, maxX, minZ, maxZ)) : rectPolygon(minX, maxX, minZ, maxZ);
     addPavedPlaza(slab, 0, PARK_Y);
-    addFootprint(pk.x, pk.z, pk.w, pk.d);
+    keepTrafficOff({ minX, maxX, minZ, maxZ });
     const fi = 2.6; // outer sidewalk width
     const fMinX = minX + fi;
     const fMaxX = maxX - fi;
@@ -1829,7 +1840,9 @@ function buildCityGrid(scene) {
         gates.push({ x: hx + dx * t, z: hz + dz * t });
       }
     }
-    const fenceSegs = polygonFenceSegments(pk.clipToShore ? offsetConvexPolygon(slab, -fi) : rectPolygon(fMinX, fMaxX, fMinZ, fMaxZ), gates, 2.3)
+    const fence = pk.clipToShore ? offsetConvexPolygon(slab, -fi) : rectPolygon(fMinX, fMaxX, fMinZ, fMaxZ);
+    keepPeopleOff(fence);
+    const fenceSegs = polygonFenceSegments(fence, gates, 2.3)
       .filter(([, z1, , z2]) => !(pk.openSouth && z1 > fMaxZ - 0.1 && z2 > fMaxZ - 0.1));
     for (const [x1, z1, x2, z2] of fenceSegs) {
       const len = Math.hypot(x2 - x1, z2 - z1);
@@ -1963,8 +1976,9 @@ function buildCityGrid(scene) {
     group.add(top);
     addStreetGround(slab, PARK_Y);
     pavedRects.push({ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ });
-    addFootprint((b.minX + b.maxX) * 0.5, (b.minZ + b.maxZ) * 0.5, b.maxX - b.minX, b.maxZ - b.minZ);
+    keepTrafficOff(b);
     const bed = offsetPolygonInward(b.poly, Math.min(5, Math.min(b.maxX - b.minX, b.maxZ - b.minZ) * 0.2));
+    keepPeopleOff(bed || b.poly);
     if (!bed) continue;
     group.add(createExtrudedPolygonMesh(bed, 0.2, BED_Y - 0.21, graniteMat, true, false));
     const lawnTop = offsetPolygonInward(bed, 0.3);
@@ -2208,7 +2222,7 @@ function buildCityGrid(scene) {
   const sidewalks = roadSidewalks;
   // Player colliders of the South Street Viaduct's columns, ramps and portal, and Central Park's walls, bridges & monuments
   const colliders = [...((fdrViaduct && fdrViaduct.colliders) || []), ...parkColliders];
-  return { group, sidewalks, footprints, highwayLanes, colliders, roadPaint };
+  return { group, sidewalks, footprints, plazas, highwayLanes, colliders, roadPaint };
 }
 
 // =====================================================================================================================

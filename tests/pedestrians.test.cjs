@@ -4,6 +4,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const { loadModule } = require('./helpers/module.cjs');
+const { block, box, sidewalks } = require('./helpers/sidewalks.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 const gait = loadModule(readFileSync(join(__dirname, '../js/gait.js'), 'utf8'));
 
@@ -359,13 +360,17 @@ test('renderPed skips hidden rig updates beyond 50m while preserving <=50m foots
     let calls = 0;
     let drawn = 0;
     const ped = {
-      x, z, ux: 0, uz: 1, dir: 1,
+      x, z, v: 1.3, vx: 0, vz: 1.3, leg: 0, mode: 0, party: { legs: [], members: [{}], place: { plaza: false } },
       rig: { placed: true, update() { calls++; } }
     };
     const renderPed = vm.runInNewContext(`(${match[0].trim()})`, {
       hasView: true,
       visible: () => inView,
       pedGround: () => 0,
+      SIDEWALK_Y: 0.22,
+      CURB_SIDE: 1,
+      STAND: 4,
+      clock: 0,
       focusX: 0,
       focusZ: 0,
       Math,
@@ -919,15 +924,6 @@ test('PersonRig bind-pose ragdoll points rebuild the bind pose exactly', () => {
 });
 
 test('a vehicle driving into a walker knocks them down; they lie a while, get up and walk back to their way', () => {
-  const { createPedestrianSystem } = loadModule(readFileSync(join(__dirname, '../js/pedestrian-system.js'), 'utf8'), {
-    imports: {
-      './random.js': random, './gait.js': gait, './gait.js': gait,
-      './city-config.js': { blockAt: () => null },
-      './pedestrian-routes.js': { createPedestrianRoutes: () => ({ next: () => null, share: () => 1, canDodge: () => true }) },
-      './pedestrians.js': pedestriansModule,
-      './ragdoll.js': ragdollModule
-    }
-  });
   // a box of a car body coming down the sidewalk line the other way, braking hard once it hits
   const v = [];
   for (const x of [-0.9, 0.9]) for (const y of [0.3, 1.2]) for (const z of [-2.2, 2.2]) v.push(x, y, z);
@@ -939,16 +935,12 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   });
   const car = Object.assign(ragdollModule.createMover(), { shape, x: 0, z: 34, heading: Math.PI, vz: -10, mass: 1600 });
   const movers = [car];
-  const system = createPedestrianSystem({ nodes: [] }, {
-    player: { active: false }, nearEdges: [], nearSignals: [], mayCross: () => true, walkOn: () => true,
-    visible: () => true, nearView: () => false, movers
+  const island = block(-2, 60, -40, 100);
+  const { system, map, place, wayOf, routes } = sidewalks({
+    blocks: [island], obstacles: [box(2, 56, -36, 96)], visible: () => true, movers, pedestrians: pedestriansModule, ragdoll: ragdollModule
   });
-  const p = system.peds[0];
-  Object.assign(p, { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, side: 0, line: 0, edge: {} }, {
-    placed: true, t: 20, dir: 1, x: 0, z: 20, v: p.speed, pause: 0,
-    goalX: 0, goalZ: 1e4, goalTime: Infinity, restTime: Infinity, socialTime: Infinity, avoidCheck: 0
-  });
-  p.route = p;
+  const way = wayOf(island), south = routes.nearest(way, 0, 30).s - routes.nearest(way, 0, 20).s;
+  const p = place(0, way, routes.nearest(way, 0, 20).s, Math.sign(south));
   const hits = [];
   system.setHitListener((who, by) => hits.push([who, by]));
   const seen = new Set();
@@ -972,6 +964,6 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   assert.ok(hitAt > 0 && hits.length >= 1 && hits[0][0] === p && hits[0][1] === car, 'knocked down by the car (reported once)');
   assert.deepEqual([...seen], ['tumble', 'rise', 'return'], 'fell, got up and walked back');
   assert.equal(p.fall, null, 'back on its way');
-  assert.ok(Math.abs(p.x) < 0.3 && p.t > 0 && p.t < 60, `on its sidewalk line again (x ${p.x.toFixed(2)}, t ${p.t.toFixed(1)})`);
+  assert.ok(map.free(p.x, p.z), `on its sidewalk again (${p.x.toFixed(2)}, ${p.z.toFixed(1)})`);
   assert.ok(highest < 2.5, `no launch (pelvis at most ${highest.toFixed(2)} m)`);
 });
