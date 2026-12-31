@@ -3890,7 +3890,7 @@ function createGodRayMaterial() {
 /**
  * Soft Rounded-Rectangle Under-Vehicle Contact Shadow (Ambient Occlusion) TSL Material
  */
-function createContactShadowMaterial() {
+function createContactShadowMaterial({ person = false } = {}) {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
@@ -3899,6 +3899,7 @@ function createContactShadowMaterial() {
 
   const shadowOpacity = Fn(() => {
     const uvCentered = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+    if (person) return smoothstep(1.0, 0.05, length(uvCentered)).mul(0.38); // Two feet, not four tires & a chassis
     const p = abs(uvCentered);
     // Rounded-box SDF in normalized [-1, 1]^2 quad coords with smooth falloff to 0 before quad edges
     const q = p.sub(vec2(0.64, 0.70));

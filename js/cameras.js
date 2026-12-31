@@ -52,6 +52,7 @@ class CameraSystem {
     this.followLookOffset = new THREE.Vector3();
     this.followBaseY = 0;
     this.smoothedSpeed = 0;
+    this.closeness = 1; // share of the way out to its place that buildings leave the camera, see keepInView()
     this._desiredPos = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
 
@@ -171,6 +172,16 @@ class CameraSystem {
     this.camera.updateProjectionMatrix();
   }
 
+  // Someone on foot walks right along the buildings: the camera comes closer rather than going into one
+  keepInView(entity, dt) {
+    const { x, y, z } = entity.position, height = 1.5;
+    const way = this.controllerManager.clearWay?.(x, y + height, z, this.currentPos, 0.4) ?? 1;
+    this.closeness = way < this.closeness ? way : this.closeness + (way - this.closeness) * (1 - Math.exp(-dt * 3));
+    if (this.closeness > 0.999) return;
+    this.currentPos.set(x + (this.currentPos.x - x) * this.closeness, y + height + (this.currentPos.y - y - height) * this.closeness,
+      z + (this.currentPos.z - z) * this.closeness);
+  }
+
   update(dt, elapsed) {
     const entity = this.controllerManager.getActiveEntity();
     const desiredPos = this._desiredPos;
@@ -212,7 +223,7 @@ class CameraSystem {
 
         // Looks past the entity along the camera's own orbit direction, so dragging the camera around keeps the
         // entity centred (without a drag that is straight ahead of it)
-        const lookUpBias = entity.type === 'helicopter' ? 0.2 : (entity.type === 'car' ? 0.52 : 1.55);
+        const lookUpBias = entity.type === 'helicopter' ? 0.2 : (entity.type === 'car' ? 0.52 : entity.type === 'person' ? -0.15 : 1.55);
         desiredLook.set(
           entity.position.x + Math.sin(totalYaw) * 5.2,
           entity.position.y + entity.cameraTargetOffset.y + lookUpBias,
@@ -251,6 +262,9 @@ class CameraSystem {
         } else if (entity.type === 'helicopter') {
           fwdOffset = 1.65;
           eyeY = 1.65;
+        } else if (entity.eyes) {
+          // The eyes go where the body takes them, but steadied as we see it ourselves
+          eyeY += (entity.eyes.y - eyeY) * 0.5;
         }
 
         desiredPos.set(
@@ -362,6 +376,7 @@ class CameraSystem {
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
       this.currentLookAt.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followLookOffset);
+      if (entity.type === 'person') this.keepInView(entity, dt);
       this.currentPos.y = Math.max(0.55 + (parkGroundHeight(this.currentPos.x, this.currentPos.z, this.currentPos.y) ?? 0), this.currentPos.y);
     } else {
       this.followEntity = null;
