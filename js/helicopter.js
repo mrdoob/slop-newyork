@@ -53,10 +53,10 @@ const LINING = 0.035; // how thick the cabin's wall is
 const SEATS = [0.6, 0, -0.6].map((x) => [x, 1.02]).concat([0.66, 0.22, -0.22, -0.66].map((x) => [x, -0.3]));
 const SEAT_Y = 1.06;
 const CREW = [
-  { seat: 0, model: 'Business_Male_07', pilot: true },
-  { seat: 2, model: 'Female_Adult_08' },
-  { seat: 3, model: 'Male_Adult_16' },
-  { seat: 5, model: 'Female_Adult_02' }
+  { seat: 0, person: { seed: 3.1, outfit: 'shirt', scale: 0.95 }, pilot: true },
+  { seat: 2, person: { seed: 4.1, outfit: 'knit', female: true, scale: 0.95 } },
+  { seat: 3, person: { seed: 5.1, outfit: 'tee', scale: 0.97 } },
+  { seat: 5, person: { seed: 6.1, outfit: 'jacket', female: true } }
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -523,10 +523,10 @@ const PANEL = { x: 0.3, y: 1.19, z: 1.99, tilt: 0.24 }; // the instruments, betw
 
 /** How the crew sits, for PersonRig.sit(): in the helicopter's space, left before right */
 function crewSeating() {
-  return CREW.map(({ seat, model, pilot = false }) => {
+  return CREW.map(({ seat, person, pilot = false }) => {
     const [x, z] = SEATS[seat];
     return {
-      model,
+      person,
       seat: new THREE.Vector3(x, SEAT_Y, z + 0.17),
       hands: pilot
         ? [new THREE.Vector3(x + 0.235, 1.1, z + 0.46), new THREE.Vector3(x - 0.03, 1.2, z + 0.5)] // collective & cyclic
@@ -620,7 +620,7 @@ function buildHelicopterCabinGeometry(heads = []) {
 
   // Headsets: it is loud in there
   for (const { position, quaternion } of heads) {
-    const band = new THREE.TorusGeometry(0.098, 0.011, 8, 20, Math.PI).scale(0.92, 1.12, 1.5).translate(0, 0.145, 0.03);
+    const band = new THREE.TorusGeometry(0.098, 0.011, 8, 20, Math.PI).scale(0.97, 1.43, 1.5).translate(0, 0.145, 0.03);
     const wear = (g, hex, finish) => parts.push(piece(g.applyQuaternion(quaternion).translate(position.x, position.y, position.z), hex, finish));
     wear(band, 0x15171a, 'satin');
     for (const side of [1, -1]) {

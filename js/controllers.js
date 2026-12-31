@@ -842,8 +842,8 @@ class ThirdPersonControllerManager {
     const crew = new PersonCrowd(crewSeating().length, { farDistance: Infinity, castShadow: false });
     crew.meshes.forEach((m) => this.scene.add(m));
     const cabinSpace = new THREE.Object3D();
-    const crewRigs = crewSeating().map((seating, i) => {
-      const rig = new PersonRig({ seed: 3.1 + i, model: seating.model });
+    const crewRigs = crewSeating().map((seating) => {
+      const rig = new PersonRig(seating.person);
       rig.sit(cabinSpace, seating);
       return { rig, seating };
     });
