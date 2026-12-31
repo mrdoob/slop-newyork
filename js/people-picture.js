@@ -59,7 +59,7 @@ function tone(q, k, name, woman, x, y, grey = 0) {
 }
 
 function face(q, s) {
-  const { f } = s, { beard = 0, stubble = 0, age = 0, made = 0, woman = 0, freckles = 0, deep = 0, iris: hue = [0.05, 0.025, 0.012] } = f;
+  const { f } = s, { beard = 0, stubble = 0, age = 0, made = 0, woman = 0, freckles = 0, deep = 0, brows = 1, iris: hue = [0.05, 0.025, 0.012] } = f;
   const y = faceHeight(s.v), x = sameOnAverage(f, Math.abs(s.x), y), a = Math.abs(s.u - 0.5) * 2; // (a: 0 at the front, 1 at the back)
   const front = ease(0.03, 0.055, s.z), round = Math.atan2(s.x, s.z + 0.004), w = round * 0.085; // (w: metres along the skin)
   if (y > 1.782 || (s.z < -0.05 && y > 1.65)) { dark(q, 0.4); return; } // (hair is on it)
@@ -115,7 +115,7 @@ function face(q, s) {
     const by = y - f.brow * 1e-4;
     if (by > EYE_Y + 0.004 && by < EYE_Y + 0.034) {
       const out = clamp((x - 0.0135) / 0.039, 0, 1), strand = noise((x - (by - EYE_Y) / lerp(0.7, 5, out)) * 1900, y * 150 + x * 110);
-      tone(q, front * (0.9 + 1.15 * strand) * (age ? 0.5 : 1), 'brow', woman, x, by, age ? 0.8 : 0);
+      tone(q, front * brows * (0.9 + 1.15 * strand) * (age ? 0.5 : 1), 'brow', woman, x, by, age ? 0.8 : 0);
     }
     // eyes: white, iris, pupil & a glint, under the shade of the upper lid; lashes
     const near = Math.abs(ex) < 0.018 && Math.abs(ey) < 0.014, [lidUp, lidDown] = near ? eyeOpening(ex, f) : [0, 0], e = near ? ex / (EYE_WIDE * (1 + f.eyeWide * 1e-3)) : 9;
