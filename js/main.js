@@ -93,7 +93,11 @@ async function initApp() {
     ...cityGrid.footprints,
     ...streetDetails.footprints,
     ...allColliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)
-  ], streetDetails.signalIntersections);
+  ], streetDetails.signalIntersections, {
+    plazas: cityGrid.plazas,
+    // (people walk close by the buildings turned along their streets too)
+    obstacles: allColliders.filter((c) => c.obb && (c.minY ?? 0) < 2.4)
+  });
   loading.mark('traffic');
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.crunch);
   await loading.show('Adding road markings...', 'roadPaint');

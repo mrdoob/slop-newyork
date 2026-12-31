@@ -1,19 +1,22 @@
-import { blockAt } from './city-config.js';
-import { createPedestrianRoutes } from './pedestrian-routes.js';
+import { blockAt, BLOCKS } from './city-config.js';
+import { createPedestrianRoutes, CURB } from './pedestrian-routes.js';
+import { steer } from './pedestrian-steering.js';
 import { PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE, RISE_BLEND } from './pedestrians.js';
 import { Ragdoll, RAGDOLL_POINTS, moverLocal } from './ragdoll.js';
 import { prand } from './random.js';
 
-// Local pedestrian population: connected walks, curb queues, conversations, keeping out of each other's way and player
-// avoidance, and falls: anyone a vehicle hits goes limp (a ragdoll), lies a moment, gets up and walks back to its way.
-// Traffic supplies crossing permissions, view checks and the vehicles around (`movers`, see ragdoll.js); this system
-// owns the crowd and its animation.
+// The people on the sidewalks. They come alone, in pairs or in small groups (a `party`), which walk from one place to
+// another by the shortest way, side by side where there is room: across the whole width of the sidewalk, keeping right,
+// each picking their own way through the others (pedestrian-steering.js). They gather at the curb until they may cross,
+// stop by the buildings or the curb, out of the way, to look about or talk, and mill about the plazas. They run from a
+// vehicle bearing down on them, and anyone hit goes limp (a ragdoll), lies a moment, gets up and walks on.
+// Traffic supplies crossing permissions, view checks and the vehicles around (`movers`, see ragdoll.js).
 const NUM_PEDS = 480; // the pool: how many are out depends on how busy the area is, PED_BASE around an ordinary one
 const PED_BASE = 340;
 const PED_RADIUS = 320;
 const NEAR_RADIUS = 350;
 const PED_SPAWN_DISTANCE = 150;
-const PED_AVOID_INTERVAL = 0.12;
+const JUMP_RADIUS = 200;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
 // How busy the sidewalks are around (x, z), relative to an ordinary midtown block (5th Ave is x = 0, 42nd St z = 0,
@@ -56,28 +59,36 @@ function crowdDensity(x, z) {
   }
   return level * (1 + boost);
 }
-// Avenues & the wide crosstown streets are busier than side streets
-const roadBusyness = (e) => (e.axis === 'ave' || e.general ? 1.3 : e.half >= 7 ? 1.15 : 0.8);
-
 // Falls: how fast a vehicle must be going (against the person) to knock them down, how long they lie before getting up
 // (longer after a harder hit) and how long at most before they do anyway
 const KNOCK_SPEED = 1.8;
 const LIE_MIN = 1.2, LIE_MAX = 6, LIE_LIMIT = 14;
 const RAGDOLL_RANGE = 160; // m from the focus: further off, a fallen person is just left lying (or respawned)
 
-function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCross, walkOn, visible, nearView, movers = [] }) {
+// What someone is up to
+const WALK = 0; // along a way
+const CURB_SIDE = 1; // at a crosswalk, until they step off the curb
+const CROSS = 2; // over it
+const TO_SPOT = 3; // to where they are going to stand
+const STAND = 4;
+
+const ACCEL = 1.6, BRAKE = 2.8; // m/s^2
+const SHOULDER = 0.74; // m between people walking abreast
+const KERB = CURB - 0.4; // m along a crosswalk's track where the first ones wait (the curb is CURB along)
+const AT_CURB = 7; // m before a crosswalk where people see to crossing it
+const ESCAPE_SPEED = 5, ESCAPE_ACCEL = 9, ESCAPE_BRAKE = 6;
+const LOOKAHEAD = 1.5; // s
+const SLOW_PLAYER = 1.5; // m/s: a player vehicle slower than this is walked round, not run from
+
+function createPedestrianSystem(network, { player, map, plazas = [], mayCross, walkOn, visible, nearView, movers = [] }) {
   let clock = 0;
   let focusX = 0, focusZ = 140;
   let hasView = false;
   let pedRange = 0;
   let pedCursor = 0;
   let mode = '';
-  let frame = 0;
 
-  for (const n of network.nodes) {
-    n.walkers = []; // pedestrians on its crosswalks
-    n.curb = []; // pedestrians at or approaching its curbs
-  }
+  for (const n of network.nodes) n.walkers = []; // pedestrians on its crosswalks
 
   // One mesh per level of detail; every pedestrian has a PersonRig that plants its footsteps on the
   // sidewalk (no sliding), with their own look, height and gait
@@ -85,51 +96,54 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   const peds = [];
   for (let i = 0; i < NUM_PEDS; i++) {
     const female = prand(i, 1) < 0.48;
+    const rush = prand(i, 5);
     peds.push({
+      index: i,
+      type: 'pedestrian',
       placed: false,
-      crossesStreets: i % 6 === 0, // some start near crossings; everyone can use them along their route
+      party: null,
+      place: 0, // which of its party
+      mode: WALK,
       x: 0,
       z: 0,
-      ax: 0, // track: start, direction, length; position along it and walking direction
+      vx: 0,
+      vz: 0,
+      v: 0,
+      wishX: 0, // the velocity it is after
+      wishZ: 0,
+      thinkAt: 0,
+      turn: 0, // off the straight way to its aim, last time it chose
+      yaw: 0, // where it faces, standing
+      leg: 0, // of its party's route, and where along it
+      s: 0,
+      stuck: 0, // seconds it has got nowhere
+      spot: null, // where it stands or will: { x, z, yaw }
+      slot: null, // its place in the crowd at a curb
+      // The crosswalk it is at or on, as traffic.js reads it: its track (the curbs are CURB from either end), its
+      // direction over it, how far along it and where across the road it is
+      node: null,
+      crossing: null,
+      side: 0,
+      ax: 0,
       az: 0,
       ux: 0,
       uz: 1,
       len: 1,
       t: 0,
       dir: 1,
-      node: null, // the intersection of its crosswalk, which side of it, where along it
-      side: 0,
       coord: 0,
-      line: 0, // its line over the crosswalk, off the centre line
       waiting: false,
-      walkDelay: 0.2 + prand(i, 8) * 1.3,
+      going: false, // may step off
+      level: 0.22, // the ground's height around it
+      busy: 1, // how busy it is there
       walkAt: -1,
-      speed: 1.22 + (i % 5) * 0.1 + prand(i, 3) * 0.08, // preferred walking speed
-      v: 0, // current speed, easing up to it and down to stops
-      pause: 0,
-      route: null,
-      nextRoute: null,
-      nextLeg: 0,
-      goalX: 0,
-      goalZ: 0,
-      goalTime: 0,
-      restTime: 0,
-      socialTime: 0,
-      conversation: null,
-      avoidUntil: 0,
+      alert: LOOKAHEAD * (0.2 + 0.7 * prand(i, 13)), // how long before it is hit it sees a vehicle coming
+      walkDelay: 0.2 + prand(i, 8) * 1.3,
+      // most people walk at 1.1 to 1.5 m/s, a few amble or hurry
+      speed: rush < 0.08 ? 0.85 + prand(i, 3) * 0.15 : rush > 0.88 ? 1.6 + prand(i, 3) * 0.25 : 1.12 + prand(i, 3) * 0.4,
+      avoidUntil: 0, // running from a vehicle
       avoidCheck: 0,
       avoidSpeed: 0,
-      avoidT: 0,
-      resumeDir: 0,
-      shift: 0, // off its walking line, passing someone (to the track's right), and where it is heading
-      shiftTarget: 0,
-      blocked: 0, // seconds stood behind someone or something standing in its way
-      steerAt: 0, // when it may next choose a side to pass on
-      steerRoom: Infinity, // the room & speed limit its last look ahead found
-      steerCap: Infinity,
-      busy: 1, // how busy the sidewalks are where it last chose where to go (crowdDensity)
-      index: i,
-      type: 'pedestrian',
       fall: null, // knocked down: see knockDown()
       ragdoll: null,
       rig: new PersonRig({
@@ -145,332 +159,19 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     });
   }
 
-  const KERB = 1.6; // how far along a crosswalk track pedestrians wait to cross (the curb is 2 m along)
-  const pedRoutes = createPedestrianRoutes(network, blockAt);
-  const track = { ax: 0, az: 0, ux: 0, uz: 1, len: 1, node: null, side: 0, line: 0, route: null };
+  const routes = createPedestrianRoutes(network.nodes, map, blockAt);
+  const spotAt = { x: 0, z: 0, ux: 0, uz: 1, left: 0, right: 0 };
+  const aim = { x: 0, z: 0, ux: 0, uz: 1, left: 0, right: 0 };
 
-  function sidewalkTrack(e) {
-    const choices = pedRoutes.along(e);
-    if (!choices.length) return false;
-    const route = choices[Math.floor(Math.random() * choices.length)];
-    Object.assign(track, route, { route });
-    return true;
-  }
-
-  function crosswalkTrack(n) {
-    const choices = pedRoutes.across(n);
-    if (!choices.length) return false;
-    const route = choices[Math.floor(Math.random() * choices.length)];
-    Object.assign(track, route, { route });
-    return true;
-  }
-
-  // Who is at (or just past) the curbs of each intersection's crosswalks, for whoever comes up behind to queue
-  const QUEUE_GAP = 0.62; // m from one person standing in a queue to the next
-  const curbNodes = [];
-  const curbProgress = (p) => (p.dir > 0 ? p.t : p.len - p.t); // m along its way over (the curb it waits at is KERB)
-  function nextCrossingLeg(p) {
-    const route = p.nextRoute;
-    if (!route) return null;
-    for (let i = p.nextLeg; i < route.length; i++) {
-      if (route[i].track.node) return route[i];
-    }
-    return null;
-  }
-  function atCurb(p) {
-    const crossing = p.node ? null : nextCrossingLeg(p);
-    const n = p.node || crossing?.track.node;
-    if (!n || p.fall || (p.node && curbProgress(p) > KERB + 0.5) || p._curbNode === n) return;
-    if (!n.curb.length) curbNodes.push(n);
-    n.curb.push(p);
-    p._curbNode = n;
-  }
-  function gatherCurbs() {
-    for (const n of curbNodes) {
-      for (let i = 0; i < n.curb.length; i++) n.curb[i]._curbNode = null;
-      n.curb.length = 0;
-    }
-    curbNodes.length = 0;
-    for (let i = 0; i < peds.length; i++) {
-      const p = peds[i];
-      if (p.placed) atCurb(p);
-    }
-  }
-
-  // Sidewalks to spawn on (and walk to) are picked by how much of them lies around the focus (each road once, as both
-  // edges of a two-way road share its sidewalks) and how busy they are: the busiest stretch of each (sampled every
-  // 40 m) for the road, then a spot along it in proportion to how busy that is (densityAccepts)
-  const spawnWeights = [];
-  const edgePeak = new Map();
-  let spawnTotal = 0, spawnCount = -1, spawnFirst = null, spawnLast = null;
-  let pedTarget = PED_BASE; // how many people are out: more where it's busier on the whole, fewer where it's quiet
-  function refreshSpawnWeights() {
-    if (nearEdges.length !== spawnCount || nearEdges[0] !== spawnFirst || nearEdges[nearEdges.length - 1] !== spawnLast) {
-      spawnCount = nearEdges.length;
-      spawnFirst = nearEdges[0];
-      spawnLast = nearEdges[nearEdges.length - 1];
-      spawnWeights.length = 0;
-      spawnTotal = 0;
-      let sidewalk = 0;
-      for (const e of nearEdges) {
-        // the stretch of e within NEAR_RADIUS of the focus, and its busiest point
-        const s = (focusX - e.sx) * e.dx + (focusZ - e.sz) * e.dz;
-        const ox = e.sx + e.dx * s - focusX, oz = e.sz + e.dz * s - focusZ;
-        const half = Math.sqrt(Math.max(0, NEAR_RADIUS * NEAR_RADIUS - ox * ox - oz * oz));
-        const s0 = Math.max(0, s - half), s1 = Math.min(e.len, s + half);
-        let peak = 0;
-        const samples = Math.max(1, Math.ceil((s1 - s0) / 40));
-        for (let k = 0; k <= samples; k++) {
-          const sk = s0 + ((s1 - s0) * k) / samples;
-          peak = Math.max(peak, crowdDensity(e.sx + e.dx * sk, e.sz + e.dz * sk));
-        }
-        edgePeak.set(e, peak);
-        spawnTotal += Math.max(0, s1 - s0) * pedRoutes.share(e) * peak * roadBusyness(e);
-        spawnWeights.push(spawnTotal);
-        sidewalk += Math.max(0, s1 - s0) * pedRoutes.share(e);
-      }
-      pedTarget = Math.round(PED_BASE * clamp(spawnTotal / Math.max(sidewalk, 1) / 1.2, 0.65, NUM_PEDS / PED_BASE));
-    }
-  }
-  function spawnEdge() {
-    refreshSpawnWeights();
-    const r = Math.random() * spawnTotal;
-    let lo = 0, hi = spawnWeights.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (spawnWeights[mid] < r) lo = mid + 1;
-      else hi = mid;
-    }
-    return nearEdges[lo];
-  }
-  // Keep a spot on edge e in proportion to how busy it is against the busiest of the edge
-  const densityAccepts = (e, x, z) => Math.random() * (edgePeak.get(e) || 1) <= crowdDensity(x, z);
-  // People within r of (x, z) (from the neighbour grid)
-  function crowdAt(x, z, r) {
-    let count = 0;
-    const cx = gridCol(x), cz = gridRow(z);
-    for (let gz = Math.max(0, cz - 1); gz <= Math.min(GRID_N - 1, cz + 1); gz++) {
-      for (let gx = Math.max(0, cx - 1); gx <= Math.min(GRID_N - 1, cx + 1); gx++) {
-        for (let k = gridHead[gz * GRID_N + gx]; k >= 0; k = gridNext[k]) {
-          const q = peds[k];
-          if ((q.x - x) * (q.x - x) + (q.z - z) * (q.z - z) < r * r) count++;
-        }
-      }
-    }
-    return count;
-  }
-
-  // Try crosswalks first for crossing pedestrians, then fall back to sidewalks if no suitable crossing fits.
-  function spawnPed(p, rMin, rMax, protectView) {
-    const rMinSq = rMin * rMin, rMaxSq = rMax * rMax, gapSq = QUEUE_GAP * QUEUE_GAP;
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const crosswalk = p.crossesStreets && nearSignals.length > 0 && attempt < 5;
-      const edge = crosswalk || !nearEdges.length ? null : spawnEdge();
-      const ok = crosswalk
-        ? crosswalkTrack(nearSignals[Math.floor(Math.random() * nearSignals.length)])
-        : !!edge && sidewalkTrack(edge);
-      if (!ok) continue;
-      const along = (focusX - track.ax) * track.ux + (focusZ - track.az) * track.uz;
-      const minT = Math.max(0, along - rMax), maxT = Math.min(track.len, along + rMax);
-      if (minT > maxT) continue;
-      const t = crosswalk ? (Math.random() < 0.5 ? Math.random() * KERB : track.len - Math.random() * KERB) : minT + Math.random() * (maxT - minT);
-      const x = track.ax + track.ux * t;
-      const z = track.az + track.uz * t;
-      const dx = x - focusX, dz = z - focusZ;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < rMinSq || d2 > rMaxSq || (protectView && nearView(x, z, 2, PED_SPAWN_DISTANCE))) continue;
-      if (player.active && (x - player.x) * (x - player.x) + (z - player.z) * (z - player.z) < 100) continue;
-      if (!crosswalk && (!densityAccepts(edge, x, z) || crowdAt(x, z, 4) >= 2)) continue;
-      if (crosswalk) {
-        let crowded = false;
-        const curb = track.node.curb;
-        for (let i = 0; i < curb.length; i++) {
-          const q = curb[i];
-          if ((q.x - x) * (q.x - x) + (q.z - z) * (q.z - z) < gapSq) { crowded = true; break; }
-        }
-        if (crowded) continue;
-      }
-      if (p.conversation) endConversation(p.conversation);
-      Object.assign(p, track);
-      p.t = t;
-      p.dir = t < track.len * 0.5 ? 1 : -1;
-      p.x = x;
-      p.z = z;
-      p.v = crosswalk ? 0 : p.speed;
-      p.pause = 0;
-      p.waiting = false;
-      p.walkAt = -1;
-      p.avoidUntil = 0;
-      p.resumeDir = 0;
-      p.shift = p.shiftTarget = 0;
-      p.blocked = 0;
-      p.steerAt = 0;
-      p.steerRoom = p.steerCap = Infinity;
-      p.fall = null;
-      p.avoidCheck = clock + Math.random() * PED_AVOID_INTERVAL;
-      p.nextRoute = null;
-      p.nextLeg = 0;
-      p.goalTime = 0;
-      p.busy = crowdDensity(x, z);
-      p.restTime = clock + (25 + Math.random() * 45) / p.busy;
-      p.socialTime = clock + 5 + Math.random() * 15;
-      p._curbNode = null;
-      p.rig.placed = false; // stands afresh where it now is
-      p.placed = true;
-      gridAdd(p); // later spawns this frame must see it
-      if (crosswalk) atCurb(p);
-      return true;
-    }
-    return false;
-  }
-
-  // Continue through validated sidewalk corners. Crossing tracks retain their curb queues and right of way;
-  // only a dead end needs a turnaround. Goals guide local choices without a city-wide path search.
-  const PED_ACCEL = 1.3; // m/s^2 setting off
-  const PED_BRAKE = 1.6; // m/s^2 easing to a stop
-  const TURN_TIME = 0.85; // s turning round at the end of the track
-  const PED_ESCAPE_SPEED = 5;
-  const PED_ESCAPE_ACCEL = 9;
-  const PED_ESCAPE_BRAKE = 6;
-  const PED_LOOKAHEAD = 1.5;
-
-  // Limit an escape to the current validated track, respecting curbs and people in either direction.
-  // Only threatened pedestrians do this local scan, at most once every 120 ms.
-  function escapeRoom(p, dir) {
-    let room = dir > 0 ? p.len - p.t : p.t;
-    const s = dir > 0 ? p.t : p.len - p.t;
-    if (p.node && s <= KERB + 1e-6 && !mayCross(p)) room = Math.min(room, Math.max(0, KERB - s));
-    for (const q of peds) {
-      if (q === p || !q.placed) continue;
-      const dx = q.x - p.x, dz = q.z - p.z;
-      const forward = (dx * p.ux + dz * p.uz) * dir;
-      if (forward <= 0 || forward > Math.min(room + QUEUE_GAP, 6)) continue;
-      const side = dx * p.uz - dz * p.ux;
-      if (Math.abs(side) < QUEUE_GAP) room = Math.min(room, Math.max(0, forward - Math.sqrt(QUEUE_GAP * QUEUE_GAP - side * side)));
-    }
-    return room;
-  }
-
-  // Sweep the pedestrian against the player's oriented footprint. Short linear segments account for braking,
-  // acceleration and track ends without missing fast vehicles between samples or allocating temporary vectors.
-  function playerContactTime(p, speed, room, emergency = true) {
-    const dir = speed < 0 ? -1 : speed > 0 ? 1 : p.dir;
-    let v = dir === p.dir ? p.v * p.dir : 0;
-    let moved = 0;
-    const dx = p.x - player.x, dz = p.z - player.z;
-    let x = dx * player.fz - dz * player.fx, z = dx * player.fx + dz * player.fz;
-    const ux = p.ux * player.fz - p.uz * player.fx, uz = p.ux * player.fx + p.uz * player.fz;
-    const vx = player.vx * player.fz - player.vz * player.fx, vz = player.vx * player.fx + player.vz * player.fz;
-    const halfW = player.halfW + 0.45;
-    const halfL = player.halfL + 0.45;
-    const acceleration = emergency ? PED_ESCAPE_ACCEL : PED_ACCEL;
-    const braking = emergency ? PED_ESCAPE_BRAKE : 2 * PED_BRAKE;
-    const step = 0.25;
-    for (let time = 0; time < PED_LOOKAHEAD; time += step) {
-      const rate = Math.abs(speed) > Math.abs(v) ? acceleration : braking;
-      const nextV = v + clamp(speed - v, -rate * step, rate * step);
-      const distance = Math.min(room - moved, Math.abs((v + nextV) * 0.5 * step));
-      moved += distance;
-      const sx = ux * dir * distance - vx * step;
-      const sz = uz * dir * distance - vz * step;
-      let enter = 0, exit = 1;
-      for (let axis = 0; axis < 2; axis++) {
-        const pos = axis ? z : x, delta = axis ? sz : sx;
-        const extent = axis ? halfL : halfW;
-        if (Math.abs(delta) < 1e-6) {
-          if (Math.abs(pos) > extent) { exit = -1; break; }
-        } else {
-          const a = (-extent - pos) / delta, b = (extent - pos) / delta;
-          enter = Math.max(enter, Math.min(a, b));
-          exit = Math.min(exit, Math.max(a, b));
-        }
-      }
-      if (enter <= exit) return time + enter * step;
-      x += sx; z += sz; v = nextV;
-    }
-    return Infinity;
-  }
-
-  function turnPed(p, dir) {
-    p.walkAt = -1;
-    p.dir = dir;
-    p.v = 0;
-    p.nextRoute = null;
-    p.nextLeg = 0;
-    p.waiting = false;
-  }
-
-  function avoidPlayer(p) {
-    // A retreat is temporary: once clear, turn back toward the original destination instead of walking into
-    // the people behind. Corner transitions below discard this old direction along with the escape boundary.
-    if (p.resumeDir && (clock >= p.avoidUntil || !pedRange)) {
-      if (p.dir !== p.resumeDir) {
-        turnPed(p, p.resumeDir);
-        p.pause = TURN_TIME;
-      }
-      p.resumeDir = 0;
-      p.avoidCheck = 0;
-    }
-    if (!pedRange) { p.avoidUntil = 0; return; }
-    const dx = p.x - player.x, dz = p.z - player.z;
-    if (dx * dx + dz * dz > pedRange * pedRange || clock < p.avoidCheck) return;
-    p.avoidCheck = clock + PED_AVOID_INTERVAL;
-    // A standing or creeping vehicle is walked round (steer), not run from
-    if (clock >= p.avoidUntil && player.vx * player.vx + player.vz * player.vz < SLOW_PLAYER * SLOW_PLAYER) return;
-    const ahead = p.dir > 0 ? p.len - p.t : p.t;
-    const normalSpeed = p.pause > 0 || p.conversation || p.waiting ? 0 : p.speed;
-    const normalRoom = p.node && curbProgress(p) <= KERB + 1e-6 && !mayCross(p) ? Math.max(0, KERB - curbProgress(p)) : ahead;
-    const avoiding = clock < p.avoidUntil;
-    const escapeAhead = Math.max(0, Math.min(ahead, (p.avoidT - p.t) * p.dir));
-    if (playerContactTime(p, p.dir * normalSpeed, normalRoom, false) === Infinity
-      && (!avoiding || playerContactTime(p, p.dir * p.avoidSpeed, escapeAhead) === Infinity)) return;
-
-    const forward = escapeRoom(p, p.dir);
-    const stop = playerContactTime(p, 0, forward);
-    const inRoad = p.node && p.t > 2 && p.t < p.len - 2;
-    let dir = p.dir, speed = 0, room = forward;
-    if ((inRoad && player.vx * player.vx + player.vz * player.vz > 1) || stop !== Infinity) {
-      speed = PED_ESCAPE_SPEED;
-      let best = playerContactTime(p, dir * speed, forward);
-      // Corner connectors need their pending route; only full sidewalk/crosswalk tracks can turn around.
-      if (p.node || p.route?.edge) {
-        const back = escapeRoom(p, -dir);
-        const retreat = playerContactTime(p, -dir * speed, back);
-        if (retreat > best + (avoiding ? 0.2 : 0)
-          || (!avoiding && retreat === Infinity && inRoad && ahead > p.len * 0.5)) {
-          dir = -dir; room = back; best = retreat;
-        }
-      }
-      if (stop > best) { dir = p.dir; speed = 0; room = forward; }
-    }
-    if (p.conversation) endConversation(p.conversation);
-    if (!p.resumeDir) p.resumeDir = p.dir;
-    if (dir !== p.dir) turnPed(p, dir);
-    p.pause = 0;
-    p.avoidSpeed = speed;
-    p.avoidT = p.t + dir * room;
-    p.avoidUntil = clock + 0.6;
-    p.restTime = Math.max(p.restTime, clock + 5);
-    p.socialTime = Math.max(p.socialTime, clock + 5);
-  }
-
-  // ---- Keeping out of each other's way --------------------------------------------------------------------------
-  // Everyone placed sits in a 5 m grid around the focus (linked lists in typed arrays), rebuilt every frame. A walker
-  // looks a few metres ahead along its track for whoever is in its path: other people, the player on foot, or the
-  // player's car or bicycle while it stands or creeps (moving faster, it is run from instead: avoidPlayer). It passes
-  // on whichever side is clear, stepping off its walking line (on the sidewalk only where the sidewalk is free; out of
-  // the stripes on a crosswalk, or right round a car standing on it), slowing until it is clear; it follows a slower
-  // walker it can't pass, and waits behind someone standing in its way, turning back after a few seconds if they stay.
-  // Walkers meeting each give way, half the room each, keeping right unless already passing the other way.
+  // ---- Who is near ----------------------------------------------------------------------------------------------
+  // Everyone placed sits in a 5 m grid around the focus (linked lists in typed arrays), rebuilt every frame
   const GRID = 5;
   const GRID_N = 150; // cells a side: everyone within NEAR_RADIUS (and some) of the focus
   const gridHead = new Int32Array(GRID_N * GRID_N); // first person in each cell, -1 for none
   const gridNext = new Int32Array(NUM_PEDS); // the next person in the same cell
   let gridX0 = 0, gridZ0 = 0; // the grid's corner
-  const gridCol = (x) => Math.floor((x - gridX0) / GRID);
-  const gridRow = (z) => Math.floor((z - gridZ0) / GRID);
   function gridAdd(p) {
-    const cx = gridCol(p.x), cz = gridRow(p.z);
+    const cx = Math.floor((p.x - gridX0) / GRID), cz = Math.floor((p.z - gridZ0) / GRID);
     if (cx < 0 || cz < 0 || cx >= GRID_N || cz >= GRID_N) return;
     const c = cz * GRID_N + cx;
     gridNext[p.index] = gridHead[c];
@@ -482,213 +183,453 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     gridHead.fill(-1);
     for (let i = 0; i < peds.length; i++) if (peds[i].placed) gridAdd(peds[i]);
   }
-
-  const BODY = QUEUE_GAP; // centre to centre, two people passing each other
-  const SHIFT_RATE = 0.75; // m/s stepping sideways while walking
-  const LINE_SHIFT = 1.3; // how far a walker strays from its line on a sidewalk (the other line is 1.1 m away)
-  const STRIPE_SHIFT = 0.8; // ... within the stripes of a crosswalk
-  const ROUND_CAR = 3.8; // ... on a crosswalk, walking round a car standing across it
-  const SLOW_PLAYER = 1.5; // m/s: a player vehicle slower than this is walked round, not run from
-  const BLOCKED_TURN = 3; // s waiting behind someone standing still before turning back
-  // Who is around the walker in its own frame (f metres ahead, l to its right): the band of l its centre must keep out
-  // of, over a stretch of f
-  const MAX_NEAR = 48;
-  const nearL0 = new Float64Array(MAX_NEAR), nearL1 = new Float64Array(MAX_NEAR);
-  const nearF0 = new Float64Array(MAX_NEAR), nearF1 = new Float64Array(MAX_NEAR);
-  let nearCount = 0;
-  const probe = { ax: 0, az: 0, ux: 0, uz: 1, t: 0, x: 0, z: 0 };
-  let steerRoom = Infinity, steerCap = Infinity;
-
-  // Is lateral position l (to the walker's right) clear of everyone but `skip` from f0 to f1 ahead, and on the way there?
-  function laneFree(l, f0, f1, skip) {
-    for (let k = 0; k < nearCount; k++) {
-      if (k === skip || nearF1[k] < f0 || nearF0[k] > f1) continue;
-      const lo = nearL0[k], hi = nearL1[k];
-      if (l > lo && l < hi) return false;
-      // stepping across to l: nobody beside the walker in between
-      if (nearF0[k] < 0.8 && nearF1[k] > -0.6 && Math.min(0, l) < hi && Math.max(0, l) > lo) return false;
-    }
-    return true;
-  }
-
-  // May the walker stand at offset `shift` (track units) about `ahead` metres on? Within its bounds, and on the
-  // sidewalk (the crosswalk's road surface is open)
-  function shiftFits(p, shift, ahead, wide) {
-    const limit = p.node ? (wide ? ROUND_CAR : STRIPE_SHIFT) : wide ? 2.6 : LINE_SHIFT;
-    if (Math.abs(shift) > limit) return false;
-    if (p.node) return true;
-    probe.ax = p.ax; probe.az = p.az; probe.ux = p.ux; probe.uz = p.uz;
-    probe.t = clamp(p.t + p.dir * ahead, 0, p.len);
-    probe.x = p.ax + p.ux * probe.t + p.uz * p.shift;
-    probe.z = p.az + p.uz * probe.t - p.ux * p.shift;
-    return pedRoutes.canDodge(probe, shift);
-  }
-
-  // Are p & q bound for the same crosswalk, the same way? (q, standing, is then queuing ahead of p, not in its way)
-  function sameQueue(p, q) {
-    if (!q._curbNode || q._curbNode !== p._curbNode) return false;
-    const a = p.node ? null : nextCrossingLeg(p), b = q.node ? null : nextCrossingLeg(q);
-    const ta = p.node ? p : a?.track, tb = q.node ? q : b?.track;
-    return !!ta && !!tb && ta.side === tb.side && (p.node ? p.dir : a.dir) === (q.node ? q.dir : b.dir);
-  }
-
-  function steer(p, dt, ahead) {
-    steerRoom = steerCap = Infinity;
-    const fx = p.ux * p.dir, fz = p.uz * p.dir, rx = -fz, rz = fx;
-    const look = Math.min(GRID, 3 + p.speed * 1.4); // (within the 3 x 3 grid cells around)
-    nearCount = 0;
-    // The first one in the way: its entry, how far ahead (centre to centre; a footprint counts from its face), how fast
-    // it moves the walker's way, and what it is (0 a walker, 1 someone queuing ahead of it, 2 the player, 3 someone
-    // waiting to cross elsewhere, who lets it through)
-    let block = -1, blockF = Infinity, blockV = 0, blockKind = 0, blockFacing = false;
-    const cx = gridCol(p.x), cz = gridRow(p.z);
+  /** Fills `out` with everyone within r (up to GRID m) of (x, z) but p, and gives their number */
+  const around = [];
+  function gather(p, x, z, r, out = around) {
+    let count = 0;
+    const cx = Math.floor((x - gridX0) / GRID), cz = Math.floor((z - gridZ0) / GRID);
     for (let gz = Math.max(0, cz - 1); gz <= Math.min(GRID_N - 1, cz + 1); gz++) {
       for (let gx = Math.max(0, cx - 1); gx <= Math.min(GRID_N - 1, cx + 1); gx++) {
-        for (let k = gridHead[gz * GRID_N + gx]; k >= 0 && nearCount < MAX_NEAR; k = gridNext[k]) {
+        for (let k = gridHead[gz * GRID_N + gx]; k >= 0; k = gridNext[k]) {
           const q = peds[k];
-          if (q === p) continue;
-          const ox = q.x - p.x, oz = q.z - p.z;
-          const f = ox * fx + oz * fz;
-          if (f < -1.2 || f > look) continue;
-          const l = ox * rx + oz * rz;
-          if (l > 2.8 || l < -2.8) continue;
-          const i = nearCount++;
-          nearL0[i] = l - BODY; nearL1[i] = l + BODY; nearF0[i] = f - 0.3; nearF1[i] = f + 0.3;
-          if (f > 0 && l > -BODY && l < BODY && f < blockF) {
-            block = i; blockF = f;
-            const heading = q.dir * (q.ux * fx + q.uz * fz);
-            blockV = q.v * heading;
-            // coming the other way, or stopped facing the walker but about to (not resting, talking or queuing)
-            blockFacing = heading < -0.5 && !(q.pause > 0) && !q.conversation && !q.waiting;
-            blockKind = q.v >= 0.3 ? 0 : sameQueue(p, q) ? 1 : q.waiting || (q.node && curbProgress(q) <= KERB + 0.5) ? 3 : 0;
-          }
+          if (q !== p && (q.x - x) * (q.x - x) + (q.z - z) * (q.z - z) < r * r) out[count++] = q;
         }
       }
     }
-    // The player: on foot like anyone else; a standing or creeping vehicle as its footprint
-    if (player.active && nearCount < MAX_NEAR && (mode === 'person' || player.vx * player.vx + player.vz * player.vz < SLOW_PLAYER * SLOW_PLAYER)) {
-      const ox = player.x - p.x, oz = player.z - p.z;
-      const f = ox * fx + oz * fz, l = ox * rx + oz * rz;
-      // the footprint's half extents in the walker's frame (its forward & right half vectors projected), plus the
-      // walker's own half width
-      const hfx = player.fx * player.halfL, hfz = player.fz * player.halfL;
-      const hrx = -player.fz * player.halfW, hrz = player.fx * player.halfW;
-      const ef = Math.abs(hfx * fx + hfz * fz) + Math.abs(hrx * fx + hrz * fz);
-      const el = Math.abs(hfx * rx + hfz * rz) + Math.abs(hrx * rx + hrz * rz) + 0.35;
-      if (f + ef > -1.2 && f - ef < look && Math.abs(l) < el + 2.8) {
-        const i = nearCount++;
-        nearL0[i] = l - el; nearL1[i] = l + el; nearF0[i] = f - ef - 0.3; nearF1[i] = f + ef + 0.3;
-        const face = f - ef + 0.3; // as far as a person would be, centre to centre, standing against the face
-        if (f + ef > 0 && l > -el && l < el && face < blockF) {
-          block = i; blockF = Math.max(0.3, face); blockKind = 2; blockFacing = false;
-          blockV = player.vx * fx + player.vz * fz;
-        }
-      }
-    }
+    out.length = count;
+    return count;
+  }
 
-    // Nobody in the way: drift back onto the walking line once it is clear (and before the end of the track, to
-    // round the corner on it)
-    if (block < 0) {
-      p.blocked = 0;
-      if (p.shiftTarget !== 0 && (ahead < 2.5 || laneFree(p.shift * p.dir, -0.6, 2.5, -1))) p.shiftTarget = 0;
-      return;
+  // ---- Where people are -----------------------------------------------------------------------------------------
+  // The blocks and plazas around the focus, by how many people belong there: the length of their sidewalks (or a share
+  // of their floor) near the focus times how busy it is
+  const plazaPlaces = plazas.map((ring) => {
+    let area = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+      area += (ring[k].x * ring[i].z - ring[i].x * ring[k].z) / 2;
+      minX = Math.min(minX, ring[i].x); maxX = Math.max(maxX, ring[i].x);
+      minZ = Math.min(minZ, ring[i].z); maxZ = Math.max(maxZ, ring[i].z);
     }
-    const oncoming = blockKind === 0 && (blockV < -0.3 || blockFacing);
-    // Queuing at the curb, or following a walker going (nearly) as fast
-    if (blockKind === 1 || (blockKind === 0 && blockV > p.speed * 0.8)) {
-      p.blocked = 0;
-      steerRoom = Math.max(0, blockF - QUEUE_GAP);
-      if (blockKind === 0) steerCap = blockV;
-      return;
-    }
-    // Pass. Keep the side already chosen while it stays clear, else choose one, at most every 0.4 s as the sidewalk
-    // has to be checked
-    const lo = nearL0[block], hi = nearL1[block], centre = (lo + hi) * 0.5;
-    let target = (p.shiftTarget - p.shift) * -p.dir; // where the walker is stepping to, from where it is, to its right
-    if (!((target <= lo || target >= hi) && laneFree(target, 0, blockF + 1.2, block))) {
-      target = NaN;
-      if (oncoming) {
-        // Meeting: each makes half the room, on the side both agree on as each sees the other at the same distance to
-        // its right: keep to the right unless already passing the other way. Never switch sides: a walker that can't
-        // step far enough steps as far as it can (the other keeps stepping until they are clear), slowing down
-        const want = centre < 0.05 ? (centre + BODY) * 0.5 + 0.05 : (centre - BODY) * 0.5 - 0.05;
-        if (clock >= p.steerAt) {
-          p.steerAt = clock + 0.4;
-          let step = 0;
-          for (const part of [1, 0.6, 0.3]) {
-            if (shiftFits(p, p.shift - p.dir * want * part, Math.min(blockF, 2), false)) { step = want * part; break; }
-          }
-          p.shiftTarget = p.shift - p.dir * step;
-        }
-        // close in only as fast as the two of them stepping aside make the room (the other may be stuck: edge on)
-        p.blocked = 0;
-        const clearIn = Math.max(0.05, (BODY - Math.abs(centre)) / (2 * SHIFT_RATE));
-        steerCap = Math.max(p.speed * 0.3, (blockF - 0.3) / clearIn + blockV);
-        return;
-      }
-      // Overtaking or going round someone standing: on whichever side is nearer and clear, the left if about even
-      const right = hi + 0.05, left = lo - 0.05;
-      if (clock >= p.steerAt) {
-        p.steerAt = clock + 0.4;
-        const wide = blockKind === 2 && mode !== 'person';
-        for (const l of right < -left - 0.3 ? [right, left] : [left, right]) {
-          const shift = p.shift - p.dir * l;
-          if (laneFree(l, 0, blockF + 1.2, block) && shiftFits(p, shift, Math.min(blockF, 2), wide)) {
-            target = l;
-            p.shiftTarget = shift;
-            break;
+    return { block: null, plaza: true, area: Math.abs(area), minX, maxX, minZ, maxZ, weight: 0, y: NaN };
+  }).filter((p) => p.area > 40);
+  const blockPlaces = BLOCKS.filter((b) => !b.median)
+    .map((b) => ({ block: b, plaza: false, area: 0, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ, weight: 0, peak: 1, y: NaN }));
+  const nearPlaces = [];
+  const unbuilt = []; // blocks around whose ways aren't laid out yet, the nearest last
+  let placesX = Infinity, placesZ = Infinity, totalWeight = 0;
+  let pedTarget = PED_BASE; // how many people are out: more where it's busier on the whole, fewer where it's quiet
+  function refreshPlaces() {
+    if ((focusX - placesX) ** 2 + (focusZ - placesZ) ** 2 < 1600) return;
+    placesX = focusX;
+    placesZ = focusZ;
+    nearPlaces.length = 0;
+    unbuilt.length = totalWeight = 0;
+    let length = 0;
+    for (const list of [blockPlaces, plazaPlaces]) {
+      for (const place of list) {
+        if (place.minX > focusX + NEAR_RADIUS || place.maxX < focusX - NEAR_RADIUS || place.minZ > focusZ + NEAR_RADIUS || place.maxZ < focusZ - NEAR_RADIUS) continue;
+        place.weight = 0;
+        place.peak = 0;
+        const count = (x, z, m) => {
+          if ((x - focusX) * (x - focusX) + (z - focusZ) * (z - focusZ) > NEAR_RADIUS * NEAR_RADIUS) return;
+          const busy = crowdDensity(x, z);
+          place.weight += m * busy;
+          place.peak = Math.max(place.peak, busy);
+          length += m;
+        };
+        if (place.plaza) {
+          count((place.minX + place.maxX) / 2, (place.minZ + place.maxZ) / 2, Math.min(place.area / 6, 200));
+        } else {
+          const poly = place.block.poly;
+          for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+            const a = poly[k], b = poly[i], len = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(len / 40);
+            for (let j = 0; j < n; j++) count(a.x + ((b.x - a.x) * (j + 0.5)) / n, a.z + ((b.z - a.z) * (j + 0.5)) / n, len / n);
           }
         }
-      }
-      if (target !== target && blockKind === 3) {
-        // people waiting to cross elsewhere let a walker through: it edges by them, as far right as it may
-        const limit = p.node ? STRIPE_SHIFT : LINE_SHIFT * 0.5;
-        p.shiftTarget = clamp(p.shift - p.dir * right, -limit, limit);
-        steerCap = p.speed * 0.5;
-        p.blocked = 0;
-        return;
+        if (!place.weight) continue;
+        totalWeight += place.weight;
+        nearPlaces.push(place);
+        if (place.block && !routes.known(place.block)) unbuilt.push(place);
       }
     }
-    if (target === target) {
-      // Passing: close in only as fast as the step aside clears them (an oncoming walker steps aside as well)
-      p.blocked = 0;
-      const exit = target > 0 ? hi : -lo;
-      const clearIn = exit / (oncoming ? 2 * SHIFT_RATE : SHIFT_RATE);
-      steerCap = Math.max(0, (blockF - 0.45) / Math.max(clearIn, 0.05) + blockV);
-      return;
-    }
-    // Stuck behind them: a slower walker is followed; someone (or something) standing is waited for, then turned from
-    steerRoom = Math.max(0, blockF - 0.75);
-    if (blockV > 0.2) {
-      p.blocked = 0;
-      steerCap = blockV;
-      return;
-    }
-    p.blocked += dt;
-    const canTurn = !p.node ? !!p.route?.edge : curbProgress(p) <= KERB + 0.2;
-    if (p.blocked > BLOCKED_TURN && canTurn) {
-      p.blocked = 0;
-      p.shiftTarget = 0;
-      turnPed(p, -p.dir);
-      p.pause = TURN_TIME;
-      steerRoom = 0;
+    const off = ({ minX, maxX, minZ, maxZ }) => Math.max(minX - focusX, focusX - maxX, 0) ** 2 + Math.max(minZ - focusZ, focusZ - maxZ, 0) ** 2;
+    unbuilt.sort((a, b) => off(b) - off(a));
+    pedTarget = Math.round(PED_BASE * clamp(totalWeight / Math.max(length, 1) / 1.06, 0.65, NUM_PEDS / PED_BASE));
+  }
+
+  // Lay out the ways of the blocks around ahead of time, one a frame, or all those up to `radius` m away
+  function layOut(radius = 0) {
+    for (;;) {
+      const place = unbuilt.pop();
+      if (!place) return;
+      routes.around(place.block);
+      if (place.minX > focusX + radius || place.maxX < focusX - radius || place.minZ > focusZ + radius || place.maxZ < focusZ - radius) return;
     }
   }
 
-  // A crossing with a long queue at its curb puts people off: they take another way if there is one
-  function queuePenalty(path) {
-    for (let i = 0; i < path.length; i++) {
-      const track = path[i].track;
-      if (!track.node) continue;
-      let queued = 0;
-      for (const q of track.node.curb) {
-        const leg = q.node ? null : nextCrossingLeg(q);
-        if (!q.node && !leg) continue;
-        if ((q.node ? q.side : leg.track.side) === track.side && (q.node ? q.dir : leg.dir) === path[i].dir) queued++;
+  // Somewhere people go, busy places more likely: { place, way, s } on a sidewalk or { place, x, z } on a plaza, at most
+  // `reach` m from (x, z)
+  function somewhere(x = 0, z = 0, reach = Infinity) {
+    for (let k = 0; k < 12; k++) {
+      let r = Math.random() * totalWeight, i = 0;
+      while (i < nearPlaces.length - 1 && (r -= nearPlaces[i].weight) > 0) i++;
+      const place = nearPlaces[i];
+      if (!place) return null;
+      if (reach < Infinity && (place.minX > x + reach || place.maxX < x - reach || place.minZ > z + reach || place.maxZ < z - reach)) continue;
+      if (place.plaza) {
+        const px = place.minX + Math.random() * (place.maxX - place.minX), pz = place.minZ + Math.random() * (place.maxZ - place.minZ);
+        if (map.free(px, pz)) return { place, way: null, s: 0, x: px, z: pz };
+        continue;
       }
-      return queued > 4 ? (queued - 4) * 0.6 : 0;
+      const ways = routes.known(place.block);
+      if (!ways?.length) continue;
+      let way = ways[0];
+      if (ways.length > 1) {
+        let m = Math.random() * ways.reduce((sum, w) => sum + w.len, 0);
+        for (way of ways) if ((m -= way.len) <= 0) break;
+      }
+      const s = Math.random() * way.len, o = routes.at(way, s, spotAt);
+      if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) > reach * reach) continue;
+      // busier stretches, and wider sidewalks, more than others
+      if (Math.random() * place.peak * 1.3 > crowdDensity(o.x, o.z) * clamp((o.left + o.right) / 5, 0.35, 1.3)) continue;
+      return { place, way, s, x: o.x, z: o.z };
     }
-    return 0;
+    return null;
+  }
+
+  // ---- Parties --------------------------------------------------------------------------------------------------
+  const partySize = () => {
+    const r = Math.random();
+    return r < 0.62 ? 1 : r < 0.9 ? 2 : r < 0.97 ? 3 : 4;
+  };
+  function leaveParty(p) {
+    releaseSlot(p);
+    const party = p.party;
+    p.party = null;
+    if (!party) return;
+    party.members.splice(party.members.indexOf(p), 1);
+    party.members.forEach((q, i) => { q.place = i; });
+  }
+  function takeAway(p) {
+    leaveParty(p);
+    p.placed = false;
+    p.rig.placed = false;
+    p.node = null;
+  }
+
+  function putDown(p, x, z, yaw) {
+    p.x = x;
+    p.z = z;
+    p.yaw = yaw;
+    p.vx = p.vz = p.v = p.wishX = p.wishZ = 0;
+    p.mode = WALK;
+    p.node = p.crossing = p.slot = p.spot = null;
+    p.waiting = p.going = false;
+    p.stuck = p.turn = 0;
+    p.leg = 0;
+    p.avoidUntil = 0;
+    p.fall = null;
+    p.thinkAt = clock + Math.random() * 0.1;
+    p.avoidCheck = clock + Math.random() * 0.12;
+    p.rig.placed = false; // stands afresh where it now is
+    p.placed = true;
+    gridAdd(p);
+  }
+
+  // Puts p and whoever comes with it (from `spare`) somewhere between rMin and rMax from the focus
+  const company = [];
+  function spawn(p, rMin, rMax, protectView) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const at = somewhere(focusX, focusZ, rMax);
+      if (!at) continue;
+      const dx = at.x - focusX, dz = at.z - focusZ;
+      if (dx * dx + dz * dz < rMin * rMin || (protectView && nearView(at.x, at.z, 2, PED_SPAWN_DISTANCE))) continue;
+      if (player.active && (at.x - player.x) ** 2 + (at.z - player.z) ** 2 < 100) continue;
+      company.length = 0;
+      company.push(p);
+      const size = partySize();
+      for (let k = 1; k < 40 && company.length < size; k++) {
+        const q = peds[(p.index + k) % NUM_PEDS];
+        if (!q.placed && q.index < pedTarget) company.push(q);
+      }
+      const n = company.length;
+      const party = {
+        members: [], place: at.place, legs: [], goal: null, lane: clamp(0.64 + (Math.random() - 0.5) * 0.7, 0.05, 1),
+        speed: company.reduce((sum, q) => sum + q.speed, 0) / n * (n > 1 ? 0.93 : 1), walkDelay: p.walkDelay,
+        stop: null, stopAt: 0, looked: null, taste: Math.random()
+      };
+      // where each of them starts: abreast, around the party's place across the sidewalk
+      const o = at.way ? routes.at(at.way, at.s, spotAt) : null;
+      const dir = Math.random() < 0.5 ? 1 : -1, heading = Math.random() * Math.PI * 2;
+      const fx = o ? o.ux * dir : Math.sin(heading), fz = o ? o.uz * dir : Math.cos(heading);
+      const l = o ? (dir > 0 ? o.left : o.right) : 0, r = o ? (dir > 0 ? o.right : o.left) : 0;
+      let ok = true;
+      const spots = [];
+      for (let k = 0; k < n && ok; k++) {
+        const lat = (o ? -l + (l + r) * party.lane : 0) + (k - (n - 1) / 2) * SHOULDER;
+        const x = at.x - fz * lat, z = at.z + fx * lat;
+        ok = map.free(x, z) && !gather(null, x, z, 0.8);
+        spots.push([x, z]);
+      }
+      if (!ok) continue;
+      for (let k = 0; k < n; k++) {
+        const q = company[k];
+        putDown(q, spots[k][0], spots[k][1], Math.atan2(fx, fz));
+        q.party = party;
+        q.place = k;
+        q.s = at.s;
+        q.vx = q.wishX = fx * party.speed;
+        q.vz = q.wishZ = fz * party.speed;
+        q.v = party.speed;
+        party.members.push(q);
+      }
+      const busy = crowdDensity(at.x, at.z);
+      party.stopAt = clock + (10 + Math.random() * 190) / Math.sqrt(busy);
+      if (at.way) {
+        party.legs.push({ way: at.way, from: at.s, to: at.way.closed ? at.s + dir * 14 : clamp(at.s + dir * 14, 0, at.way.len), crossing: null, dir: 0 }); // until it knows better
+        // some stand about already
+        if (Math.random() < 0.12 * Math.min(2, busy)) party.stopAt = clock;
+      } else {
+        const still = Math.random() < 0.6;
+        if (still) stopAround(party, at.x, at.z, true);
+        else stroll(party, p);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // ---- Where a party goes ---------------------------------------------------------------------------------------
+  // The sidewalk nearest (x, z), if one can walk straight to it: { way, s, path }
+  function sidewalkNear(x, z) {
+    let best = null;
+    for (const place of nearPlaces) {
+      if (!place.block || place.minX > x + 20 || place.maxX < x - 20 || place.minZ > z + 20 || place.maxZ < z - 20) continue;
+      for (const way of routes.known(place.block) || []) {
+        const near = routes.nearest(way, x, z);
+        if (near.distance < 25 && (!best || near.distance < best.distance)) best = { way, ...near };
+      }
+    }
+    if (!best) return null;
+    const o = routes.at(best.way, best.s, spotAt);
+    const path = map.path(o.x, o.z, x, z);
+    return path && { way: best.way, s: best.s, path };
+  }
+  const pathLeg = (path) => {
+    const way = routes.makeWay(path);
+    return { way, from: 0, to: way.len, crossing: null, dir: 0 };
+  };
+
+  const redLight = (c) => c.node.signal && !walkOn(c);
+
+  // Adds the way to somewhere new to a party's legs, from where they now end (or from p, its first member)
+  function setOut(party, p) {
+    const last = party.legs[party.legs.length - 1];
+    let way = last.way, s = last.to;
+    const heading = Math.sign(last.to - last.from);
+    if (!way.block) {
+      // off a plaza: to the nearest sidewalk first
+      const at = sidewalkNear(p.x, p.z);
+      if (!at) return stroll(party, p);
+      party.legs.push(pathLeg([...at.path].reverse()));
+      way = at.way;
+      s = at.s;
+    }
+    const o = routes.at(way, s, spotAt), x = o.x, z = o.z, busy = crowdDensity(x, z);
+    // Where it's busy, people mostly mill about: somewhere else within a block or two
+    const reach = busy > 1.4 && Math.random() > 1.2 / busy ? 150 : 400;
+    let legs = null;
+    for (let k = 0; k < 4; k++) {
+      const goal = somewhere(x, z, reach);
+      if (!goal) continue;
+      const entry = goal.way ? goal : sidewalkNear(goal.x, goal.z);
+      if (!entry) continue;
+      const found = routes.plan(way, s, entry, { red: redLight, taste: party.taste });
+      if (!found) continue;
+      legs = found;
+      if (!goal.way) legs.push(pathLeg(entry.path));
+      party.goal = entry;
+      party.place = goal.place;
+      const first = found[0];
+      // (nobody turns on their heel for no reason)
+      if (!heading || !first.way || Math.sign(first.to - first.from) !== -heading) break;
+    }
+    if (!legs) { // nowhere to go: on around the block, or back
+      const on = way.closed || (heading > 0 ? way.len - s : s) > 5 ? heading || 1 : -heading;
+      legs = [{ way, from: s, to: way.closed ? s + on * 40 : on > 0 ? way.len : 0, crossing: null, dir: 0 }];
+      party.goal = null;
+    }
+    for (const leg of legs) party.legs.push(leg);
+  }
+
+  // Around a plaza, now and then away from it
+  function stroll(party, p) {
+    if (party.legs.length && party.place.plaza && Math.random() < 0.3) {
+      const at = sidewalkNear(p.x, p.z);
+      if (at) {
+        party.place = nearPlaces[0];
+        party.legs.push(pathLeg([...at.path].reverse()));
+        return;
+      }
+    }
+    const { minX, maxX, minZ, maxZ } = party.place;
+    for (let k = 0; k < 8; k++) {
+      const x = clamp(p.x + (Math.random() - 0.5) * 36, minX, maxX), z = clamp(p.z + (Math.random() - 0.5) * 36, minZ, maxZ);
+      if (Math.hypot(x - p.x, z - p.z) < 5) continue;
+      const path = map.path(p.x, p.z, x, z);
+      if (path) {
+        party.legs.push(pathLeg(path));
+        return;
+      }
+    }
+    party.legs.push(pathLeg([{ x: p.x, z: p.z }, { x: p.x + 0.1, z: p.z }]));
+  }
+
+  // Coming up to a crosswalk that is red, another way that is green may do as well
+  function lookAgain(party, p, leg) {
+    if (party.looked === leg || !party.goal) return;
+    party.looked = leg;
+    const rest = party.legs.length - p.leg;
+    if (rest < 4 || party.members.some((q) => q.leg !== p.leg || q.mode !== WALK) || !redLight(party.legs[p.leg + 1].crossing)) return;
+    const found = routes.plan(leg.way, p.s, party.goal, { red: redLight, taste: party.taste });
+    if (!found || found.length < 2 || found[1].crossing === party.legs[p.leg + 1].crossing) return;
+    const tail = party.legs[party.legs.length - 1]; // (onto a plaza)
+    party.legs.length = p.leg;
+    for (const l of found) party.legs.push(l);
+    if (!tail.crossing && !tail.way.block) party.legs.push(tail);
+    party.looked = party.legs[p.leg];
+    for (const q of party.members) q.s = clamp(q.s, Math.min(found[0].from, found[0].to) - 3, Math.max(found[0].from, found[0].to) + 3);
+  }
+
+  // The leg p is on, planning the next ones as it comes to the end of them
+  function nextLeg(p) {
+    const party = p.party;
+    p.leg++;
+    if (p.leg >= party.legs.length) {
+      if (party.place.plaza && !party.legs[party.legs.length - 1].way.block) stroll(party, p);
+      else setOut(party, p);
+    }
+    // forget the legs everyone is done with
+    let done = Infinity;
+    for (const q of party.members) done = Math.min(done, q.leg);
+    if (done > 8) {
+      party.legs.splice(0, done);
+      for (const q of party.members) q.leg -= done;
+    }
+    const leg = party.legs[p.leg];
+    p.s = leg.from;
+    p.mode = WALK;
+    p.node = p.crossing = null;
+    p.stuck = 0;
+    if (leg.crossing) comeToCrossing(p, leg);
+  }
+
+  // ---- Stopping -------------------------------------------------------------------------------------------------
+  // Where people stop to look about, wait for someone or talk: beside the buildings or the curb, or where they are on a
+  // plaza. One faces the street or a shop window; more stand in a circle
+  function stopAround(party, x, z, now = false, side = 0, ux = 0, uz = 1) {
+    const n = party.members.length, spots = [];
+    const radius = n === 1 ? 0 : n === 2 ? 0.42 : 0.4 + n * 0.09, start = Math.random() * Math.PI * 2;
+    const out = side ? Math.atan2(uz * side, -ux * side) : start; // (side: which side of the way (ux, uz) it stands on, 1 right)
+    for (let k = 0; k < n; k++) {
+      const a = start + (k / n) * Math.PI * 2;
+      const sx = x + Math.sin(a) * radius, sz = z + Math.cos(a) * radius;
+      if (!map.free(sx, sz)) return false;
+      const count = gather(null, sx, sz, 0.75);
+      for (let i = 0; i < count; i++) if (around[i].party !== party) return false;
+      spots.push({ x: sx, z: sz, yaw: n > 1 ? a + Math.PI : Math.random() < 0.7 ? out + (Math.random() - 0.5) * 1.6 : out + Math.PI + (Math.random() - 0.5) * 0.5 });
+    }
+    const busy = crowdDensity(x, z);
+    party.stop = { x, z, until: 0, time: (n > 1 ? 10 + Math.random() * 30 : 5 + Math.random() * 20) * (party.place.plaza ? 2 : 1) * Math.min(1.5, Math.sqrt(busy)) };
+    party.members.forEach((p, k) => {
+      p.spot = spots[k];
+      p.mode = TO_SPOT;
+      p.stuck = 0;
+      if (!now) return;
+      p.x = spots[k].x;
+      p.z = spots[k].z;
+      p.yaw = spots[k].yaw;
+      p.vx = p.vz = p.v = p.wishX = p.wishZ = 0;
+      p.mode = STAND;
+    });
+    if (now) party.stop.time *= Math.random();
+    return true;
+  }
+  function considerStopping(party, p, leg) {
+    const busy = crowdDensity(p.x, p.z);
+    party.stopAt = clock + (60 + Math.random() * 160) / Math.sqrt(busy);
+    for (const q of party.members) if (q.leg !== p.leg || q.mode !== WALK || q.fall || Math.hypot(q.x - p.x, q.z - p.z) > 4) return;
+    const dir = Math.sign(leg.to - leg.from), left = (leg.to - p.s) * dir;
+    if (left < 9) return;
+    for (let k = 0; k < 4; k++) {
+      const o = routes.at(leg.way, p.s + dir * (3 + Math.random() * Math.min(9, left - 6)), spotAt);
+      const side = Math.random() < 0.72 ? 1 : -1; // (the buildings are on the right of the ways round the blocks)
+      const room = (side > 0 ? o.right : o.left) - (party.members.length > 1 ? 0.55 : 0.05);
+      // not where it would close the sidewalk, nor at a crosswalk
+      if (o.left + o.right < 1.9 || leg.way.ports.some((port) => Math.abs(routes.span(leg.way, port.s, p.s)) < 16 && Math.abs(port.crossing.ax - o.x) + Math.abs(port.crossing.az - o.z) < 7)) continue;
+      if (stopAround(party, o.x - o.uz * side * room, o.z + o.ux * side * room, false, side, o.ux, o.uz)) return;
+    }
+  }
+  function moveOn(party) {
+    party.stop = null;
+    party.stopAt = clock + (60 + Math.random() * 160) / Math.sqrt(crowdDensity(party.members[0].x, party.members[0].z));
+    for (const p of party.members) {
+      p.spot = null;
+      if (p.mode === STAND || p.mode === TO_SPOT) p.mode = WALK;
+      p.thinkAt = clock + p.place * 0.25 + Math.random() * 0.3;
+    }
+    if (party.place.plaza && party.members.every((p) => p.leg >= party.legs.length)) stroll(party, party.members[0]);
+  }
+
+  // ---- At a crosswalk -------------------------------------------------------------------------------------------
+  // Places to stand at either end of a crosswalk, in rows back from the curb. People take one near the way they came,
+  // so a crowd gathers there instead of a queue
+  function slotsOf(crossing, dir) {
+    const slots = crossing.slots || (crossing.slots = [null, null]), end = dir > 0 ? 0 : 1;
+    if (slots[end]) return slots[end];
+    const list = (slots[end] = []);
+    for (let row = 0; row < 5; row++) {
+      for (let k = -3; k <= 3; k++) {
+        const jitter = prand(crossing.ax + row, crossing.az + k, end);
+        const across = (k + (row % 2 ? 0.5 : 0)) * 0.72 + (jitter - 0.5) * 0.24, back = KERB - row * 0.7 - prand(k, crossing.az, row) * 0.22;
+        const t = dir > 0 ? back : crossing.len - back;
+        const x = crossing.ax + crossing.ux * t - crossing.uz * across, z = crossing.az + crossing.uz * t + crossing.ux * across;
+        if (map.free(x, z)) list.push({ x, z, across, row, who: null });
+      }
+    }
+    return list;
+  }
+  function takeSlot(p) {
+    let best = null, bestCost = Infinity;
+    for (const slot of slotsOf(p.crossing, p.dir)) {
+      if (slot.who) continue;
+      let cost = Math.hypot(slot.x - p.x, slot.z - p.z) + slot.row * 0.5 + Math.abs(slot.across) * 0.3;
+      for (const q of p.party.members) if (q !== p && q.slot) cost += Math.hypot(slot.x - q.slot.x, slot.z - q.slot.z) * 1.5;
+      if (cost < bestCost) { bestCost = cost; best = slot; }
+    }
+    p.slot = best;
+    if (best) best.who = p;
+  }
+  function releaseSlot(p) {
+    if (p.slot) p.slot.who = null;
+    p.slot = null;
+  }
+  const curbProgress = (p) => (p.dir > 0 ? p.t : p.len - p.t); // m along its way over (the curb is CURB along)
+  function comeToCrossing(p, leg) {
+    const c = leg.crossing;
+    p.mode = CURB_SIDE;
+    p.crossing = c;
+    p.node = c.node;
+    p.side = c.side;
+    p.ax = c.ax;
+    p.az = c.az;
+    p.ux = c.ux;
+    p.uz = c.uz;
+    p.len = c.len;
+    p.dir = leg.dir;
+    p.t = (p.x - p.ax) * p.ux + (p.z - p.az) * p.uz;
+    p.walkAt = walkOn(p) ? clock : -1; // (nobody hesitates walking up to a WALK)
+    p.waiting = p.going = false;
   }
 
   // Is the player's vehicle about to drive over p's crosswalk? Nobody steps off in front of it, even on the WALK: its
@@ -705,257 +646,388 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     return time > -0.5 && time < 4 && along > -player.halfL - 1 && along < p.len + player.halfL + 1;
   }
 
+  // ---- Walking --------------------------------------------------------------------------------------------------
+  // The ground open to whoever is deciding where to step: the sidewalk, and the crosswalk they are on
+  const ground = { p: null, half: 0 };
+  function open(x, z) {
+    if (map.free(x, z)) return true;
+    const p = ground.p;
+    if (!p.node || p.mode === WALK) return false;
+    const dx = x - p.ax, dz = z - p.az, t = dx * p.ux + dz * p.uz;
+    if (t < CURB - 0.6 || t > p.len - CURB + 0.6) return false;
+    if (p.mode === CURB_SIDE && !p.going) return false;
+    return Math.abs(dz * p.ux - dx * p.uz) < ground.half;
+  }
+
+  // Vehicles standing in the way, as boxes: the player's, and on a crosswalk whatever stopped on it
+  const boxes = [];
+  const boxPool = [];
+  function gatherBoxes(p) {
+    boxes.length = 0;
+    const add = (x, z, fx, fz, halfW, front, rear) => {
+      if (Math.abs(x - p.x) > 9 || Math.abs(z - p.z) > 9) return;
+      const b = boxPool[boxes.length] || (boxPool[boxes.length] = {});
+      b.x = x; b.z = z; b.fx = fx; b.fz = fz; b.halfW = halfW; b.front = front; b.rear = rear;
+      boxes.push(b);
+    };
+    if (player.active && mode !== 'person' && player.vx * player.vx + player.vz * player.vz < SLOW_PLAYER * SLOW_PLAYER) add(player.x, player.z, player.fx, player.fz, player.halfW, player.halfL, -player.halfL);
+    if (p.mode === CROSS) {
+      for (const m of movers) {
+        if (m.vx * m.vx + m.vz * m.vz < 1 && m.shape) add(m.x, m.z, Math.sin(m.heading), Math.cos(m.heading), m.shape.xHalf, m.shape.zFront, m.shape.zRear);
+      }
+    }
+    return boxes;
+  }
+
+  // The player, walking about as one of them
+  const onFoot = { x: 0, z: 0, vx: 0, vz: 0, fall: null, party: null };
+  const onFootNear = (p, r) => player.active && mode === 'person' && Math.abs(onFoot.x - p.x) < r && Math.abs(onFoot.z - p.z) < r;
+  const choice = { x: 0, z: 0, turn: 0 };
+
+  // Chooses the velocity p goes for next: towards (tx, tz) at up to `pace`, round everyone in the way
+  function headFor(p, tx, tz, pace) {
+    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+    if (d < 0.02 || pace < 0.02) { p.wishX = p.wishZ = p.turn = 0; return; }
+    let count = gather(p, p.x, p.z, GRID);
+    if (onFootNear(p, GRID)) around[count++] = onFoot;
+    gatherBoxes(p);
+    ground.p = p;
+    ground.half = p.crossing ? (boxes.length ? 4 : p.crossing.width / 2 + 0.35) : 0;
+    steer(p, dx / d, dz / d, d, pace, around, count, boxes, open, p.stuck > 1.5, choice);
+    p.wishX = choice.x;
+    p.wishZ = choice.z;
+    p.turn = choice.turn;
+  }
+
+  // How much faster or slower p goes to keep up with its party, (ex, ez) being its way
+  function keepUp(p, ex, ez) {
+    const members = p.party.members;
+    if (members.length < 2) return 1;
+    let ahead = 0, n = 0;
+    for (const q of members) {
+      if (q === p) continue;
+      const row = members.length > 3 ? (Math.floor(p.place / 2) - Math.floor(q.place / 2)) * 0.95 : 0;
+      ahead += (p.x - q.x) * ex + (p.z - q.z) * ez + row;
+      n++;
+    }
+    ahead /= n;
+    return ahead > 5 ? 0 : ahead > 0 ? Math.max(0.3, 1 - ahead * 0.35) : Math.min(1.3, 1 - ahead * 0.25);
+  }
+
+  // p's place across a way with `l` & `r` m of room to its left & right: its party's lane, its place in it, and no
+  // further out than the room allows
+  function across(p, l, r) {
+    const party = p.party, n = party.members.length, abreast = n > 3 ? 2 : n;
+    let offset = 0;
+    if (n > 1) {
+      const k = n > 3 ? p.place % 2 : p.place;
+      offset = (k - (abreast - 1) / 2) * Math.min(SHOULDER, Math.max(0, (l + r - 0.5) / abreast));
+    }
+    const edge = Math.min(0.15, (l + r) * 0.2);
+    const reach = Math.max(0, l + r - edge * 2 - (abreast - 1) * SHOULDER);
+    const lane = -l + edge + reach * party.lane + Math.min((abreast - 1) * SHOULDER, l + r - edge * 2) / 2;
+    return clamp(lane + offset, -l, r);
+  }
+
+  function decide(p) {
+    const party = p.party;
+    if (clock < p.avoidUntil) return;
+    if (p.mode === STAND) { p.wishX = p.wishZ = 0; return; }
+    if (p.mode === TO_SPOT) {
+      const d = Math.hypot(p.spot.x - p.x, p.spot.z - p.z);
+      if (d < 0.12 || (p.stuck > 2 && d < 1.2) || p.stuck > 6) {
+        if (d < 1.2) {
+          p.mode = STAND;
+          p.yaw = p.spot.yaw;
+        } else {
+          moveOn(party);
+        }
+        p.wishX = p.wishZ = 0;
+        return;
+      }
+      headFor(p, p.spot.x, p.spot.z, Math.min(party.speed, d * 1.1 + 0.12));
+      return;
+    }
+    if (p.mode === WALK) {
+      const leg = party.legs[p.leg];
+      const dir = Math.sign(leg.to - leg.from) || 1, left = (leg.to - p.s) * dir;
+      const next = party.legs[p.leg + 1];
+      if (leg.way.block && clock >= party.stopAt && !party.stop) {
+        considerStopping(party, p, leg);
+        if (p.mode !== WALK) return decide(p);
+      }
+      if (next?.crossing && left < 14) lookAgain(party, p, leg);
+      let ahead = clamp(1.4 + p.v * 1.1, 1.6, 3.2), tx = 0, tz = 0;
+      for (const most = Math.min(ahead + 7, Math.max(left, 0)); ; ahead += 1) {
+        routes.at(leg.way, p.s + dir * Math.min(ahead, most), aim);
+        const lat = across(p, dir > 0 ? aim.left : aim.right, dir > 0 ? aim.right : aim.left) * dir;
+        tx = aim.x - aim.uz * lat;
+        tz = aim.z + aim.ux * lat;
+        // (on the inside of a corner, the place beside a point just round it lies behind: further on, then)
+        if (ahead >= most || ((tx - p.x) * aim.ux + (tz - p.z) * aim.uz) * dir > 1) break;
+      }
+      const d = Math.hypot(tx - p.x, tz - p.z) || 1;
+      headFor(p, tx, tz, party.speed * easy(p) * keepUp(p, (tx - p.x) / d, (tz - p.z) / d));
+      return;
+    }
+    // at a crosswalk or on it
+    if (p.mode === CURB_SIDE && !p.going) {
+      if (!p.slot) takeSlot(p);
+      if (!p.slot) { // the corner is full: wait behind them
+        p.wishX = p.wishZ = 0;
+        return;
+      }
+      const d = Math.hypot(p.slot.x - p.x, p.slot.z - p.z);
+      if (d < 0.15 || (p.stuck > 1.5 && d < 2.5)) p.wishX = p.wishZ = 0;
+      else headFor(p, p.slot.x, p.slot.z, Math.min(party.speed, d * 1.1 + 0.12));
+      return;
+    }
+    const c = p.crossing, half = c.width / 2 - 0.25, n = party.members.length;
+    // keeping right, each party in its own lane
+    const lane = clamp((party.lane - 0.5) * 2 * half + (n > 1 ? (p.place % 2 - 0.5) * SHOULDER : 0), -half, half) * p.dir;
+    const t = clamp(p.t + p.dir * 2.6, 0, p.len);
+    const hurry = walkOn(p) ? 1.05 : 1.25;
+    headFor(p, p.ax + p.ux * t - p.uz * lane, p.az + p.uz * t + p.ux * lane, party.speed * hurry * Math.max(0.75, keepUp(p, p.ux * p.dir, p.uz * p.dir)));
+  }
+  // (an easier pace where it's busy)
+  const easy = (p) => clamp(1.08 - 0.07 * p.busy, 0.82, 1);
+
+  // How far p has got along its way: the point of it beside them
+  function follow(p) {
+    const party = p.party;
+    const leg = party.legs[p.leg];
+    const dir = Math.sign(leg.to - leg.from) || 1;
+    const o = routes.at(leg.way, p.s, aim);
+    const off = (p.x - o.x) * (p.x - o.x) + (p.z - o.z) * (p.z - o.z);
+    p.s += clamp((p.x - o.x) * o.ux + (p.z - o.z) * o.uz, -0.6, 0.6);
+    if (off > 0.5) {
+      // cutting a corner, the way beyond it may be nearer already
+      for (let d = 1.5, nearest = off; d <= 6; d += 0.75) {
+        if ((leg.to - p.s) * dir < d) break;
+        routes.at(leg.way, p.s + dir * d, aim);
+        const sq = (p.x - aim.x) * (p.x - aim.x) + (p.z - aim.z) * (p.z - aim.z);
+        if (sq < nearest) { p.s += dir * d; break; }
+      }
+    }
+    const left = (leg.to - p.s) * dir, next = party.legs[p.leg + 1];
+    if (left < (next?.crossing ? AT_CURB : leg.way.block ? 3 : 0.6)) {
+      nextLeg(p);
+      // at the end of a stroll they stop for a while
+      if (party.place.plaza && !party.legs[p.leg].way?.block && p.place === 0 && !party.stop && party.members.every((q) => q.mode === WALK && !q.fall)) stopAround(party, p.x, p.z);
+    }
+  }
+
   const walkedNodes = [];
   function walk(p, dt) {
-    const avoiding = clock < p.avoidUntil;
-    const brake = avoiding ? PED_ESCAPE_BRAKE : PED_BRAKE;
-    if (p.pause > 0) p.pause = Math.max(0, p.pause - dt);
-    const ahead = p.dir > 0 ? p.len - p.t : p.t;
-    const gdx = p.x - p.goalX, gdz = p.z - p.goalZ;
-    if (clock >= p.goalTime || gdx * gdx + gdz * gdz < 625) {
-      p.busy = crowdDensity(p.x, p.z);
-      p.goalTime = clock + 120 + Math.random() * 180;
-      // Where it's busy, people mostly mill about: somewhere else as busy within a block or two. Otherwise anywhere
-      // around, busy places more likely (a few tries at a spot the density map keeps)
-      let found = false;
-      if (p.busy > 1.4 && Math.random() > 1.2 / p.busy) {
-        for (let k = 0; k < 4 && !found; k++) {
-          p.goalX = p.x + (Math.random() - 0.5) * 240;
-          p.goalZ = p.z + (Math.random() - 0.5) * 240;
-          found = Math.random() * p.busy <= crowdDensity(p.goalX, p.goalZ);
-        }
-      }
-      const destination = found || !nearEdges.length ? null : spawnEdge();
-      for (let k = 0; destination && k < 4; k++) {
-        const s = Math.random() * destination.len;
-        p.goalX = destination.sx + destination.dx * s;
-        p.goalZ = destination.sz + destination.dz * s;
-        if (densityAccepts(destination, p.goalX, p.goalZ)) break;
-      }
-      if (!found && !destination) { p.goalX = p.x; p.goalZ = p.z; }
-    }
-    if (!p.nextRoute && p.route && ahead < 4) {
-      p.nextRoute = pedRoutes.next(p.route, p.dir, p.goalX, p.goalZ, queuePenalty);
-      p.nextLeg = 0;
-      if (!p.node && p.nextRoute) atCurb(p);
-    }
-    // (stopping for a moment on its walking line, away from anyone)
-    if (!p.node && p.route?.edge && p.t > 6 && p.t < p.len - 6 && clock >= p.restTime && p.shift === 0 && p.shiftTarget === 0
-      && crowdAt(p.x, p.z, 1.2) <= 1) {
-      // (more often, and longer, where it's busy: looking about, waiting for someone)
-      p.busy = crowdDensity(p.x, p.z);
-      p.pause = (1.5 + Math.random() * 3) * Math.sqrt(p.busy);
-      p.restTime = clock + (35 + Math.random() * 55) / p.busy;
-    }
-    // (an easier pace where it's busy)
-    let vMax = avoiding ? p.avoidSpeed : p.pause > 0 || p.conversation ? 0 : p.speed * clamp(1.12 - 0.1 * p.busy, 0.72, 1);
-    if (!p.nextRoute) vMax = Math.min(vMax, Math.sqrt(2 * brake * ahead));
-    let room = Infinity;
-    if (!p.node && p.nextRoute) {
-      // A queue can reach back onto the sidewalk. Keep clear before entering its track, including short corner
-      // segments; actual separation matters where the approach meets the crossing at an angle.
-      const crossing = nextCrossingLeg(p);
-      if (crossing) {
-        const entranceX = crossing.track.ax + (crossing.dir < 0 ? crossing.track.ux * crossing.track.len : 0);
-        const entranceZ = crossing.track.az + (crossing.dir < 0 ? crossing.track.uz * crossing.track.len : 0);
-        let leader = null, nearestSq = Infinity;
-        for (const q of crossing.track.node.curb) {
-          const next = q.node ? null : nextCrossingLeg(q);
-          const queued = q.node ? q : next?.track;
-          if (!queued || queued.node !== crossing.track.node || queued.side !== crossing.track.side || (q.node ? q.dir : next.dir) !== crossing.dir || Math.abs(queued.line - crossing.track.line) > 0.55) continue;
-          const edx = q.x - entranceX, edz = q.z - entranceZ;
-          const distSq = edx * edx + edz * edz;
-          if (!q.node && distSq < nearestSq) { leader = q; nearestSq = distSq; }
-          if (q === p) continue;
-          const dx = q.x - p.x, dz = q.z - p.z;
-          const forward = (dx * p.ux + dz * p.uz) * p.dir;
-          const lateral2 = Math.max(0, dx * dx + dz * dz - forward * forward);
-          if (forward >= 0 && lateral2 < QUEUE_GAP * QUEUE_GAP) {
-            room = Math.min(room, Math.max(0, forward - Math.sqrt(QUEUE_GAP * QUEUE_GAP - lateral2)));
-          }
-        }
-        if (leader && leader !== p) {
-          // The closest arrival merges first. Keep other approaches outside its remaining walking lines,
-          // so perpendicular queues cannot trap each other at the entrance after WALK turns green.
-          const yieldToLine = (line) => {
-            const side = (p.x - line.ax) * line.uz - (p.z - line.az) * line.ux;
-            const toward = (p.ux * line.uz - p.uz * line.ux) * p.dir;
-            if (side * toward < 0) room = Math.min(room, Math.max(0, (Math.abs(side) - QUEUE_GAP - 0.01) / Math.abs(toward)));
-          };
-          yieldToLine(leader);
-          for (let i = leader.nextLeg; i < leader.nextRoute.length; i++) {
-            yieldToLine(leader.nextRoute[i].track);
-            if (leader.nextRoute[i].track.node) break;
-          }
-        }
-      }
-    }
-    let canCross = true;
+    const party = p.party, avoiding = clock < p.avoidUntil;
+    // what has changed since the last frame
     if (p.node) {
-      // room to walk before standing: up to the curb unless p may cross, and up to the back of whoever is ahead
+      p.t = (p.x - p.ax) * p.ux + (p.z - p.az) * p.uz;
       const s = curbProgress(p);
-      if (s <= KERB + 1e-6) {
-        const walk = walkOn(p.side);
-        if (!walk) p.walkAt = -1;
-        else if (p.walkAt < 0) p.walkAt = clock + p.walkDelay;
-        // React to WALK independently of the queue or vehicles still clearing the crossing.
-        canCross = walk && (avoiding || clock >= p.walkAt) && mayCross(p) && !playerComing(p);
-      }
-      room = s <= KERB + 1e-6 && !canCross ? Math.max(0, KERB - s) : Infinity;
-      for (const q of p.node.curb) {
-        if (q === p || q.node !== p.node || q.side !== p.side || q.dir !== p.dir || Math.abs(q.line - p.line) > 0.55) continue;
-        const gap = curbProgress(q) - s;
-        if (gap > 0) room = Math.min(room, Math.max(0, gap - QUEUE_GAP));
-      }
-    }
-    if (avoiding) room = Math.min(room, Math.max(0, (p.avoidT - p.t) * p.dir));
-    // Keep out of other people's way (and the player's), except escaping a vehicle or queuing at the curb (the queue
-    // keeps its own spacing)
-    if (!avoiding && vMax > 0 && !(p.node && curbProgress(p) <= KERB + 0.5)) {
-      // (beyond 70 m, a third of them a frame, holding the room they found, less the ground covered since)
-      const fdx = p.x - focusX, fdz = p.z - focusZ;
-      if (fdx * fdx + fdz * fdz < 4900 || (frame + p.index) % 3 === 0) {
-        steer(p, dt, ahead);
-        p.steerRoom = steerRoom;
-        p.steerCap = steerCap;
-      } else {
-        p.steerRoom = Math.max(0, p.steerRoom - p.v * dt);
-      }
-      room = Math.min(room, p.steerRoom);
-      vMax = Math.min(vMax, p.steerCap);
-    } else {
-      p.steerRoom = p.steerCap = Infinity;
-      if (vMax === 0) p.blocked = 0;
-    }
-    vMax = Math.min(vMax, Math.sqrt(2 * brake * room));
-    p.v += clamp(vMax - p.v, -(avoiding ? brake : 2 * brake) * dt, (avoiding ? PED_ESCAPE_ACCEL : PED_ACCEL) * dt);
-    const movement = Math.min(p.v * dt, room);
-    if (p.v * dt > room) p.v = 0;
-    let t = p.t + p.dir * movement;
-    const reachesCurb = !!p.node && curbProgress(p) <= KERB + 1e-6 && (p.dir > 0 ? t : p.len - t) >= KERB - 1e-6;
-    p.waiting = reachesCurb && !canCross;
-    if (p.waiting) {
-      t = p.dir > 0 ? Math.min(t, KERB) : Math.max(t, p.len - KERB);
-      p.v = 0;
-    }
-    if (p.dir > 0 ? t >= p.len : t <= 0) {
-      t = p.dir > 0 ? p.len : 0;
-      if (p.nextRoute) {
-        p.avoidUntil = 0;
-        p.resumeDir = 0;
-        p.avoidCheck = 0;
-        const leg = p.nextRoute[p.nextLeg++];
-        // stay where it is sideways: the part of its offset that lies across the new track
-        if (p.shift !== 0) {
-          p.shift *= p.uz * leg.track.uz + p.ux * leg.track.ux;
-          p.shiftTarget = p.shift;
+      if (p.mode === CURB_SIDE) {
+        const go = walkOn(p);
+        if (!go) p.walkAt = -1;
+        else if (p.walkAt < 0) p.walkAt = clock + party.walkDelay * (0.7 + 0.6 * prand(p.index, 11));
+        // React to WALK independently of the vehicles still clearing the crossing.
+        const going = go && (avoiding || clock >= p.walkAt) && mayCross(p) && !playerComing(p);
+        if (going !== p.going) {
+          p.going = going;
+          p.thinkAt = clock;
+          p.stuck = 0;
+          if (going) releaseSlot(p);
         }
-        Object.assign(p, leg.track);
-        p.route = leg.track;
-        p.walkAt = -1;
-        p.dir = leg.dir;
-        t = p.dir > 0 ? 0 : p.len;
-        p.t = t;
-        if (p.node) atCurb(p); // later arrivals this frame must see the newly occupied entrance
-        if (p.nextLeg === p.nextRoute.length) p.nextRoute = null;
-      } else if (!avoiding) {
-        p.dir = -p.dir;
-        p.walkAt = -1;
-        p.v = 0;
-        p.pause = TURN_TIME;
+        if (s > KERB + 0.25 && (going || avoiding)) {
+          p.mode = CROSS;
+          releaseSlot(p);
+        }
+      } else if (s > p.len - 1.1) {
+        nextLeg(p);
+        p.thinkAt = clock;
       }
     }
-    p.t = t;
-    const shiftStep = (p.v > 0.2 ? SHIFT_RATE : 0.4) * dt;
-    p.shift += clamp(p.shiftTarget - p.shift, -shiftStep, shiftStep);
-    p.x = p.ax + p.ux * t + p.uz * p.shift;
-    p.z = p.az + p.uz * t - p.ux * p.shift;
-    if (p.node && ((t > KERB && t < p.len - KERB) || (p.waiting && walkOn(p.side)))) {
-      p.coord = p.side >= 2 ? p.x : p.z;
+    if (p.mode === STAND && party.stop) {
+      if (!party.stop.until) {
+        if (party.members.every((q) => q.mode === STAND || q.fall)) party.stop.until = clock + party.stop.time;
+      } else if (clock >= party.stop.until) {
+        moveOn(party);
+      }
+    }
+
+    const fdx = p.x - focusX, fdz = p.z - focusZ, distSq = fdx * fdx + fdz * fdz;
+    if (clock >= p.thinkAt) {
+      p.thinkAt = clock + (distSq < 1600 ? 0.1 : distSq < 14400 ? 0.18 : 0.32) * (0.85 + Math.random() * 0.3);
+      p.busy = crowdDensity(p.x, p.z);
+      if (p.mode === WALK) follow(p);
+      unmix(p);
+      decide(p);
+    }
+
+    // towards the velocity it chose, no faster than legs allow
+    const wish = Math.sqrt(p.wishX * p.wishX + p.wishZ * p.wishZ);
+    const most = (avoiding ? (wish < p.v ? ESCAPE_BRAKE : ESCAPE_ACCEL) : wish < p.v ? BRAKE : ACCEL) * dt;
+    const ax = p.wishX - p.vx, az = p.wishZ - p.vz, change = Math.sqrt(ax * ax + az * az);
+    const k = change > most ? most / change : 1;
+    p.vx += ax * k;
+    p.vz += az * k;
+    if (wish === 0 && p.vx * p.vx + p.vz * p.vz < 0.0025) p.vx = p.vz = 0;
+    let nx = p.x + p.vx * dt, nz = p.z + p.vz * dt;
+    ground.p = p;
+    ground.half = p.crossing ? (avoiding || boxes.length ? 4 : p.crossing.width / 2 + 0.6) : 0;
+    if (!open(nx, nz) && open(p.x, p.z)) {
+      // along whatever is in the way
+      if (open(nx, p.z)) { nz = p.z; p.vz = 0; }
+      else if (open(p.x, nz)) { nx = p.x; p.vx = 0; }
+      else { nx = p.x; nz = p.z; p.vx = p.vz = 0; }
+    }
+    p.x = nx;
+    p.z = nz;
+    p.v = Math.sqrt(p.vx * p.vx + p.vz * p.vz);
+    p.stuck = p.v < 0.2 && p.mode !== STAND && !(p.mode === CURB_SIDE && !p.going && (!p.slot || Math.hypot(p.slot.x - p.x, p.slot.z - p.z) < 0.2)) ? p.stuck + dt : Math.max(0, p.stuck - dt * 2);
+    if (p.stuck > 9 && p.mode === WALK) {
+      // no way through: somewhere else, starting back the way it came
+      p.stuck = 0;
+      const leg = party.legs[p.leg];
+      if (leg.way.block && party.members.length === 1) {
+        const back = -Math.sign(leg.to - leg.from) || 1;
+        party.legs.length = p.leg;
+        party.legs.push({ way: leg.way, from: p.s, to: leg.way.closed ? p.s + back * 20 : back > 0 ? leg.way.len : 0, crossing: null, dir: 0 });
+        party.goal = null;
+      } else if (party.members.length > 1) {
+        goAlone(p, leg);
+      } else {
+        party.legs.length = p.leg;
+        stroll(party, p);
+        p.s = 0;
+      }
+    }
+
+    p.waiting = p.mode === CURB_SIDE && !p.going && p.v < 0.3;
+    if (p.node && (p.mode === CROSS || (p.waiting && p.node.signal && walkOn(p)))) {
+      p.coord = p.x * p.ux + p.z * p.uz;
       if (!p.node.walkers.length) walkedNodes.push(p.node);
       p.node.walkers.push(p);
     }
   }
 
-  function endConversation(conversation) {
-    conversation.a.conversation = null;
-    conversation.a.socialTime = clock + 30 + Math.random() * 60;
-    conversation.b.conversation = null;
-    conversation.b.socialTime = clock + 30 + Math.random() * 60;
-    conversation.remaining = 0;
+  // p gives up on its party (it can't get to them)
+  function goAlone(p, leg) {
+    const old = p.party;
+    leaveParty(p);
+    p.party = { ...old, members: [p], legs: old.legs.slice(p.leg), stop: null, looked: null, goal: old.goal };
+    p.place = 0;
+    p.leg = 0;
+    if (!p.party.legs.length) p.party.legs.push(leg);
   }
 
-  const meetingCells = new Map();
-  const usedMeetingCells = [];
-  const meetingCellPool = [];
-  const meetingKey = (ix, iz) => ((ix + 16384) << 15) | ((iz + 16384) & 0x7fff);
-  let nextMeeting = 0;
-  function meet(dt) {
-    for (let i = 0; i < peds.length; i++) {
-      const p = peds[i];
-      const conversation = p.conversation;
-      if (!conversation || conversation.a !== p) continue;
-      conversation.remaining -= dt;
-      if (conversation.remaining <= 0) endConversation(conversation);
-    }
-    if (clock < nextMeeting) return;
-    nextMeeting = clock + 1;
-    for (let i = 0; i < usedMeetingCells.length; i++) {
-      const list = usedMeetingCells[i];
-      list.length = 0;
-      meetingCellPool.push(list);
-    }
-    usedMeetingCells.length = 0;
-    meetingCells.clear();
-    for (let i = 0; i < peds.length; i++) {
-      const p = peds[i];
-      if (!p.placed || p.fall || p.node || !p.route?.edge || p.conversation || clock < p.socialTime || p.t < 6 || p.t > p.len - 6) continue;
-      const ix = Math.floor(p.x * 0.5), iz = Math.floor(p.z * 0.5);
-      let partner = null;
-      for (let dx = -1; dx <= 1 && !partner; dx++) {
-        for (let dz = -1; dz <= 1 && !partner; dz++) {
-          const list = meetingCells.get(meetingKey(ix + dx, iz + dz));
-          if (!list) continue;
-          for (let k = 0; k < list.length; k++) {
-            const q = list[k];
-            if (q.conversation || p.route.block !== q.route.block) continue;
-            const mdx = p.x - q.x, mdz = p.z - q.z;
-            const distSq = mdx * mdx + mdz * mdz;
-            if (distSq < 0.5625 || distSq > 4 || Math.random() > 0.15) continue;
-            partner = q;
-            break;
-          }
-        }
-      }
-      if (partner) {
-        p.conversation = partner.conversation = { a: p, b: partner, remaining: 6 + Math.random() * 6 };
-        p.v = partner.v = 0;
-      } else {
-        const key = meetingKey(ix, iz);
-        let list = meetingCells.get(key);
-        if (!list) {
-          list = meetingCellPool.pop() || [];
-          meetingCells.set(key, list);
-          usedMeetingCells.push(list);
-        }
-        list.push(p);
-      }
+  // Two walking into each other all the same give way a little, whatever they are doing (as people do for the player)
+  function unmix(p) {
+    let count = gather(p, p.x, p.z, 0.45);
+    if (onFootNear(p, 0.45)) around[count++] = onFoot;
+    for (let i = 0; i < count; i++) {
+      const q = around[i];
+      if (q.fall) continue;
+      let dx = p.x - q.x, dz = p.z - q.z;
+      const d = Math.hypot(dx, dz) || 1e-3;
+      if (d < 1e-2) { dx = p.index - (q.index ?? -1); dz = 0.1; }
+      const push = Math.min(0.06, (0.45 - d) * 0.5) / Math.max(d, 0.05);
+      const nx = p.x + dx * push, nz = p.z + dz * push;
+      ground.p = p;
+      if (open(nx, nz)) { p.x = nx; p.z = nz; }
     }
   }
 
-  // Walking surface around a pedestrian: sidewalks are 0.22 m above the road, and crosswalk tracks start and end
-  // with 2 m of sidewalk (the rig steps down and up the curbs)
+  // ---- Out of the way of the player's vehicle -------------------------------------------------------------------
+  // When the vehicle, going on as it does, would touch p walking at (vx, vz): seconds, or Infinity if not within
+  // LOOKAHEAD. It speeds up to that first, and stops after `room` m
+  function contactTime(p, vx, vz, room, accel) {
+    const halfW = player.halfW + 0.45, halfL = player.halfL + 0.45, step = 0.25;
+    let x = (p.x - player.x) * player.fz - (p.z - player.z) * player.fx, z = (p.x - player.x) * player.fx + (p.z - player.z) * player.fz;
+    const px = player.vx * player.fz - player.vz * player.fx, pz = player.vx * player.fx + player.vz * player.fz;
+    let cx = p.vx, cz = p.vz, moved = 0;
+    for (let time = 0; time < LOOKAHEAD; time += step) {
+      const ax = vx - cx, az = vz - cz, change = Math.hypot(ax, az), k = change > accel * step ? (accel * step) / change : 1;
+      const mx = cx + ax * k * 0.5, mz = cz + az * k * 0.5;
+      cx += ax * k;
+      cz += az * k;
+      const go = moved < room ? step : 0;
+      moved += Math.hypot(mx, mz) * step;
+      const sx = (mx * player.fz - mz * player.fx) * go - px * step, sz = (mx * player.fx + mz * player.fz) * go - pz * step;
+      let enter = 0, exit = 1;
+      for (let axis = 0; axis < 2; axis++) {
+        const pos = axis ? z : x, delta = axis ? sz : sx, extent = axis ? halfL : halfW;
+        if (Math.abs(delta) < 1e-6) {
+          if (Math.abs(pos) > extent) { exit = -1; break; }
+        } else {
+          const a = (-extent - pos) / delta, b = (extent - pos) / delta;
+          enter = Math.max(enter, Math.min(a, b));
+          exit = Math.min(exit, Math.max(a, b));
+        }
+      }
+      if (enter <= exit) return time + enter * step;
+      x += sx;
+      z += sz;
+    }
+    return Infinity;
+  }
+
+  function avoidPlayer(p) {
+    if (!pedRange) { p.avoidUntil = 0; return; }
+    const dx = p.x - player.x, dz = p.z - player.z;
+    if (dx * dx + dz * dz > pedRange * pedRange || clock < p.avoidCheck) return;
+    p.avoidCheck = clock + 0.12;
+    const speedSq = player.vx * player.vx + player.vz * player.vz;
+    // A standing or creeping vehicle is walked round (steer), not run from
+    if (clock >= p.avoidUntil && speedSq < SLOW_PLAYER * SLOW_PLAYER) return;
+    // (some notice late, most of all with their back to it)
+    const running = clock < p.avoidUntil, behind = dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw) > 0;
+    if (contactTime(p, p.wishX, p.wishZ, Infinity, running ? ESCAPE_ACCEL : ACCEL) > (running ? LOOKAHEAD : p.alert * (behind ? 0.6 : 1))) return;
+    // The way out that keeps clear of it longest, standing still included; of those as good, the one straight away
+    // from its path
+    ground.p = p;
+    ground.half = 4;
+    const side = Math.sign(dx * player.vz - dz * player.vx) || 1, speed = Math.sqrt(speedSq) || 1;
+    const outX = (side * player.vz) / speed, outZ = (-side * player.vx) / speed;
+    let best = contactTime(p, 0, 0, Infinity, ESCAPE_BRAKE), bestX = 0, bestZ = 0;
+    if (best < Infinity || p.mode === CROSS) {
+      let bestScore = Math.min(best, LOOKAHEAD) - 0.4;
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2, ux = outX * Math.cos(a) - outZ * Math.sin(a), uz = outX * Math.sin(a) + outZ * Math.cos(a);
+        let room = 0;
+        while (room < 5 && open(p.x + ux * (room + 0.4), p.z + uz * (room + 0.4))) room += 0.4;
+        if (room < 0.4) continue;
+        const time = contactTime(p, ux * ESCAPE_SPEED, uz * ESCAPE_SPEED, room, ESCAPE_ACCEL);
+        const score = Math.min(time, LOOKAHEAD) + 0.15 * Math.cos(a) + 0.02 * room;
+        if (score > bestScore) { bestScore = score; best = time; bestX = ux * ESCAPE_SPEED; bestZ = uz * ESCAPE_SPEED; }
+      }
+    }
+    if (p.party.stop) moveOn(p.party);
+    releaseSlot(p);
+    p.wishX = bestX;
+    p.wishZ = bestZ;
+    p.avoidSpeed = Math.hypot(bestX, bestZ);
+    p.avoidUntil = clock + 0.6;
+    p.thinkAt = p.avoidUntil;
+  }
+
+  // ---- Drawing them ---------------------------------------------------------------------------------------------
+  // Walking surface around a pedestrian: the sidewalk they are on, and the road between the curbs of a crosswalk
+  // (the rig steps down and up the curbs)
   const SIDEWALK_Y = 0.22;
   const CROSSWALK_Y = 0.012;
+  function levelOf(place, x, z) {
+    if (!(place.y === place.y)) place.y = clamp(world.ground(x, z), SIDEWALK_Y, 0.5);
+    return place.y;
+  }
   function pedGround(p, x, z) {
-    if (!p.node) return SIDEWALK_Y;
-    const t = (x - p.ax) * p.ux + (z - p.az) * p.uz;
-    return t > 2 && t < p.len - 2 ? CROSSWALK_Y : SIDEWALK_Y;
+    if (p.node) {
+      const t = (x - p.ax) * p.ux + (z - p.az) * p.uz;
+      return t > CURB && t < p.len - CURB ? CROSSWALK_Y : SIDEWALK_Y;
+    }
+    return p.level;
   }
 
-  // Visible people (and hidden ones within footstep/turn range) advance their gait; only those the camera may see
-  // solve their bone transforms and are drawn, the far ones with the light LOD. Walkers also begin turning towards
-  // the next leg of their route over its last metre so the body rounds corners instead of swinging about on the spot.
+  // Visible people (and hidden ones within footstep range) advance their gait; only those the camera may see
+  // solve their bone transforms and are drawn, the far ones with the light LOD.
   function renderPed(p, dt) {
     const draw = !hasView || visible(p.x, p.z, 7);
     const dx = p.x - focusX, dz = p.z - focusZ;
@@ -964,31 +1036,17 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       p.rig.placed = false;
       return;
     }
-    const partner = p.conversation && (p.conversation.a === p ? p.conversation.b : p.conversation.a);
-    let fx = p.ux * p.dir, fz = p.uz * p.dir;
-    const ahead = p.dir > 0 ? p.len - p.t : p.t, leg = p.nextRoute?.[p.nextLeg];
-    if (leg && ahead < 1 && p.v >= 0.3) {
-      const nx = leg.track.ux * leg.dir, nz = leg.track.uz * leg.dir;
-      if (fx * nx + fz * nz >= -0.9) {
-        const w = 0.5 * (1 - ahead);
-        fx += (nx - fx) * w;
-        fz += (nz - fz) * w;
-      }
-    }
-    const passing = p.shiftTarget - p.shift;
-    if (p.v > 0.3 && Math.abs(passing) > 0.02) {
-      // stepping aside while walking: face along the way it moves
-      const lateral = Math.sign(passing) * SHIFT_RATE / p.v;
-      fx += p.uz * lateral;
-      fz -= p.ux * lateral;
-    }
-    const heading = partner ? Math.atan2(partner.x - p.x, partner.z - p.z) : Math.atan2(fx, fz);
-    // They take turns to speak, a few seconds each
-    p.rig.talking = partner ? (Math.floor(p.conversation.remaining / 2.6) % 2 === (p.conversation.a === p ? 0 : 1) ? 1 : 0) : -1;
-    p.rig.waiting = p.waiting || p.pause > 0;
+    const party = p.party, leg = party.legs[p.leg];
+    p.level = leg?.way?.block ? (leg.way.y === leg.way.y ? leg.way.y : (leg.way.y = levelOf({ y: NaN }, p.x, p.z))) : party.place.plaza ? levelOf(party.place, p.x, p.z) : SIDEWALK_Y;
+    let heading = p.yaw;
+    if (p.v > 0.22) heading = p.yaw = Math.atan2(p.vx, p.vz);
+    else if (p.mode === CURB_SIDE && !p.going) heading = p.yaw = Math.atan2(p.ux * p.dir, p.uz * p.dir) + (prand(p.index, 12) - 0.5) * 0.7;
+    // Stood together they take turns to speak, a few seconds each
+    const n = party.members.length, talk = n > 1 && p.mode === STAND && party.stop;
+    p.rig.talking = talk ? (Math.floor((clock + party.taste * 9) / 2.8) % n === p.place ? 1 : 0) : -1;
+    p.rig.waiting = p.v < 0.2;
     p.rig.update(dt, p.x, p.z, heading, pedGround, p, 0, draw);
-    if (!draw) return;
-    pedCrowd.add(p.rig, Math.sqrt(distSq));
+    if (draw) pedCrowd.add(p.rig, Math.sqrt(distSq));
   }
 
   function update(dt, elapsed, x, z, jump, view, activeMode) {
@@ -997,38 +1055,34 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     focusZ = z;
     hasView = view;
     mode = activeMode;
-    frame++;
     pedRange = player.active && (activeMode === 'car' || activeMode === 'cyclist') && player.entity.position.y > -1
-      ? Math.sqrt(player.vx * player.vx + player.vz * player.vz) * PED_LOOKAHEAD + player.halfL + 6 : 0;
+      ? Math.sqrt(player.vx * player.vx + player.vz * player.vz) * LOOKAHEAD + player.halfL + 6 : 0;
+    onFoot.x = player.x;
+    onFoot.z = player.z;
+    onFoot.vx = player.vx;
+    onFoot.vz = player.vz;
     rebuildGrid();
+    refreshPlaces();
+    layOut(jump ? JUMP_RADIUS : 0);
 
     for (const n of walkedNodes) n.walkers.length = 0;
     walkedNodes.length = 0;
-    let pedBudget = jump ? NUM_PEDS : 6;
+    // (arriving somewhere, the people around are there at once, those further off within a second or two)
+    let budget = jump ? Math.round(pedTarget * 0.28) : 6;
     const keepRadius = jump ? NEAR_RADIUS : PED_RADIUS;
-    const keepRadiusSq = keepRadius * keepRadius;
-    refreshSpawnWeights();
-    for (let scanned = 0; scanned < NUM_PEDS && pedBudget > 0; scanned++) {
+    for (let scanned = 0; scanned < NUM_PEDS && budget > 0; scanned++) {
       const p = peds[pedCursor];
       pedCursor = (pedCursor + 1) % NUM_PEDS;
+      const dx = p.x - focusX, dz = p.z - focusZ, distSq = dx * dx + dz * dz;
+      if (p.placed && distSq > keepRadius * keepRadius) takeAway(p);
       if (p.index >= pedTarget) {
         // a quieter area has fewer people out: the spares leave where nobody sees them go
-        if (p.placed) {
-          const dx = p.x - focusX, dz = p.z - focusZ;
-          if (jump || dx * dx + dz * dz > PED_SPAWN_DISTANCE * PED_SPAWN_DISTANCE || (hasView && !visible(p.x, p.z, 7))) {
-            if (p.conversation) endConversation(p.conversation);
-            p.placed = false;
-            p.rig.placed = false;
-          }
-        }
+        if (p.placed && (jump || distSq > PED_SPAWN_DISTANCE * PED_SPAWN_DISTANCE || (hasView && !visible(p.x, p.z, 7)))) takeAway(p);
         continue;
       }
-      if (p.placed) {
-        const dx = p.x - focusX, dz = p.z - focusZ;
-        if (dx * dx + dz * dz <= keepRadiusSq) continue;
-      }
-      pedBudget--;
-      spawnPed(p, jump ? 0 : 60, jump ? NEAR_RADIUS : 280, !jump);
+      if (p.placed) continue;
+      budget--;
+      spawn(p, jump ? 0 : 60, jump ? JUMP_RADIUS : PED_RADIUS - 10, !jump);
     }
     fallen.length = 0;
     for (let i = 0; i < NUM_PEDS; i++) {
@@ -1038,8 +1092,6 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       else avoidPlayer(p);
     }
     for (let m = 0; m < movers.length; m++) movers[m].dt = dt;
-    meet(dt);
-    gatherCurbs();
     pedCrowd.begin();
     for (let i = 0; i < NUM_PEDS; i++) {
       const p = peds[i];
@@ -1112,7 +1164,8 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
 
   // p goes limp where it stands (or gets up), as it moves; the vehicle does the rest
   function knockDown(p, mover) {
-    if (p.conversation) endConversation(p.conversation);
+    if (p.party.stop) moveOn(p.party);
+    releaseSlot(p);
     const rig = p.rig;
     const ragdoll = p.ragdoll || (p.ragdoll = new Ragdoll());
     if (!p.fall || p.fall.mode !== 'tumble') {
@@ -1127,11 +1180,9 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     f.mode = 'tumble';
     f.time = 0;
     f.lie = 0;
-    p.v = 0;
-    p.pause = 0;
-    p.waiting = false;
+    p.v = p.vx = p.vz = 0;
+    p.waiting = p.going = false;
     p.walkAt = -1;
-    p.shift = p.shiftTarget = 0;
     if (onHit) onHit(p, mover);
   }
 
@@ -1165,35 +1216,47 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
         p.z = f.z + Math.cos(f.yaw) * ahead;
         f.mode = 'return';
         f.time = 0;
+        wayBack(p, f);
         rig.update(dt, p.x, p.z, f.yaw, worldGround, p, 0, draw);
       } else {
         rig.rise(t, f.x, f.z, f.yaw, f.ground, rise);
         if (t < RISE_BLEND) rig.blendPose(f.pose, 1 - smoothstep(t / RISE_BLEND));
       }
     } else {
-      // back to the nearest point of its way, then on along it
-      const t = clamp((p.x - p.ax) * p.ux + (p.z - p.az) * p.uz, 0, p.len);
-      const tx = p.ax + p.ux * t, tz = p.az + p.uz * t;
-      const ox = tx - p.x, oz = tz - p.z;
-      const d = Math.sqrt(ox * ox + oz * oz);
-      const step = Math.min(d, p.speed * 0.8 * Math.min(1, f.time / 0.6) * dt);
-      if (d < 0.05 || f.time > 20) {
-        p.x = tx;
-        p.z = tz;
-        p.t = t;
+      // off the road first, or whatever they landed on, then on their way
+      const ox = f.toX - p.x, oz = f.toZ - p.z, d = Math.hypot(ox, oz);
+      ground.p = p;
+      ground.half = p.crossing ? p.crossing.width / 2 : 0;
+      if (open(p.x, p.z) || d < 0.1 || f.time > 20) {
         p.fall = null;
-        p.v = 0;
-        p.pause = 0.4;
+        p.vx = p.vz = p.v = p.wishX = p.wishZ = 0;
+        p.stuck = 0;
         p.avoidUntil = 0;
-        p.resumeDir = 0;
-        p.blocked = 0;
+        p.thinkAt = clock + 0.4;
       } else {
+        const step = Math.min(d, 1.05 * Math.min(1, f.time / 0.6) * dt);
         p.x += (ox / d) * step;
         p.z += (oz / d) * step;
       }
-      rig.update(dt, p.x, p.z, d > 0.05 ? Math.atan2(ox, oz) : Math.atan2(p.ux * p.dir, p.uz * p.dir), p.fall ? worldGround : pedGround, p, 0, draw);
+      rig.update(dt, p.x, p.z, d > 0.05 ? Math.atan2(ox, oz) : rig.yaw, worldGround, p, 0, draw);
     }
     if (draw) pedCrowd.add(rig, Math.sqrt(distSq));
+  }
+
+  // Where someone back on their feet gets onto their way again
+  function wayBack(p, f) {
+    const leg = p.party.legs[p.leg];
+    if (leg.way) {
+      p.s = routes.nearest(leg.way, p.x, p.z).s;
+      const o = routes.at(leg.way, p.s, spotAt);
+      f.toX = o.x;
+      f.toZ = o.z;
+      return;
+    }
+    const t = clamp((p.x - p.ax) * p.ux + (p.z - p.az) * p.uz, CURB, p.len - CURB);
+    if (curbProgress(p) > CURB) p.mode = CROSS;
+    f.toX = p.ax + p.ux * t;
+    f.toZ = p.az + p.uz * t;
   }
 
   // From however the ragdoll lies: face down, pushing up off the ground (head first); face up, sitting up (feet first)
