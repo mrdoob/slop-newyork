@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 
 const source = readFileSync(join(__dirname, '../js/pedestrian-routes.js'), 'utf8');
-const createPedestrianRoutes = new Function(source.replace(/export \{ createPedestrianRoutes \};/, '') + '\nreturn createPedestrianRoutes;')();
+const createPedestrianRoutes = new Function('CROSSWALK', source.replace(/^import .*$/m, '').replace(/export \{ createPedestrianRoutes \};/, '') + '\nreturn createPedestrianRoutes;')(3.35);
 
 function fixture(obstacles = [], angle = 0) {
   const cs = Math.cos(angle), sn = Math.sin(angle);
