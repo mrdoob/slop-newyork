@@ -222,8 +222,8 @@ class CameraSystem {
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
-        const backDist = entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8);
+        const sideOffset = entity.type === 'car' ? 2.95 : (entity.type === 'helicopter' ? 4.2 : 0.95);
+        const backDist = entity.type === 'car' ? 4.4 : (entity.type === 'helicopter' ? 8.5 : 2.8);
         const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
 
         desiredPos.set(

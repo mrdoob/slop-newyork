@@ -3941,6 +3941,7 @@ export {
   cityUniforms,
   WALL_KINDS,
   filteredPulse,
+  pickNode,
   STOREFRONTS,
   storefrontLabel,
   SHOP_NIGHT,

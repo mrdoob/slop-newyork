@@ -39,17 +39,21 @@ function roadLoad(speed, acceleration, maxAcceleration) {
   return unit(acceleration / maxAcceleration + unit(speed / 2) * (0.12 + 0.28 * unit(speed / 30) ** 2));
 }
 
-// How hard the tires of the player's car are sliding, 0 to 1: `skid` where the driving physics works it out, or else
-// a guess from vx and vz. These hold the sideways part of its velocity, which reaches some 2.2 m/s at the limit of grip.
-function tireSliding(entity, keys) {
-  if (Number.isFinite(entity.skid)) return unit(entity.skid);
-  const sideways = Math.hypot(entity.vx, entity.vz);
+// What the player's car is doing, for its voice. The driving physics works out how much the tires slide (0 to 1).
+function writeDrive(item, car, keys) {
+  const handbrake = unit(+keys.up);
   const throttle = unit(+keys.forward) || -unit(+keys.backward);
-  const braking = entity.speed * throttle < 0 ? Math.abs(throttle) * unit((Math.abs(entity.speed) - 5) / 12) * 0.4 : 0;
-  return Math.max(unit((sideways - 1.6) / 1.2), braking);
+  const forward = Math.abs(car.speed) || 0;
+  const braking = car.speed * throttle < 0 ? Math.abs(throttle) * unit((forward - 5) / 10) : 0;
+  item.speed = forward;
+  item.load = driveLoad(keys, car.speed, false);
+  item.locked = handbrake;
+  // Braking hard, the tires are kept just short of locking
+  item.sliding = Math.max(unit(car.skid), braking * 0.2);
+  item.slideSpeed = Math.max(Math.hypot(car.vx, car.vz, handbrake * forward) || 0, braking * forward * 0.2);
 }
 
-function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed = 0) {
+function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed = 0, acceleration = 0) {
   item.id = id;
   item.kind = kind;
   item.x = x;
@@ -63,8 +67,8 @@ function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed,
   item.seed = seed;
   item.blocked = blocked;
   item.warning = false;
-  item.acceleration = 0;
-  item.sliding = 0;
+  item.acceleration = acceleration;
+  item.sliding = item.slideSpeed = item.locked = 0;
   item.gain = gain;
   item.range = range;
 }
@@ -111,6 +115,7 @@ class CityAudioSources {
     this.sirens = new NearestSources(2);
     this.people = new NearestSources(6);
     this.signals = new NearestSources(2);
+    this.driven = {};
     this.snapshot = {
       motors: this.motors.items, sirens: this.sirens.items,
       people: this.people.items, signals: this.signals.items, traffic: 0, motion: 0, park: 0, water: 0, city: 1
@@ -124,19 +129,19 @@ class CityAudioSources {
     return dx * dx + dy * dy + dz * dz;
   }
 
-  motor(id, kind, x, y, z, speed, load, heading, police, player, seed, blocked, gain = 1, range = kind === 'helicopter' ? 500 : VOICE_RANGE, verticalSpeed = 0) {
+  motor(id, kind, x, y, z, speed, load, heading, police, player, seed, blocked, gain = 1, range = kind === 'helicopter' ? 500 : VOICE_RANGE, verticalSpeed = 0, acceleration = 0) {
     const d2 = this.distanceSq(x, y, z);
     if (!Number.isFinite(d2)) return;
     if (police && d2 <= SIREN_RANGE * SIREN_RANGE) {
       const siren = this.sirens.take(d2);
-      if (siren) writeMotor(siren, id, 'siren', x, y, z, speed, load, heading, player, seed, blocked, 1, 200);
+      if (siren) writeMotor(siren, id, 'siren', x, y, z, speed, load, heading, player, seed, blocked, 1, 200, 0, acceleration);
     }
     if (d2 > range * range) return;
     // Voices go to the loudest vehicles: a bus carries farther than a car, and a waiting car is easily masked
     const loudness = (kind === 'bus' ? 1.6 : 1) * (speed < 0.5 ? 0.7 : 1);
     const item = this.motors.take(player ? -1 : d2 / (loudness * loudness));
     if (!item) return;
-    writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed);
+    writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed, acceleration);
     return item;
   }
 
@@ -173,14 +178,20 @@ class CityAudioSources {
       }
       const green = !v.edge.to.signal || signalPhase(elapsed, v.edge.axisIndex === 0) === 'green';
       const blocked = v.wait > 2 && v.speed < 0.5 && v.gap < 8 && v.leaderSpeed < 0.5 && green && !v.conn && !v.yielding;
-      const item = this.motor(v, v.bus ? 'bus' : v.engine, v.x, 0.7, v.z,
-        v.speed, roadLoad(v.speed, v.acc, v.driver.a), v.yaw + v.yawOffset, !!v.isPolice, false, seedAt(seedOffset + i), blocked);
+      const item = this.motor(v, v.bus ? 'bus' : v.isPolice ? 'v8' : v.engine, v.x, 0.7, v.z,
+        v.speed, roadLoad(v.speed, v.acc, v.driver.a), v.yaw + v.yawOffset, !!v.isPolice, false, seedAt(seedOffset + i), blocked, 1, VOICE_RANGE, 0, v.acc);
       // (a driver dodging the player, see traffic.js react)
-      if (item) {
-        item.warning = !!v.warning;
-        item.acceleration = v.acc;
-      }
+      if (item) item.warning = !!v.warning;
     }
+  }
+
+  // The state of the car the player drives, between collections: its engine and tires answer at once
+  drive() {
+    const car = this.controllers.getActiveEntity();
+    if (car.type !== 'car') return null;
+    writeDrive(this.driven, car, this.controllers.keys);
+    this.driven.id = car;
+    return this.driven;
   }
 
   // How deep into Central Park and how close to the rivers the listener is
@@ -215,7 +226,7 @@ class CityAudioSources {
       } else {
         // Inactive bicycles stop updating and are silent, even if their stored speed is left over from riding.
         if (!player && entity.type === 'cyclist') continue;
-        const kind = entity.type === 'car' ? 'sedan' : entity.type;
+        const kind = entity.type === 'car' ? 'v8' : entity.type;
         const helicopter = kind === 'helicopter';
         const verticalSpeed = player && helicopter ? helicopterVerticalSpeed(entity) : 0;
         const load = player ? helicopter ? helicopterLoad(entity, keys, verticalSpeed) : driveLoad(keys, entity.speed, kind === 'cyclist') : 0;
@@ -223,7 +234,7 @@ class CityAudioSources {
         const range = helicopter ? (player ? 500 : 200) : VOICE_RANGE;
         const item = this.motor(entity, kind, x, y + (helicopter ? 2.66 : 0.7), z, player ? entity.speed : 0, load, entity.heading,
           false, player, seedAt(i), false, gain, range, verticalSpeed);
-        if (item && player && kind === 'sedan') item.sliding = tireSliding(entity, keys);
+        if (item && player && kind === 'v8') writeDrive(item, entity, keys);
       }
     }
 

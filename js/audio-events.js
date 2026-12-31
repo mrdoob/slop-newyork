@@ -1,4 +1,5 @@
 import { setControlRate } from './audio-synthesis.js';
+import { squealSamples } from './audio-vehicles.js';
 
 const TAU = Math.PI * 2;
 const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -195,25 +196,13 @@ function airBrake(ctx, seed) {
   }, 0.55);
 }
 
-// A driver's emergency stop: the tires bite, squeal at a falling pitch and let go
+// A driver's emergency stop: the tires bite, squeal and let go
 function tireChirp(ctx, seed) {
   const random = randomSource(seed);
   const duration = 0.7 + random() * 0.35;
-  const tires = Array.from({ length: 3 }, () => ({ frequency: 760 + random() * 420, phase: random(), rate: 11 + random() * 14 }));
-  const lowCoefficient = 1 - Math.exp(-TAU * 500 / ctx.sampleRate), highCoefficient = 1 - Math.exp(-TAU * 2600 / ctx.sampleRate);
-  let low = 0, scrub = 0;
-  return makeBuffer(ctx, duration, (t) => {
-    const noise = random() * 2 - 1;
-    low += (noise - low) * lowCoefficient;
-    scrub += (noise - low - scrub) * highCoefficient;
-    let squeal = 0;
-    for (const tire of tires) {
-      tire.phase += tire.frequency * (1 - 0.2 * t / duration + 0.02 * Math.sin(t * tire.rate * 5) + scrub * 0.05) / ctx.sampleRate;
-      const phase = TAU * tire.phase;
-      squeal += (Math.sin(phase) + 0.4 * Math.sin(phase * 2) + 0.18 * Math.sin(phase * 3)) * (0.75 + 0.25 * Math.sin(t * tire.rate));
-    }
-    return (squeal * 0.3 + scrub * 0.9) * smoothstep(t / 0.05) * smoothstep((duration - t) / 0.22);
-  }, 0.5);
+  const pitch = 760 + random() * 160;
+  const squeal = squealSamples(ctx.sampleRate, duration + 0.1, [pitch, pitch * (1.2 + random() * 0.15)], 0.35 + random() * 0.4, seed);
+  return makeBuffer(ctx, duration, (t, i) => squeal[i] * smoothstep(t / 0.04) * smoothstep((duration - t) / 0.25), 0.5);
 }
 
 function crashBody(ctx, seed) {

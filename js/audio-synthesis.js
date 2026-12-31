@@ -1,7 +1,10 @@
 // Shared procedural audio and continuously running, mono vehicle voices. Spatial placement and overall mixing
 // belong to the caller; every source and processing node created by a voice is released by dispose().
 
+import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers } from './audio-vehicles.js';
+
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const smoothstep = (value) => { const x = clamp(value, 0, 1); return x * x * (3 - 2 * x); };
 
 // Movement and tone controls only need one value per audio block. Set every parameter on these nodes:
 // even an unused a-rate parameter can make the browser recalculate spatial/filter math for every sample.
@@ -12,7 +15,7 @@ export function setControlRate(...parameters) {
   }
 }
 
-// Turns what audio-worker.js synthesized into AudioBuffers and PeriodicWaves of this context.
+// Turns what audio-worker.js synthesized into AudioBuffers of this context.
 export function hydrateResources(context, value) {
   if (value === null || typeof value !== 'object') return value;
   if (value.channels) {
@@ -20,94 +23,31 @@ export function hydrateResources(context, value) {
     value.channels.forEach((samples, i) => buffer.copyToChannel(samples, i));
     return buffer;
   }
-  if (value.real) return context.createPeriodicWave(value.real, value.imaginary);
   if (Array.isArray(value)) return value.map((item) => hydrateResources(context, item));
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, hydrateResources(context, item)]));
 }
 
-function randomSequence(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
-
-function normalizeLoop(buffer, rms, ceiling = 0.9) {
-  const data = buffer.getChannelData(0);
-  let mean = 0;
-  for (let i = 0; i < data.length; i++) mean += data[i];
-  mean /= data.length;
-  let energy = 0, peak = 0;
-  for (let i = 0; i < data.length; i++) {
-    data[i] -= mean;
-    energy += data[i] * data[i];
-    peak = Math.max(peak, Math.abs(data[i]));
-  }
-  const scale = Math.min(ceiling / Math.max(peak, 0.0001), rms / Math.max(Math.sqrt(energy / data.length), 0.0001));
-  for (let i = 0; i < data.length; i++) data[i] *= scale;
-  return buffer;
-}
-
-function combustionBuffers(context, cylinders, diesel, seed) {
-  const rate = context.sampleRate;
-  const referenceRPM = 1200;
-  const highReferenceRPM = diesel ? 2400 : 3600;
-  const cruiseReferenceRPM = 1700; // Single bank of the traffic's engines, which stay between idle and 3000 rpm.
-  const cycles = 20; // Twenty complete four-stroke cycles, not a single repeating waveform.
-  const mechanical = context.createBuffer(1, Math.round(cycles * 120 / referenceRPM * rate), rate);
-  const random = randomSequence(seed);
-  const cylinderStrength = Array.from({ length: cylinders }, () => 0.83 + random() * 0.34);
-  const cylinderDelay = Array.from({ length: cylinders }, () => (random() - 0.5) * 0.035);
-  const resonance = (diesel ? 93 : cylinders === 6 ? 118 : 145) * (0.97 + random() * 0.06);
-  const duration = Math.round(rate * (diesel ? 0.062 : 0.048));
-
-  function exhaustBuffer(rpm, clatter) {
-    const length = Math.round(cycles * 120 / rpm * rate);
-    const buffer = context.createBuffer(1, length, rate);
-    const pressure = buffer.getChannelData(0);
-    const interval = length / (cycles * cylinders);
-    // Separate timing from sample noise so both RPM banks share the same firing phases and cylinder balance.
-    const timing = randomSequence(seed), noise = randomSequence(seed ^ 0x65786861);
-    for (let firing = 0; firing < cycles * cylinders; firing++) {
-      const cylinder = firing % cylinders;
-      let index = Math.round((firing + cylinderDelay[cylinder] + (timing() - 0.5) * 0.012) * interval);
-      index = (index + length) % length;
-      const strength = cylinderStrength[cylinder] * (0.92 + timing() * 0.16);
-      const decay = (diesel ? 0.019 : 0.012) * (0.95 + timing() * 0.1);
-      let lowNoise = 0;
-      for (let i = 0; i < duration; i++) {
-        const t = i / rate;
-        const white = noise() * 2 - 1;
-        lowNoise += (white - lowNoise) * 0.16;
-        const attack = 1 - Math.exp(-t / 0.00065);
-        const tail = Math.exp(-t / decay);
-        // Keep the exhaust's resonance and decay in seconds as firing frequency increases. Pitching one
-        // idle loop through the entire rev range would shrink every pulse into a thin, high-pitched buzz.
-        const release = Math.exp(-t / 0.0022) - 0.36 * Math.exp(-t / 0.009);
-        const body = Math.sin(2 * Math.PI * resonance * t) * tail * 0.34;
-        pressure[index] += strength * attack * (release + body + lowNoise * tail * (diesel ? 0.5 : 0.28));
-        if (clatter) {
-          // Injector/valve impacts contain much more noise than ringing, with a separate delayed tappet click.
-          const valveTime = Math.max(0, t - 0.009);
-          const valve = t > 0.009 ? Math.exp(-valveTime / 0.0016) * (white * 0.65 + Math.sin(valveTime * 14900) * 0.12) : 0;
-          clatter[index] += strength * (white * attack * Math.exp(-t / (diesel ? 0.0036 : 0.0022)) + valve * 0.35);
-        }
-        if (++index === length) index = 0;
-      }
+// Injectors, valves and tappets ticking under the hood: twenty engine cycles at 1200 rpm
+const MECHANICAL_RPM = 1200;
+function mechanicalBuffer(context, cylinders, diesel, seed) {
+  const rate = context.sampleRate, cycles = 20;
+  const buffer = context.createBuffer(1, Math.round(cycles * 120 / MECHANICAL_RPM * rate), rate);
+  const data = buffer.getChannelData(0), random = randomSequence(seed);
+  const strengths = Array.from({ length: cylinders }, () => 0.83 + random() * 0.34);
+  const interval = data.length / (cycles * cylinders), duration = Math.round(rate * 0.03);
+  for (let firing = 0; firing < cycles * cylinders; firing++) {
+    const strength = strengths[firing % cylinders] * (0.92 + random() * 0.16);
+    let index = (Math.round((firing + (random() - 0.5) * 0.03) * interval) + data.length) % data.length;
+    for (let i = 0; i < duration; i++) {
+      const t = i / rate, white = random() * 2 - 1;
+      // Impacts contain much more noise than ringing, with a separate delayed tappet click
+      const valveTime = t - 0.009;
+      const valve = valveTime > 0 ? Math.exp(-valveTime / 0.0016) * (white * 0.65 + Math.sin(valveTime * 14900) * 0.12) : 0;
+      data[index] += strength * (white * (1 - Math.exp(-t / 0.00065)) * Math.exp(-t / (diesel ? 0.0036 : 0.0022)) + valve * 0.35);
+      if (++index === data.length) index = 0;
     }
-    return normalizeLoop(buffer, 0.30);
   }
-
-  return {
-    exhaust: exhaustBuffer(referenceRPM, mechanical.getChannelData(0)),
-    highExhaust: exhaustBuffer(highReferenceRPM),
-    cruiseExhaust: diesel ? null : exhaustBuffer(cruiseReferenceRPM),
-    mechanical: normalizeLoop(mechanical, diesel ? 0.22 : 0.18, 0.85),
-    referenceRPM,
-    cruiseReferenceRPM,
-    highReferenceRPM
-  };
+  return normalizeLoop(buffer, diesel ? 0.22 : 0.18, 0.85);
 }
 
 function rotorBuffers(context) {
@@ -236,51 +176,7 @@ function roadBuffer(context) {
   return normalizeLoop(buffer, 0.15, 0.9);
 }
 
-function skidBuffer(context) {
-  const rate = context.sampleRate;
-  const buffer = context.createBuffer(1, Math.round(rate * 2), rate);
-  const data = buffer.getChannelData(0), random = randomSequence(0x736b6964);
-  // Four tires stick and slip at their own, wandering pitch; the rubber scrubbing over asphalt adds the breath.
-  // The pitch and level wander in whole cycles per loop, so the phases wrap.
-  const tires = [612, 743, 885, 1034].map((frequency) => ({
-    frequency, phase: random(), wander: 3 + Math.floor(random() * 5), flutter: 17 + Math.floor(random() * 16), offset: random() * 6.28
-  }));
-  // Warm the scrub filter with the end of the loop, so that it wraps too
-  const noise = Float32Array.from(data, () => random() * 2 - 1);
-  let low = 0, body = 0;
-  for (let i = -2000; i < data.length; i++) {
-    const white = noise[(i + data.length) % data.length];
-    low += (white - low) * 0.05;
-    body += (white - low - body) * 0.2;
-    if (i < 0) continue;
-    const turn = 2 * Math.PI * i / data.length;
-    let squeal = 0;
-    for (const tire of tires) {
-      const phase = 2 * Math.PI * tire.frequency * i / rate + tire.phase * 6.28
-        + Math.sin(turn * tire.wander + tire.offset) * 9 + Math.sin(turn * tire.flutter) * 1.6 + body * 1.2;
-      const level = 0.55 + 0.45 * Math.sin(turn * tire.wander + tire.offset * 2);
-      squeal += level * (Math.sin(phase) + 0.42 * Math.sin(phase * 2) + 0.2 * Math.sin(phase * 3));
-    }
-    data[i] = squeal * 0.3 + body * 1.3;
-  }
-  return normalizeLoop(buffer, 0.25, 0.9);
-}
-
-function sirenSweepWave(context) {
-  const real = new Float32Array(25), imaginary = new Float32Array(25);
-  // Electronic wail/yelp circuits use a nearly triangular control voltage, with softened turning points.
-  for (let harmonic = 1; harmonic < real.length; harmonic++) {
-    for (let i = 0; i < 512; i++) {
-      const phase = i / 512;
-      const ramp = phase < 0.46 ? phase / 0.46 : (1 - phase) / 0.54;
-      const triangle = 2 * ramp - 1;
-      const value = triangle * 0.88 + Math.sin(triangle * Math.PI / 2) * 0.12;
-      real[harmonic] += value * Math.cos(2 * Math.PI * harmonic * phase) / 256;
-      imaginary[harmonic] += value * Math.sin(2 * Math.PI * harmonic * phase) / 256;
-    }
-  }
-  return context.createPeriodicWave(real, imaginary);
-}
+const CRUISE_RPM = 1700; // The traffic's engines stay between idle and 3000 rpm: one loop each will do
 
 export function createSynthResources(context) {
   const sampleRate = context.sampleRate;
@@ -326,25 +222,26 @@ export function createSynthResources(context) {
     }
   }
 
-  const wave = (harmonics) => context.createPeriodicWave(new Float32Array(harmonics.length), new Float32Array(harmonics));
   const helicopter = rotorBuffers(context);
   return {
     noise,
     impulse,
-    combustion: {
-      sedan: combustionBuffers(context, 4, false, 0x73656461),
-      suv: combustionBuffers(context, 6, false, 0x73757631),
-      bus: combustionBuffers(context, 6, true, 0x64696573)
+    engines: {
+      taxi: engineBanks(context, 'v8', [650, 1250, 2200, 3500, 5200], 1.8, 0x74617869),
+      bus: engineBanks(context, 'diesel', [650, 1250, 2300], 1.8, 0x64696573),
+      sedan: engineCruise(context, 'four', CRUISE_RPM, 0.6, 1.8, 0x73656461),
+      suv: engineCruise(context, 'v6', CRUISE_RPM, 0.6, 1.8, 0x73757631),
+      v8: engineCruise(context, 'v8', CRUISE_RPM, 0.9, 1.8, 0x6e797064)
     },
+    mechanical: { taxi: mechanicalBuffer(context, 8, false, 0x74617869), bus: mechanicalBuffer(context, 6, true, 0x64696573) },
     rotor: helicopter.rotor,
     rotorEnvelope: helicopter.envelope,
     turbine: turbineBuffer(context),
     ratchet: ratchetBuffer(context),
     chain: chainBuffer(context),
     road: roadBuffer(context),
-    skid: skidBuffer(context),
-    sirenWave: wave([0, 1, 0.13, 0.29, 0.055, 0.11, 0.025, 0.045, 0.012, 0.018]),
-    sirenSweep: sirenSweepWave(context),
+    tires: tireBuffers(context),
+    siren: sirenBuffers(context),
     voiceSerial: 0
   };
 }
@@ -367,7 +264,7 @@ function smoothParameter(parameter, timeConstant = 0.07, epsilon = 0.0001, snapI
 // `detailed` is the player's own vehicle, heard from a few metres: traffic drops the layers its tires and the
 // distance would mask.
 export function createMotorVoice(context, resources, kind, output, detailed = false) {
-  if (!['sedan', 'suv', 'bus', 'helicopter', 'cyclist', 'siren'].includes(kind)) {
+  if (!['sedan', 'suv', 'v8', 'bus', 'helicopter', 'cyclist', 'siren'].includes(kind)) {
     throw new RangeError(`Unknown motor voice: ${kind}`);
   }
   const nodes = [];
@@ -390,19 +287,11 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
     node.Q.value = q;
     return node;
   };
-  const oscillator = (type, frequency) => {
-    const node = own(context.createOscillator());
-    if (typeof type === 'string') node.type = type;
-    else node.setPeriodicWave(type);
-    node.frequency.value = frequency;
-    sources.push(node);
-    return node;
-  };
-  const loop = (buffer = resources.noise) => {
+  const loop = (buffer = resources.noise, offset = ((serial * 0.61803398875) % 1) * buffer.duration) => {
     const node = own(context.createBufferSource());
     node.buffer = buffer;
     node.loop = true;
-    sources.push(node);
+    sources.push([node, offset]);
     return node;
   };
   const mix = gain();
@@ -411,38 +300,41 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
   mix.connect(output);
   let render;
 
-  if (kind === 'sedan' || kind === 'suv' || kind === 'bus') {
+  if (kind === 'sedan' || kind === 'suv' || kind === 'v8' || kind === 'bus') {
     const bus = kind === 'bus';
     const suv = kind === 'suv';
-    const sound = resources.combustion[kind];
     const layered = detailed || bus;
-    // Above some 35 km/h the tires of a modern car drown its engine; only the player's keeps its engine in front.
-    const engineLevel = layered ? 1 : 0.6, tireLevel = bus ? 0.16 : detailed ? 0.13 : 0.24;
-    const bankRPM = layered ? sound.referenceRPM : sound.cruiseReferenceRPM;
-    const bankRatio = sound.highExhaust.duration / sound.exhaust.duration;
-    const idle = bus ? 620 : suv ? 710 : 780;
-    const ratios = bus ? [320, 205, 145, 108, 82] : [500, 325, 230, 170, 130];
+    const name = detailed && !bus ? 'taxi' : kind;
+    // Above some 35 km/h the tires of a modern car drown its engine; only the player's keeps its engine in front, and
+    // the V8 of a police car in a hurry.
+    const tireLevel = bus ? 0.16 : detailed ? 0.13 : 0.24;
+    const idle = bus ? 620 : suv ? 710 : detailed ? 680 : 780;
+    const redline = bus ? 2700 : 5600;
+    // Engine speed (rpm) per m/s in each gear
+    const ratios = bus ? [320, 205, 145, 108, 82] : detailed ? [400, 255, 175, 128] : [500, 325, 230, 170, 130];
     let gear = 0, rpm = idle, throttle = 0, previousTime = -1, gearLock = 0, shiftUntil = 0;
-    const exhaust = loop(layered ? sound.exhaust : sound.cruiseExhaust);
-    const exhaustFilter = filter('lowpass', 500, 0.65);
-    const exhaustGain = gain();
-    exhaustFilter.connect(exhaustGain).connect(mix);
-    const exhaustRate = smoothParameter(exhaust.playbackRate, 0.035, 0.0005, true);
-    const exhaustCutoff = smoothParameter(exhaustFilter.frequency, 0.07, 1);
-    const exhaustLevel = smoothParameter(exhaustGain.gain, 0.055);
-    let banks, mechanics, skid;
+    let banks, engine, mechanics, skid;
     if (layered) {
-      const highExhaust = loop(sound.highExhaust);
-      highExhaust.playbackRate.value = bankRatio;
-      const lowBankGain = gain(1), highBankGain = gain();
-      exhaust.connect(lowBankGain).connect(exhaustFilter);
-      highExhaust.connect(highBankGain).connect(exhaustFilter);
-      banks = {
-        highRate: smoothParameter(highExhaust.playbackRate, 0.035, 0.0005 * bankRatio, true),
-        low: smoothParameter(lowBankGain.gain, 0.07, 0.0001, true),
-        high: smoothParameter(highBankGain.gain, 0.07, 0.0001, true)
+      // Neighbouring loops blend by engine speed, and the two channels of each by throttle: full and closed
+      const split = own(context.createChannelSplitter(2));
+      const power = gain(), coast = gain();
+      const powerFilter = filter('lowpass', 2000, 0.6);
+      split.connect(powerFilter, 0).connect(power).connect(mix);
+      split.connect(coast, 1).connect(mix);
+      const cycle = Math.floor(((serial * 0.61803398875) % 1) * 8);
+      banks = resources.engines[name].map((bank) => {
+        const source = loop(bank.buffer, cycle * 120 / bank.rpm); // All start with the same firing
+        const level = gain();
+        source.connect(level).connect(split);
+        return { rpm: bank.rpm, rate: source.playbackRate, level: smoothParameter(level.gain, 0.04, 0.001, true) };
+      });
+      engine = {
+        rpm: NaN,
+        power: smoothParameter(power.gain, 0.045),
+        coast: smoothParameter(coast.gain, 0.07),
+        brightness: smoothParameter(powerFilter.frequency, 0.05, 5)
       };
-      const mechanism = loop(sound.mechanical);
+      const mechanism = loop(resources.mechanical[name]);
       const mechanismFilter = filter('bandpass', bus ? 1400 : 1700, 0.45);
       const mechanismGain = gain();
       mechanism.connect(mechanismFilter).connect(mechanismGain).connect(mix);
@@ -452,26 +344,36 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
         level: smoothParameter(mechanismGain.gain, 0.09)
       };
     } else {
-      exhaust.connect(exhaustFilter);
+      const exhaust = loop(resources.engines[name]);
+      const exhaustFilter = filter('lowpass', 500, 0.65);
+      const exhaustGain = gain();
+      exhaust.connect(exhaustFilter).connect(exhaustGain).connect(mix);
+      engine = {
+        rate: smoothParameter(exhaust.playbackRate, 0.035, 0.0005, true),
+        cutoff: smoothParameter(exhaustFilter.frequency, 0.07, 1),
+        level: smoothParameter(exhaustGain.gain, 0.055)
+      };
     }
     if (detailed) {
-      const squeal = loop(resources.skid);
-      const squealGain = gain();
-      squeal.connect(squealGain).connect(mix);
-      skid = { rate: smoothParameter(squeal.playbackRate, 0.08, 0.002), level: smoothParameter(squealGain.gain, 0.05) };
+      const layer = (buffer) => {
+        const source = loop(buffer);
+        const level = gain();
+        source.connect(level).connect(mix);
+        return { rate: smoothParameter(source.playbackRate, 0.06, 0.002), level: smoothParameter(level.gain, 0.035) };
+      };
+      skid = { scrub: layer(resources.tires.scrub), howl: layer(resources.tires.howl), screech: layer(resources.tires.screech) };
     }
     const road = loop(resources.road);
     const roadGain = gain();
     road.connect(roadGain).connect(mix);
     const roadLevel = smoothParameter(roadGain.gain, 0.18);
     const noiseRate = smoothParameter(road.playbackRate, 0.12, 0.001);
-    render = (speed, load, doppler, now, verticalSpeed, sliding) => {
+    render = (speed, load, doppler, now, verticalSpeed, { sliding = 0, slideSpeed = 0, locked = 0 }) => {
       const first = previousTime < 0;
       const dt = first ? 0.1 : clamp(now - previousTime, 0, 0.5);
       previousTime = now;
-      throttle = first ? load : throttle + (load - throttle) * (1 - Math.exp(-dt / (load > throttle ? 0.14 : 0.32)));
-      const shiftRPM = (bus ? 1700 : 2700) + throttle * (bus ? 950 : 2900);
-      let upshift = false;
+      throttle = first ? load : throttle + (load - throttle) * (1 - Math.exp(-dt / (load > throttle ? 0.1 : 0.16)));
+      const shiftRPM = bus ? 1700 + throttle * 950 : 2500 + throttle * (detailed ? 2800 : 2900);
       if (speed < 0.6) {
         // A fresh launch starts in first immediately, even after a hard stop from top gear.
         gear = 0;
@@ -480,60 +382,87 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
         while (gear < ratios.length - 1 && speed * ratios[gear] > shiftRPM) gear++;
       } else if (now >= gearLock) {
         const oldGear = gear;
-        const wheelRPM = speed * ratios[gear];
-        if (gear < ratios.length - 1 && wheelRPM > shiftRPM) gear++;
+        const gearRPM = speed * ratios[gear];
+        if (gear < ratios.length - 1 && gearRPM > shiftRPM) gear++;
         else if (gear > 0 && speed * ratios[gear - 1] < shiftRPM * 0.82
-          && (wheelRPM < (bus ? 1000 : 1600) || (throttle > 0.65 && wheelRPM < shiftRPM * 0.55))) gear--;
+          && (gearRPM < (bus ? 1000 : 1600) || (throttle > 0.65 && gearRPM < shiftRPM * 0.55))) gear--;
         if (gear !== oldGear) {
           gearLock = now + 0.65;
-          upshift = gear > oldGear;
-          if (upshift) shiftUntil = now + 0.16;
+          if (gear > oldGear) shiftUntil = now + 0.18;
         }
       }
       // Wheel-coupled RPM, with torque-converter slip at low speed. Coasting retains engine braking rather than
       // dropping straight to idle; hysteresis and a minimum gear dwell prevent hunting around a shift boundary.
-      const slip = throttle * (bus ? 600 : 1500) * Math.max(0.12, 1 - speed / 16);
-      const targetRPM = clamp(Math.max(idle, speed * ratios[gear]) + slip, idle, bus ? 2900 : 6200);
-      // The playback-rate ramps provide the short RPM fall on an upshift; do not soften it twice.
-      rpm = first || upshift ? targetRPM : rpm + (targetRPM - rpm) * (1 - Math.exp(-dt / (targetRPM > rpm ? 0.12 : 0.075)));
+      // The handbrake stops the driven wheels, and the engine with them; sliding under power, they spin faster.
+      const wheels = speed * (1 - locked) + sliding * throttle * 2.5 * (1 - locked);
+      const slip = throttle * (bus ? 600 : 1500) * Math.max(0.12, 1 - wheels / 16);
+      const hunting = (Math.sin(now * 5.3 + variation * 6) + Math.sin(now * 8.9)) * 9 * (1 - throttle);
+      const targetRPM = clamp(Math.max(idle + hunting, wheels * ratios[gear]) + slip, idle - 20, redline);
+      rpm = first ? targetRPM : rpm + (targetRPM - rpm) * (1 - Math.exp(-dt / (targetRPM > rpm ? 0.12 : 0.09)));
       const pitch = (0.97 + variation * 0.06) * doppler;
       const effort = Math.min(1, throttle + speed * 0.005);
+      const revs = clamp((rpm - idle) / (redline - idle), 0, 1);
       const rolling = Math.min(1.35, speed / 28);
-      exhaustRate(rpm / bankRPM * pitch, now);
+      // The converter unloads the engine while an upshift is under way. Scheduled on the audio clock, as traffic only
+      // updates ten times a second.
+      const shifting = now < shiftUntil;
+      const loadTime = shifting ? shiftUntil : now;
+      const recovery = shifting ? 0.045 : undefined;
       if (banks) {
-        banks.highRate(rpm / bankRPM * pitch * bankRatio, now);
-        // Same cycle count, starting phase and proportional rates keep the firings in step. Equal-power
-        // blending avoids a volume dip between the banks' different exhaust resonances.
-        const bank = clamp((rpm - sound.referenceRPM) / (sound.highReferenceRPM - sound.referenceRPM), 0, 1);
-        const blend = bank * bank * (3 - 2 * bank);
-        banks.low(Math.cos(blend * Math.PI / 2), now);
-        banks.high(Math.sin(blend * Math.PI / 2), now);
+        if (!(Math.abs(rpm * pitch - engine.rpm) < 0.5)) {
+          // One decision for all the loops, so that they never fall out of step
+          for (const { rate, rpm: reference } of banks) {
+            rate.cancelScheduledValues(now);
+            if (first) rate.setValueAtTime(rpm * pitch / reference, now);
+            else rate.setTargetAtTime(rpm * pitch / reference, now, 0.03);
+          }
+          engine.rpm = rpm * pitch;
+        }
+        for (let i = 0; i < banks.length; i++) {
+          const { rpm: reference, level } = banks[i];
+          const neighbour = banks[clamp(rpm < reference ? i - 1 : i + 1, 0, banks.length - 1)].rpm;
+          const distance = neighbour === reference ? 0 : clamp(Math.log(rpm / reference) / Math.log(neighbour / reference), 0, 1);
+          level(Math.cos(distance * Math.PI / 2), now);
+        }
+        const loudness = bus ? 0.8 : 1;
+        const pull = Math.sin(Math.pow(effort, 0.8) * Math.PI / 2);
+        const powerLevel = pull * (0.27 + 0.2 * revs) * loudness, coastLevel = (0.2 + 0.1 * revs) * (1 - 0.8 * pull) * loudness;
+        const brightness = (bus ? 700 : 900) + effort * (bus ? 1600 : 2400) + revs * 2500;
+        if (shifting) {
+          engine.power(powerLevel * 0.3, now, 0.015);
+          engine.coast(0.2 * loudness, now, 0.02);
+        }
+        engine.power(powerLevel, loadTime, recovery);
+        engine.coast(coastLevel, loadTime, recovery);
+        engine.brightness(brightness, now);
+        mechanics.rate(rpm / MECHANICAL_RPM * pitch, now);
+        mechanics.frequency(((bus ? 1050 : 1250) + rpm * 0.12) * doppler, now);
+        mechanics.level((bus ? 0.10 : 0.02) + effort * (bus ? 0.15 : 0.05), loadTime, recovery);
+      } else {
+        const cutoff = 650 + rpm * 0.24, loudness = kind === 'v8' ? 1 : 0.6;
+        const idleLevel = suv ? 0.13 : 0.11;
+        if (shifting) {
+          engine.cutoff(cutoff, now, 0.012);
+          engine.level(idleLevel * loudness, now, 0.012);
+        }
+        engine.rate(rpm / CRUISE_RPM * pitch, now);
+        engine.cutoff(cutoff + effort * 1800, loadTime, recovery);
+        engine.level((idleLevel + effort * 0.26) * loudness, loadTime, recovery);
       }
-      mechanics?.rate(rpm / bankRPM * pitch, now);
-      const cutoff = (bus ? 480 : 650) + rpm * 0.24;
-      const exhaustIdle = (bus ? 0.16 : suv ? 0.13 : 0.11) * engineLevel;
-      const exhaustEffort = (bus ? 0.22 : 0.26) * engineLevel;
-      const mechanicalIdle = bus ? 0.10 : 0.03;
-      if (upshift) {
-        const unloaded = Math.min(effort, 0.06);
-        exhaustCutoff(cutoff + unloaded * (bus ? 1400 : 1800), now, 0.012);
-        exhaustLevel(exhaustIdle + unloaded * exhaustEffort, now, 0.012);
-        mechanics?.level(mechanicalIdle + unloaded * (bus ? 0.15 : 0.085), now, 0.012);
-      }
-      // Schedule unloading and recovery on the audio clock. Updates during the shift can revise
-      // the recovery target without cancelling the cut, even though controls run at only 10 Hz.
-      const loadTime = Math.max(now, shiftUntil);
-      const recovery = now < shiftUntil ? 0.045 : undefined;
-      exhaustCutoff(cutoff + effort * (bus ? 1400 : 1800), loadTime, recovery);
-      exhaustLevel(exhaustIdle + effort * exhaustEffort, loadTime, recovery);
-      mechanics?.frequency(((bus ? 1050 : 1250) + rpm * 0.12) * doppler, now);
-      mechanics?.level(mechanicalIdle + effort * (bus ? 0.15 : 0.085), loadTime, recovery);
       // Keep tire noise low and soft; its level follows road speed, not throttle release.
       roadLevel(Math.pow(rolling, 1.25) * tireLevel, now);
       noiseRate((0.72 + Math.min(1, rolling) * 0.5 + variation * 0.08) * (bus ? 0.8 : 1) * doppler, now);
       if (skid) {
-        skid.rate((0.86 + sliding * 0.22) * doppler, now);
-        skid.level(sliding * sliding * (3 - 2 * sliding) * 0.3, now);
+        // A tire that starts to slide scrubs, then howls, and screeches once it is dragged along. The faster it slides
+        // the higher it sings, so the pitch falls as the car comes to a stop.
+        const pace = Math.min(1, slideSpeed / 16), moving = smoothstep(slideSpeed / 3.5);
+        const torn = smoothstep((sliding - 0.35) / 0.6);
+        skid.scrub.level(Math.sqrt(sliding) * moving * (0.09 + 0.16 * pace), now);
+        skid.scrub.rate(0.7 + pace * 0.5, now);
+        skid.howl.level(smoothstep(sliding / 0.3) * (1 - 0.65 * torn) * moving * 0.2, now);
+        skid.howl.rate(0.84 + pace * 0.2 + sliding * 0.06, now);
+        skid.screech.level(torn * moving * (0.17 + 0.09 * pace), now);
+        skid.screech.rate(0.76 + pace * 0.34, now);
       }
     };
   } else if (kind === 'helicopter') {
@@ -621,42 +550,54 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
       noiseRate((0.9 + Math.min(1, movement) * 0.2) * doppler, now);
     };
   } else {
-    const siren = oscillator(resources.sirenWave, 1125);
-    const highpass = filter('highpass', 480, 0.7);
-    const hornBody = filter('peaking', 1750, 1.1);
-    hornBody.gain.value = 3.5;
-    const hornFilter = filter('lowpass', 4200, 0.65);
-    const sirenGain = gain();
-    siren.connect(highpass).connect(hornBody).connect(hornFilter).connect(sirenGain).connect(mix);
-    const sweep = oscillator(resources.sirenSweep, 0.2);
-    const sweepDepth = gain();
-    sweep.connect(sweepDepth).connect(siren.frequency);
-    const envelopeDepth = gain();
-    sweep.connect(envelopeDepth).connect(sirenGain.gain);
-    const sirenFrequency = smoothParameter(siren.frequency, 0.09, 0.1);
-    const sweepFrequency = smoothParameter(sweep.frequency, 0.035, 0.002, true);
-    const sweepRange = smoothParameter(sweepDepth.gain, 0.09, 0.1);
-    const sirenLevel = smoothParameter(sirenGain.gain, 0.10);
-    const envelopeLevel = smoothParameter(envelopeDepth.gain, 0.10);
-    const sirenCutoff = smoothParameter(hornFilter.frequency, 0.12, 1);
-    const hornFrequency = smoothParameter(hornBody.frequency, 0.12, 1);
-    render = (speed, load, doppler, now) => {
-      const pitch = (0.98 + variation * 0.04) * doppler;
-      sirenFrequency(1125 * pitch, now);
-      sweepRange(425 * pitch, now);
-      // Hold a long wail, then briefly select yelp. Different cars switch independently; the oscillator
-      // keeps its phase through a change, and Doppler shifts both the pitch and the sweep cadence.
-      const yelp = (now + variation * 24) % 24 >= 19;
-      sweepFrequency((yelp ? 3 : 0.2) * (0.97 + variation * 0.06) * doppler, now);
-      sirenLevel(0.09, now);
-      envelopeLevel(0.01, now);
-      sirenCutoff(4200 * doppler, now);
-      hornFrequency(1750 * doppler, now);
+    // One loudspeaker, one tone at a time
+    const tones = {};
+    for (const tone of ['wail', 'yelp', 'priority', 'horn']) {
+      const source = loop(resources.siren[tone]);
+      const level = gain();
+      source.connect(level).connect(mix);
+      tones[tone] = { rate: smoothParameter(source.playbackRate, 0.09, 0.0005, true), level: level.gain };
+    }
+    const LEVEL = 0.4, SWITCH = 0.006;
+    let playing = null, tone = 'wail', toneUntil = 0, clearSince = -1, nextHorn = 0, hornUntil = 0, blasts = 0, blastLength = 0;
+    render = (speed, load, doppler, now, verticalSpeed, { blocked = false, acceleration = 0 }) => {
+      if (clearSince < 0) nextHorn = now + 1 + variation * 5;
+      // On the open road the officer leaves it wailing. Stuck behind traffic or slowing for a crossing they switch to
+      // the quicker tones, and lean on the air horn.
+      const busy = blocked || speed < 2.5 || acceleration < -1.8;
+      if (busy || clearSince < 0) clearSince = now;
+      if (now >= toneUntil) {
+        const next = busy ? (tone === 'yelp' ? 'priority' : 'yelp')
+          : now - clearSince < 1.5 && tone !== 'wail' ? tone
+          : (now + variation * 24) % 24 >= 20 ? 'yelp' : 'wail';
+        if (next !== tone) toneUntil = now + (next === 'wail' ? 2.5 : next === 'yelp' ? 3.2 : 1.8) * (0.8 + variation * 0.5);
+        else if (busy) toneUntil = now + 1;
+        tone = next;
+      }
+      if (now >= nextHorn && (busy || blasts)) {
+        // One long blast, or two or three short ones
+        if (!blasts) {
+          blastLength = Math.sin(now * 37.7) > 0.3 ? 0.65 : 0.2;
+          blasts = blastLength > 0.5 ? 1 : 2 + (Math.sin(now * 91.3) > 0);
+        }
+        hornUntil = now + blastLength;
+        nextHorn = --blasts ? hornUntil + 0.16 : now + 4 + variation * 4 + 3 * Math.abs(Math.sin(now * 12.9));
+      }
+      const current = now < hornUntil ? 'horn' : tone;
+      if (current !== playing) {
+        for (const [name, { level }] of Object.entries(tones)) {
+          level.cancelScheduledValues(now);
+          level.setTargetAtTime(name === current ? LEVEL : 0, now, SWITCH);
+        }
+        playing = current;
+      }
+      for (const { rate } of Object.values(tones)) rate((0.985 + variation * 0.03) * doppler, now);
     };
   }
 
-  function update({ speed = 0, load = 0, doppler = 1, seed = 0, verticalSpeed = 0, sliding = 0 } = {}, now = context.currentTime) {
+  function update(params = {}, now = context.currentTime) {
     if (disposed) return;
+    const { speed = 0, load = 0, doppler = 1, seed = 0, verticalSpeed = 0 } = params;
     const safeSeed = Number.isFinite(seed) ? seed : 0;
     if (safeSeed !== lastSeed) {
       const hash = Math.sin((safeSeed % 1048576) * 12.9898 + 78.233) * 43758.5453;
@@ -670,21 +611,18 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
       Number.isFinite(doppler) ? clamp(doppler, 0.5, 2) : 1,
       time,
       Number.isFinite(verticalSpeed) ? clamp(verticalSpeed, -30, 30) : 0,
-      Number.isFinite(sliding) ? clamp(sliding, 0, 1) : 0
+      params
     );
   }
 
   const startTime = context.currentTime;
   mix.gain.setTargetAtTime(1, startTime, 0.04);
-  for (const source of sources) {
-    if (source.buffer) source.start(startTime, ((serial * 0.61803398875) % 1) * source.buffer.duration);
-    else source.start(startTime);
-  }
+  for (const [source, offset] of sources) source.start(startTime, offset);
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    for (const source of sources) source.stop();
+    for (const [source] of sources) source.stop();
     for (const node of nodes) node.disconnect();
   }
 
