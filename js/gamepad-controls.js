@@ -166,7 +166,7 @@ class GamepadControls {
     this.controller.setGamepadInput('backward', Math.max(0, -drive));
     this.controller.setGamepadInput('left', Math.max(0, -movement.x));
     this.controller.setGamepadInput('right', Math.max(0, movement.x));
-    this.controller.setGamepadInput('up', mode === 'person' || mode === 'car' ? Number(Boolean(held(0))) : Math.max(0, vertical));
+    this.controller.setGamepadInput('up', mode !== 'helicopter' ? Number(Boolean(held(0))) : Math.max(0, vertical));
     this.controller.setGamepadInput('down', Math.max(0, -vertical));
     // Right trigger, or the left stick pressed in
     this.controller.setGamepadInput('sprint', mode === 'person' && Boolean(held(7) || held(10)));

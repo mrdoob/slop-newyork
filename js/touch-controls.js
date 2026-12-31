@@ -6,7 +6,7 @@ const SPRINT_REACH = 1.8; // Pulled this many radii out, the stick makes a perso
 const BUTTON_LABELS = {
   person: { up: 'Jump' },
   car: { up: 'Handbrake' },
-  cyclist: {},
+  cyclist: { up: 'Skid' },
   helicopter: { up: 'Ascend', down: 'Descend' }
 };
 

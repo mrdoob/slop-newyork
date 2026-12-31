@@ -10,11 +10,10 @@ const SIGNAL_RANGE = 35;
 const unit = (value) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
 const seedAt = (index) => ((Math.imul(index + 1, 2654435761) >>> 0) / 4294967296);
 
-function driveLoad(keys, speed, cyclist) {
+function driveLoad(keys, speed) {
   // Match the controller's forward priority, and distinguish propulsion from braking.
-  if (cyclist && speed > 0 && unit(+keys.up) > 0) return 0;
-  const throttle = unit(+keys.forward) || -unit(+keys.backward) * (cyclist && speed <= 0 ? 0.6 : 1);
-  if ((cyclist && throttle <= 0) || speed * throttle < 0) return 0;
+  const throttle = unit(+keys.forward) || -unit(+keys.backward);
+  if (speed * throttle < 0) return 0;
   return Math.abs(throttle);
 }
 
@@ -46,11 +45,20 @@ function writeDrive(item, car, keys) {
   const forward = Math.abs(car.speed) || 0;
   const braking = car.speed * throttle < 0 ? Math.abs(throttle) * unit((forward - 5) / 10) : 0;
   item.speed = forward;
-  item.load = driveLoad(keys, car.speed, false);
+  item.load = driveLoad(keys, car.speed);
   item.locked = handbrake;
   // Braking hard, the tires are kept just short of locking
   item.sliding = Math.max(unit(car.skid), braking * 0.2);
   item.slideSpeed = Math.max(Math.hypot(car.vx, car.vz, handbrake * forward) || 0, braking * forward * 0.2);
+}
+
+// ...and the bicycle, whose controller works out how it is ridden
+function writeRide(item, bike) {
+  item.speed = Math.abs(bike.speed) || 0;
+  item.load = unit(bike.effort);
+  item.cadence = bike.cadence || 0;
+  item.braking = unit(bike.braking);
+  item.sliding = unit(bike.skid);
 }
 
 function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed, blocked, gain, range, verticalSpeed = 0, acceleration = 0) {
@@ -68,7 +76,8 @@ function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed,
   item.blocked = blocked;
   item.warning = false;
   item.acceleration = acceleration;
-  item.sliding = item.slideSpeed = item.locked = 0;
+  item.sliding = item.slideSpeed = item.locked = item.cadence = item.braking = 0;
+  item.soft = false;
   item.gain = gain;
   item.range = range;
 }
@@ -165,12 +174,15 @@ class CityAudioSources {
     item.rightX = right.px; item.rightY = right.py; item.rightZ = right.pz;
   }
 
-  // What is underfoot: Central Park's lawns & woods give way, streets are asphalt
+  // Central Park's lawns & woods
+  onGrass(x, z) {
+    return this.snapshot.park > 0 && !['road', 'path', 'plaza', 'court', 'rock'].some((c) => coverDistance(c, x, z) > 0);
+  }
+
+  // What is underfoot: lawns & woods give way, streets & the park's roads are asphalt
   ground(x, z) {
-    if (this.snapshot.park > 0) {
-      if (['road', 'path'].some((c) => coverDistance(c, x, z) > 0)) return 'asphalt';
-      return ['plaza', 'court', 'rock'].some((c) => coverDistance(c, x, z) > 0) ? 'concrete' : 'grass';
-    }
+    if (this.onGrass(x, z)) return 'grass';
+    if (this.snapshot.park > 0) return ['road', 'path'].some((c) => coverDistance(c, x, z) > 0) ? 'asphalt' : 'concrete';
     return this.controllers.isPointOnSidewalk?.(x, z) === false ? 'asphalt' : 'concrete';
   }
 
@@ -193,12 +205,13 @@ class CityAudioSources {
     }
   }
 
-  // The state of the car the player drives, between collections: its engine and tires answer at once
+  // The state of the car or bicycle the player rides, between collections: its sounds answer at once
   drive() {
-    const car = this.controllers.getActiveEntity();
-    if (car.type !== 'car') return null;
-    writeDrive(this.driven, car, this.controllers.keys);
-    this.driven.id = car;
+    const entity = this.controllers.getActiveEntity();
+    if (entity.type === 'car') writeDrive(this.driven, entity, this.controllers.keys);
+    else if (entity.type === 'cyclist') writeRide(this.driven, entity);
+    else return null;
+    this.driven.id = entity;
     return this.driven;
   }
 
@@ -220,6 +233,7 @@ class CityAudioSources {
     const active = this.controllers.getActiveEntity();
     const keys = this.controllers.keys;
     this.snapshot.motion = active.type === 'person' ? active.rig.speed
+      : active.type === 'cyclist' ? active.speed * 1.8 // (nothing between the rider's ears and the wind)
       : Math.hypot(active.speed, active.type === 'helicopter' ? helicopterVerticalSpeed(active) : 0);
 
     for (let i = 0; i < this.players.length; i++) {
@@ -237,12 +251,16 @@ class CityAudioSources {
         const kind = entity.type === 'car' ? 'v8' : entity.type;
         const helicopter = kind === 'helicopter';
         const verticalSpeed = player && helicopter ? helicopterVerticalSpeed(entity) : 0;
-        const load = player ? helicopter ? helicopterLoad(entity, keys, verticalSpeed) : driveLoad(keys, entity.speed, kind === 'cyclist') : 0;
+        const load = player ? helicopter ? helicopterLoad(entity, keys, verticalSpeed) : driveLoad(keys, entity.speed) : 0;
         const gain = player ? 1 : helicopter ? 0.22 : 0.5;
         const range = helicopter ? (player ? 500 : 200) : VOICE_RANGE;
         const item = this.motor(entity, kind, x, y + (helicopter ? 2.66 : 0.7), z, player ? entity.speed : 0, load, entity.heading,
           false, player, seedAt(i), false, gain, range, verticalSpeed);
         if (item && player && kind === 'v8') writeDrive(item, entity, keys);
+        if (item && kind === 'cyclist') {
+          writeRide(item, entity);
+          item.soft = this.driven.soft = this.onGrass(x, z);
+        }
       }
     }
 
