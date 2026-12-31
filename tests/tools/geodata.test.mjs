@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import '../../tools/local-fetch.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 test('geodata builds with default paths in a checkout containing spaces and non-ASCII characters', { timeout: 180000 }, async () => {
@@ -13,7 +14,7 @@ test('geodata builds with default paths in a checkout containing spaces and non-
   try {
     fs.mkdirSync(path.join(dir, 'tools'));
     fs.mkdirSync(path.join(dir, 'js'));
-    for (const name of ['city-config.js', 'polygon.js']) fs.copyFileSync(path.join(root, 'js', name), path.join(dir, 'js', name));
+    for (const name of ['city-config.js', 'polygon.js', 'nyc-geodata.js', 'city-data.js', 'unpack.js']) fs.copyFileSync(path.join(root, 'js', name), path.join(dir, 'js', name));
     for (const name of fs.readdirSync(path.join(root, 'tools'))) {
       if (name.endsWith('.mjs')) fs.copyFileSync(path.join(root, 'tools', name), path.join(dir, 'tools', name));
     }
@@ -26,6 +27,7 @@ test('geodata builds with default paths in a checkout containing spaces and non-
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const { GEO } = await import(pathToFileURL(path.join(dir, 'js/nyc-geodata.js')).href);
+    assert.deepEqual(GEO, (await import('../../js/nyc-geodata.js')).GEO, 'the committed data is what the tools make');
     assert.ok(GEO.roadGraph.links.length > 0);
     assert.ok(GEO.blocks.length > 0);
     const { blockAt } = await import(pathToFileURL(path.join(dir, 'js/city-config.js')).href);

@@ -3,8 +3,9 @@
 import fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { toWorld } from './geo-base.mjs';
-import { GEO } from '../js/nyc-geodata.js';
+import './local-fetch.mjs';
 
+const { GEO } = await import('../js/nyc-geodata.js');
 const SOURCE = 'https://data.ny.gov/resource/i9wp-a4ja.json';
 const CACHE = new URL('data/mta_subway_entrances.json', import.meta.url);
 const OUTPUT = new URL('../js/subway-geodata.js', import.meta.url);

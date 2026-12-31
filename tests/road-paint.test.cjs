@@ -164,6 +164,7 @@ const THREE = {
 };
 
 const sharedMat = { name: 'RoadPaintMat', transparent: true };
+const wearMat = { name: 'LaneWearMat', transparent: true };
 const roadPaintSrc = readFileSync(join(__dirname, '../js/road-paint.js'), 'utf8');
 const sceneCullingSrc = readFileSync(join(__dirname, '../js/scene-culling.js'), 'utf8');
 
@@ -172,7 +173,8 @@ const { buildRoadPaint, createRoadPaintChunkBuilder } = loadModule(roadPaintSrc,
   imports: {
     'three/webgpu': THREE,
     './road-network.js': { CROSSWALK: 3.8 },
-    './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat }
+    './random.js': random,
+    './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat, createLaneWearMaterial: () => wearMat }
   }
 });
 
@@ -211,6 +213,15 @@ test('buildRoadPaint splits markings into spatial chunks that cull with distance
   assert.equal(c0.receiveShadow, true);
   assert.equal(c0.userData.cullDistance, 1650);
   assert.ok(c0.geometry.boundingSphere.radius > 80 + 16, 'boundingSphere includes screen-space widen padding');
+
+  // The traffic's tracks are a group of their own, drawn before the paint & only close by
+  const wear = scene.children.find((o) => o.name === 'LaneWear');
+  assert.ok(wear.children.length >= 2);
+  for (const chunk of wear.children) {
+    assert.equal(chunk.material, wearMat);
+    assert.ok(chunk.renderOrder < c0.renderOrder);
+    assert.equal(chunk.userData.cullDistance, 320);
+  }
 
   // Verify scene-culling hides distant road-paint chunks and keeps nearby ones visible
   setupSceneCulling(scene, [group], null);
@@ -382,6 +393,7 @@ test('road paint stays plain white when dry and far, and fades out before its ch
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),
       './random.js': random,
+      './ground-textures.js': orInert({}),
       './shop-interiors.js': orInert({})
     }
   });
