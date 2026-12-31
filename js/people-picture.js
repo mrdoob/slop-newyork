@@ -94,7 +94,7 @@ function face(q, s) {
     // nostrils
     if (x < 0.026 && Math.abs(y - 1.637) < 0.014) {
       const wx = (x - 0.0125) / 0.0068, wy = (y - 1.6378) / 0.0066;
-      tint(q, 0.28 * front * bell(Math.hypot(wx, wy), 1, 0.16) * ease(-0.45, 0.35, wx) * ease(-1.05, -0.6, wy) * ease(1.1, 0.7, wy), 0.6, 0.42, 0.4);
+      tint(q, 0.35 * front * bell(Math.hypot(wx, wy), 1, 0.16) * ease(-0.45, 0.35, wx) * ease(-1.05, -0.6, wy) * ease(1.1, 0.7, wy), 0.6, 0.42, 0.4);
       tint(q, 0.85 * front * ease(1.25, 0.6, Math.hypot((x - 0.0078) / 0.0043, (y - 1.6322 - 0.12 * (x - 0.0078)) / 0.0017)), 0.3, 0.17, 0.15);
     }
     // lips, soft at their edges, & the dark between them
@@ -132,7 +132,7 @@ function face(q, s) {
     }
     if (Math.abs(e) < 1.14) {
       const wing = lidUp + (e > 0.8 ? (e - 0.8) * 0.003 * (woman + made) : 0);
-      tint(q, 0.85 * ease(0.0016 + 0.0004 * woman + 0.0005 * made, 0, Math.abs(ey - wing - 0.0003)) * ease(-0.98, -0.4, e) * (woman ? 1 : 0.75), 0.14, 0.1, 0.09);
+      tint(q, 0.85 * ease(0.0016 + 0.0004 * woman + 0.0005 * made, 0, Math.abs(ey - wing - 0.0003)) * ease(-0.92, -0.1, e) * (woman ? 1 : 0.75), 0.14, 0.1, 0.09);
       tint(q, 0.6 * bell(ey, lidDown - 0.0003, 0.001 + 0.0003 * made), 0.45, 0.32, 0.31);
       tint(q, 0.45 * bell(ey, lidUp + 0.0038, 0.001) * ease(1.1, 0.8, Math.abs(e)), 0.6, 0.48, 0.46); // (the lid's crease)
     }

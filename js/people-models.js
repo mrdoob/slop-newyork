@@ -147,6 +147,10 @@ function faceRelief(x, y, f) {
     h += side * (0.0011 * ease(0.017, 0.006, Math.abs(ey)) + 0.0007 * bell(ey, up + 0.001, 0.0014) - 0.0006 * bell(ey, up + 0.0042, 0.0013) + 0.0004 * bell(ey, down - 0.0012, 0.0014));
     h -= 0.0013 * ease(-0.0003, 0.0009, Math.min(up - ey, ey - down));
   }
+  if (x < 0.03 && Math.abs(y - NOSE_Y) < 0.02) { // (the nose's wings, round, in a crease; & the ball of its tip)
+    const wing = Math.hypot((x - 0.0128) / 0.0062, (y - NOSE_Y + 0.0012) / 0.0062), behind = ease(-0.6, 0.3, (x - 0.0128) / 0.0062 + 0.35 * (y - NOSE_Y) / 0.0062);
+    h += 0.0013 * ease(1.05, 0.35, wing) - 0.0011 * bell(wing, 1.18, 0.2) * behind * ease(-0.0075, -0.003, y - NOSE_Y) + 0.0009 * bell(Math.hypot(x, y - NOSE_Y - 0.001), 0, 0.0065);
+  }
   const my = y - MOUTH_Y;
   if (x < MOUTH_X + 0.014 && Math.abs(my) < 0.03) {
     const [up, down, line] = lipEdges(x, f), c = Math.min(1, x / MOUTH_X), full = (1 - c * c) ** 0.8, at = my - line;
@@ -181,9 +185,9 @@ const NECK_ROWS = [1.517, 1.503, 1.462]; // (they lie on the shoulders)
 const HEAD_NV = SKULL_ROWS.length + FACE_ROWS.length + NECK_ROWS.length, HEAD_NU = COLUMNS.length * 2 - 1;
 const bothSides = (columns) => [...columns, ...columns.map((c) => HEAD_NU - 1 - c).reverse()].filter((c, i, all) => c !== all[i - 1]);
 const HEAD_LODS = [
-  [bothSides([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 23]),
+  [bothSides([0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 23]),
     [0, 2, 4, 6, 9, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 42, 44, 45, 47, 49, 50, 51, 52]],
-  [bothSides([0, 2, 4, 6, 8, 11, 14, 17, 19, 21, 23]), [0, 3, 4, 6, 9, 11, 13, 15, 17, 19, 21, 23, 25, 26, 28, 30, 32, 34, 36, 38, 40, 42, 45, 48, 51, 52]],
+  [bothSides([0, 2, 4, 6, 8, 11, 14, 17, 19, 21, 23]), [0, 4, 6, 9, 11, 13, 15, 17, 20, 23, 25, 27, 30, 32, 34, 36, 39, 42, 45, 48, 51, 52]],
   [bothSides([0, 2, 5, 8, 14, 23]), [0, 4, 6, 11, 20, 25, 28, 36, 40, 45, 49, 52]]
 ];
 // (nobody sees the skull: every head has hair or a hat on)
@@ -220,7 +224,7 @@ function headShape(f) {
   const point = (i, j) => {
     const a = -(COLUMNS[i] * PI) / 180, skull = j < n, under = j - n - FACE_ROWS.length;
     if (under === 2) return trunk(woman, NECK_ROWS[2], a, -0.006);
-    if (under >= 0) return aroundNeck(woman, a, NECK_ROWS[under], 0, under ? -0.008 : -0.003).map((q, k) => (k > 1 ? q - lean(NECK_ROWS[under]) : q)); // (which it gets at the end)
+    if (under >= 0) return aroundNeck(woman, a, NECK_ROWS[under], 0, under ? -0.014 : -0.003).map((q, k) => (k > 1 ? q - lean(NECK_ROWS[under]) : q)); // (which it gets at the end)
     const row = skull ? 1.7 + 0.1 * Math.sin((SKULL_ROWS[j] * PI) / 180) : FACE_ROWS[j - n], y = skull ? 0 : usual(row), from = skull ? 1.7 : Math.max(y, 1.634); // (the jaw & what is under it are seen from inside the mouth)
     const up = skull ? (SKULL_ROWS[j] * PI) / 180 : Math.atan2(y - from, 0.095);
     let t = average[j][i];
@@ -333,7 +337,7 @@ function scalpHair(f, { tile, thick, line = HAIRLINE, kind = KIND.HAIR, layers =
     const ends = new Map(); // how far down each strand goes
     sheet({
       nu: 37, nv: 15, kind, tile: [tile + (layer ? 'Wisps' : ''), 1024, 256], bones: neckBones,
-      lods: [layer ? [18, 7] : [24, 10], layer ? null : [16, 7], layer || levels < 3 ? null : [8, 4]],
+      lods: [layer ? [18, 6] : [24, 10], layer ? null : [16, 7], layer || levels < 3 ? null : [8, 4]],
       at: (u, v) => {
         const a = -PI + u * 2 * PI;
         if (!ends.has(u)) {
@@ -510,7 +514,7 @@ function trunkCloth(o, female) {
   const nv = 29, neck = neckline(top);
   sheet({
     nu: 41, nv, kind, tile, bones: trunkBones,
-    lods: [[[0, 3, 6, 9, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 29, 31, 34, 37, 40], [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28]], [[0, 4, 8, 12, 15, 17, 19, 20, 21, 23, 25, 28, 32, 36, 40], [0, 2, 3, 4, 6, 9, 12, 15, 18, 21, 24, 26, 28]], [8, 6]],
+    lods: [[[0, 3, 6, 9, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 29, 31, 34, 37, 40], [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28]], [[0, 4, 8, 12, 15, 17, 19, 20, 21, 23, 25, 28, 32, 36, 40], [0, 2, 3, 4, 6, 9, 12, 16, 20, 24, 26, 28]], [8, 6]],
     at: (u, v, i, j) => {
       const t = u * 2 - 1, a = (0.72 * t + 0.28 * t * t * t) * PI, c = Math.cos(a); // (closer together at the front)
       const last = j === nv - 1, k = last ? 1 : v * 1.0357;
@@ -561,7 +565,7 @@ function sleeve({ from = -0.05, to = 0.545, fit = 0.008, cuff = 0, kind = KIND.T
   const [rx, rz, inward] = ARM[female], nv = 19, long = to > 0.4;
   sheet({
     nu: 15, nv, kind, tile, mirror: true, bones: (x, y, z, u, v) => armBones(lerp(from, to, v)),
-    lods: [[10, [0, 1, 2, 3, 6, 8, 9, 10, 11, 13, 15, 16, 17, 18]], [6, [0, 1, 3, 6, 8, 10, 12, 15, 17, 18]], [4, [0, 2, 6, 10, 18]]],
+    lods: [[10, [0, 1, 2, 3, 6, 8, 9, 10, 11, 13, 15, 16, 17, 18]], [6, [0, 1, 3, 6, 9, 12, 15, 17, 18]], [4, [0, 2, 6, 10, 18]]],
     at: (u, v, i, j) => {
       const last = j === nv - 1 && kind !== KIND.SKIN, d = lerp(from, to, last ? 1 : v * (kind === KIND.SKIN ? 1 : 1.058)), a = -PI + u * 2 * PI;
       const on = ease(-0.03, 0.02, d);
@@ -851,12 +855,12 @@ const HEADS = [[
   ['short', 'old', [0, 3], { iris: BLUE, neck: 0.003, own: [-46, 0, -256, -2, -6, 16, -8, 35, -21, -128, -3, -3, 56, -21, 10], shape: [13, 27, 16, 1, -7, 2, 28, 30, 24, 18, 17, 20, 10] }],
   ['cap', 'stubble', [0, 6], { neck: 0.002, own: [10, 50, 234, -2, 18, -85, 16, -133, 27, -90, 35, -27, -44, -8, -23], shape: [5, 13, 2, -25, -34, -5, -53, -11, -5, -7, -20, 0, 30] }],
   ['beanie', 'beard', [0, 4], { iris: HAZEL, own: [33, -59, -47, -3, 14, 2, -10, 25, -196, -207, -22, 22, 39, 5, 12], shape: [7, -28, -22, -15, -28, -31, -55, 30, 14, -9, 7, -20, -16] }],
-  ['short', 'plain', [1, 2], { own: [4, 61, 207, 4, -18, 27, -3, 35, -50, -34, 6, 35, 4, 45, -7], shape: [-36, -45, -45, -68, -51, -45, -27, -3, -21, 11, 9, 14, -16] }]
+  ['short', 'plain', [1, 2], { own: [4, 61, 207, 4, -18, 27, -3, 35, -50, -34, 6, 35, 4, 45, -7], shape: [-36, -45, -42, -36, -51, -45, -27, -3, -21, 11, 9, 14, -16] }]
 ], [
   ['long', 'plain', [0, 2], { iris: HAZEL, own: [51, 68, 216, 10, 14, 5, 8, -16, 199, 180, -6, -17, 5, -9, -17], shape: [1, -13, -9, -15, -22, -16, -50, 30, -9, 17, 0, 0, 43] }],
   ['tail', 'plain', [1, 4], { own: [8, 36, 104, 6, 39, -119, 58, -89, -42, 95, 88, -80, -88, -60, -5], shape: [21, 33, 33, 16, 13, -2, 18, 28, -14, -18, 0, 0, -4] }],
   ['wavy', 'made', [0, 3], { iris: BLUE, own: [-10, -19, 36, 3, 47, 52, 27, 103, 93, 71, 41, -50, -26, -40, 23], shape: [1, -39, 1, 9, -20, -3, -26, 30, 24, -7, 0, 0, -19] }],
-  ['bob', 'plain', [0, 1], { own: [12, 49, 113, -5, -8, -2, -8, 26, -94, -66, -10, 42, -19, 61, -6], shape: [-39, -45, -45, -57, -48, -48, -87, -13, -24, -17, 0, 0, 3] }],
+  ['bob', 'plain', [0, 1], { own: [12, 49, 113, -5, -8, -2, -8, 26, -94, -66, -10, 42, -19, 61, -6], shape: [-39, -45, -42, -34, -48, -48, -87, -13, -24, -17, 0, 0, 3] }],
   ['bun', 'made', [1, 5], { iris: HAZEL, own: [0, 17, -21, 3, -26, 43, -70, 1, -165, -203, -100, 75, 115, 18, 23], shape: [-1, 16, 1, 31, 47, 40, 21, -26, -24, -18, 0, 0, 61] }],
   ['afro', 'made', [5, 7], { own: [17, -35, -34, 2, -4, 111, 13, 35, 296, 297, -4, 25, 14, 33, -16], shape: [-36, 24, 21, 45, 74, 72, 44, 0, -24, -18, 0, 0, -3] }],
   ['bob', 'old', [0, 3], { iris: BLUE, own: [-36, -76, -322, -6, -7, -10, 30, 36, -94, -178, 33, -53, -58, -43, 2], shape: [33, 27, 29, 11, 10, 6, 41, 30, 5, -6, 0, 0, 17] }],
