@@ -237,7 +237,7 @@ function headShape(f) {
     }
     const x = Math.sin(a) * Math.cos(up) * t, wide = skull ? 1 + f.faceWide * 1e-3 : widening(f, Math.abs(x) / (woman ? NARROW : 1), row);
     const front = skull ? 1 : ease(1.53, 1.56, row) * ease(112, 62, COLUMNS[i]); // (the neck stays as it is)
-    return [x * lerp(1, wide, front), from + Math.sin(up) * t + (skull ? 0 : (own(row) - y) * lerp(front, 1, ease(1.6, 1.65, row))), Math.cos(a) * Math.cos(up) * t - 0.004];
+    return [x * lerp(1, wide, front), from + Math.sin(up) * t + (skull ? 0 : (own(row) - y) * lerp(front, 1, ease(1.6, 1.65, row)) + 0.0021 * bell(row, 1.633, 0.0062) * ease(3, 8, COLUMNS[i]) * ease(17, 11, COLUMNS[i])), Math.cos(a) * Math.cos(up) * t - 0.004];
   };
   const points = COLUMNS.map((_, i) => Array.from({ length: HEAD_NV }, (_, j) => point(i, j)));
   // cheeks & jaws are smooth from top to bottom: a line through each point & those above & below it
@@ -304,7 +304,7 @@ function head(f) {
       const deep = [-0.0035, -0.002, 0.0045, 0.0018, 0.0062, 0.0072, 0.0035, -0.012][ring];
       const high = r * up * (up > 0 ? 0.029 : 0.031), wide = r * Math.sign(back) * Math.abs(back) ** (up < 0 ? 0.62 : 0.86) * (back > 0 ? 0.0192 - 0.0062 * ease(0.1, -0.9, up) : 0.0122 - 0.003 * ease(-0.3, -0.9, up));
       const flat = lobe * r * 0.0035 * (ring > 1 && ring < 6 ? 1 : 0);
-      const off = 0.002 + (wide + 0.0125) * 0.21 + Math.max(0, high) * 0.06, y = (woman ? 1.65 : 1.656) + high + wide * 0.1, z = -0.002 - wide - high * 0.2;
+      const off = 0.002 + (wide + 0.0125) * 0.15 + Math.max(0, high) * 0.06, y = (woman ? 1.65 : 1.656) + high + wide * 0.1, z = -0.002 - wide - high * 0.2;
       const out = x0 + (ring === 7 ? -0.004 : (deep - flat) * lerp(0.25, 1, ease(-0.9, 0.1, back)) + off), head = side(y, z);
       return [ring === 7 ? Math.min(out, head - 0.002) : Math.max(out, head + 0.0008 + 0.0022 * ease(0.6, 0.95, r) + Math.max(0, deep) * 0.3), y, z];
     }

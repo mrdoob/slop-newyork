@@ -155,7 +155,7 @@ function face(q, s) {
   const up = Math.atan2(s.y - 1.7, Math.hypot(s.x, s.z + 0.004)), beyond = f.roots(Math.abs((round * 180) / PI)) - (up * 180) / PI;
   if (beyond < 9) {
     const hairs = 0.7 * noise(round * 160 + 0.15 * beyond, up * 14) + 0.3 * noise(round * 330, up * 30);
-    tint(q, 0.93 * clamp(ease(5, -3, beyond) * (0.6 + 1.1 * hairs) - 0.45 * ease(-4, 5, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.2, 0.15, 0.125]));
+    tint(q, 0.93 * clamp(ease(6, 0, beyond) * (0.45 + 1.1 * hairs) - 0.4 * ease(0, 6, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.15, 0.115, 0.1]));
   }
 }
 const skin = (q, s) => dark(q, 0.93 + 0.1 * fbm(s.x * 60, s.y * 60) + 0.05 * (grain(s.i, s.j) - 0.5));
