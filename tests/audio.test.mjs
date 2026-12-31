@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { engineBanks, tireBuffers, sirenBuffers } from '../js/audio-vehicles.js';
+
+const rate = 44100;
+const context = {
+  sampleRate: rate,
+  createBuffer(count, length) {
+    const channels = Array.from({ length: count }, () => new Float32Array(length));
+    return { length, channels, getChannelData: (i) => channels[i] };
+  }
+};
+
+// Strength of one frequency in part of a sound
+function tone(data, frequency, from = 0, to = data.length) {
+  let re = 0, im = 0;
+  for (let i = from; i < to; i++) {
+    const window = 0.5 - 0.5 * Math.cos(2 * Math.PI * (i - from) / (to - from));
+    re += data[i] * window * Math.cos(2 * Math.PI * frequency * i / rate);
+    im += data[i] * window * Math.sin(2 * Math.PI * frequency * i / rate);
+  }
+  return Math.hypot(re, im) / (to - from);
+}
+
+function pitch(data, from, to, low, high) {
+  let best = 0, strongest = 0;
+  for (let f = low; f <= high; f += 10) {
+    const level = tone(data, f, from, to);
+    if (level > strongest) { strongest = level; best = f; }
+  }
+  return best;
+}
+
+function assertLoop(data, name) {
+  let peak = 0, step = 0;
+  for (let i = 0; i < data.length; i++) {
+    assert.ok(Number.isFinite(data[i]), `${name} is finite`);
+    peak = Math.max(peak, Math.abs(data[i]));
+    if (i) step = Math.max(step, Math.abs(data[i] - data[i - 1]));
+  }
+  assert.ok(peak > 0.2 && peak <= 0.95, `${name} peaks at ${peak}`);
+  assert.ok(Math.abs(data[0] - data[data.length - 1]) <= step, `${name} loops without a click`);
+}
+
+test('engine loops hold whole cycles, so that they blend in step, and fire at their speed', () => {
+  for (const { rpm, buffer } of engineBanks(context, 'v8', [650, 2200, 5200], 0.6, 1)) {
+    const cycles = buffer.length / (120 * rate / rpm);
+    assert.ok(Math.abs(cycles - Math.round(cycles)) < 1e-6);
+    buffer.channels.forEach((data, i) => assertLoop(data, `${rpm} rpm ${i}`));
+    // Eight cylinders fire four times a revolution
+    const firing = tone(buffer.channels[0], rpm / 15);
+    assert.ok(firing > 3 * tone(buffer.channels[0], rpm / 15 * 1.07), `${rpm} rpm fires`);
+  }
+});
+
+test('tires and sirens loop without a click', () => {
+  for (const [name, buffer] of Object.entries({ ...tireBuffers(context), ...sirenBuffers(context) })) assertLoop(buffer.channels[0], name);
+});
+
+test('the siren wails up and down between 690 and 1720 Hz every five seconds', () => {
+  const data = sirenBuffers(context).wail.channels[0];
+  assert.equal(data.length, 5 * rate);
+  const at = (t) => pitch(data, Math.round((t - 0.03) * rate), Math.round((t + 0.03) * rate), 500, 2000);
+  assert.ok(Math.abs(at(0.04) - 710) < 60);
+  assert.ok(Math.abs(at(2.08) - 1700) < 60);
+  assert.ok(at(1) > at(0.3) && at(4.5) < at(3));
+});
