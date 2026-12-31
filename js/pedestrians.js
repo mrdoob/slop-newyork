@@ -356,7 +356,7 @@ class PersonCrowd {
    * @param {{ closeDistance?: number, farDistance?: number, castShadow?: boolean }} options - up to closeDistance (m)
    *   people have all their detail, beyond farDistance they use the far LOD. An infinite farDistance keeps the close one
    */
-  constructor(maxCount, { closeDistance = 5, farDistance = 34, castShadow = true } = {}) {
+  constructor(maxCount, { closeDistance = 4.5, farDistance = 34, castShadow = true } = {}) {
     this.closeDistance = closeDistance;
     this.farDistance = farDistance;
     this.updates = 0;
