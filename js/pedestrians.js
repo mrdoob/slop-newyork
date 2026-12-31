@@ -137,8 +137,7 @@ function prepareClip({ frames, length, data, feet }) {
     const f = feet ? (i + first) % (frames - 1) : i;
     const put = (slot, q) => {
       const o = (i * CLIP.COUNT + slot) * 4;
-      // (the short way round from the frame before)
-      const k = i && out[o - CLIP.COUNT * 4] * q.x + out[o - CLIP.COUNT * 4 + 1] * q.y + out[o - CLIP.COUNT * 4 + 2] * q.z + out[o - CLIP.COUNT * 4 + 3] * q.w < 0 ? -1 : 1;
+      const k = q.w < 0 ? -1 : 1; // (all on one side, so that any two mix the short way round)
       out[o] = q.x * k; out[o + 1] = q.y * k; out[o + 2] = q.z * k; out[o + 3] = q.w * k;
     };
     put(CLIP.CHEST, at(f, 'CHEST', chest));
@@ -160,11 +159,25 @@ function prepareClip({ frames, length, data, feet }) {
 }
 const MOTION = PEOPLE.clips.map((clips) => Object.fromEntries(Object.entries(clips).map(([name, clip]) => [name, prepareClip(clip)])));
 
-// A joint's rotation at `at` (0..1 through the clip)
-function sampleClip(clip, at, joint, out) {
+// The joints of the person being posed. Clips are mixed straight across, which is as good as a slerp between poses
+// this close, and joint() makes it a rotation again
+const _body = new Float32Array(CLIP.COUNT * 4);
+// Joints `first` to `last` of `clip` at `at` (0..1 through it), in steps of `step`, by `share` over what is there
+function mixClip(clip, at, share, first = 0, last = CLIP.COUNT - 1, step = 1) {
   const f = at * (clip.frames - 1), i = Math.min(clip.frames - 2, Math.floor(f)), t = f - i;
-  const a = (i * CLIP.COUNT + joint) * 4, b = a + CLIP.COUNT * 4, d = clip.data;
-  return out.set(d[a] + (d[b] - d[a]) * t, d[a + 1] + (d[b + 1] - d[a + 1]) * t, d[a + 2] + (d[b + 2] - d[a + 2]) * t, d[a + 3] + (d[b + 3] - d[a + 3]) * t).normalize();
+  const from = i * CLIP.COUNT * 4, size = CLIP.COUNT * 4, d = clip.data;
+  for (let j = first; j <= last; j += step) {
+    for (let o = j * 4, end = o + 4; o < end; o++) {
+      const v = d[from + o];
+      _body[o] += (v + (d[from + size + o] - v) * t - _body[o]) * share;
+    }
+  }
+}
+const joint = (j, out) => out.set(_body[j * 4], _body[j * 4 + 1], _body[j * 4 + 2], _body[j * 4 + 3]).normalize();
+// q towards `to` by t, in the same way
+function blend(q, to, t) {
+  const k = q.x * to.x + q.y * to.y + q.z * to.z + q.w * to.w < 0 ? -t : t, u = 1 - t;
+  return q.set(q.x * u + to.x * k, q.y * u + to.y * k, q.z * u + to.z * k, q.w * u + to.w * k).normalize();
 }
 // Where a clip that doesn't loop is after `time` s, played forwards and back again
 const backAndForth = (clip, time) => 1 - Math.abs(((time / clip.length) % 2) - 1);
@@ -464,7 +477,7 @@ const ONE_HANDED = { [ACT.CUP]: true, [ACT.CALL]: true };
 const HEEL = new THREE.Vector3(0, -ANKLE_H, -0.07); // heel contact, from the ankle
 const TOE_JOINT = new THREE.Vector3(0, 0.02 - ANKLE_H, 0.135);
 
-const wrap = (a) => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2;
+const wrap = (a) => (a > -Math.PI && a < Math.PI ? a : a - Math.round(a / (Math.PI * 2)) * Math.PI * 2);
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const clampAbs = (x, m) => (x < -m ? -m : x > m ? m : x);
 const smooth = (e0, e1, x) => {
@@ -505,9 +518,7 @@ const _qPelvis = new THREE.Quaternion();
 const _qChest = new THREE.Quaternion();
 const _qUpper = new THREE.Quaternion();
 const _qRoot = new THREE.Quaternion();
-const _qBody = new THREE.Quaternion();
 const _qHand = new THREE.Quaternion();
-const _q3 = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _dir = new THREE.Vector3();
@@ -1287,13 +1298,13 @@ class PersonRig {
     const stepDown = foot.ty < foot.lground - 0.02;
     const walkEY = stepDown ? smooth(0.36, 1, w) : smooth(0, 0.96, w);
     const eY = lerp(walkEY, w2 * (3 - 2 * w), run);
-    const stepLen = Math.hypot(drx, drz);
+    const stepLen = Math.sqrt(drx * drx + drz * drz);
     const liveRun = smooth(1.8, 3.2, this.speed) * run;
     const runClear = lerp(0.18, 0.28, sprint) * (1 - 0.45 * this.back) * s;
     const stepChange = Math.max(0, foot.ty - foot.lground) * 1.15 + Math.max(0, foot.lground - foot.ty) * 0.25;
     const walkClear = (0.022 + 0.036 * Math.min(1, stepLen / (0.8 * s))) * s;
     const walkBump = 0.72 * Math.sin(Math.PI * Math.pow(w, 0.72)) + 0.28 * Math.sin(Math.PI * w);
-    const runBump = Math.sin(Math.PI * Math.pow(w, 0.68)) * (1 - 0.22 * w2);
+    const runBump = liveRun > 0 ? Math.sin(Math.PI * Math.pow(w, 0.68)) * (1 - 0.22 * w2) : 0;
     foot.ay = lerp(foot.ly, foot.ey, eY) + lerp(walkClear * walkBump, runClear * runBump, liveRun) + stepChange * Math.sin(Math.PI * w);
 
     // swing round the planted foot rather than through it
@@ -1675,43 +1686,46 @@ class PersonRig {
     // Upright & walking the upper body moves as captured; running, jumping, landing & going backwards have their own motion
     const motion = this.motion;
     const own = clamp01(Math.max(run * 1.15, airB, this.back * g, 2.2 * prepSquat, 14 * landNorm));
-    const act = this.actBlend > 0.003 ? motion[ACT_CLIP[this.act]] : null;
-    const actW = this.actBlend * this.actBlend * (3 - 2 * this.actBlend);
-    const clipTime = this.time + this.seed * 31.7;
-    const idleAt = backAndForth(this.idleClip, clipTime);
-    const actAt = act ? backAndForth(act, clipTime) : 0;
-    // Joint `joint` as captured: standing, walking (as much as they swing their arms) & what they are doing
-    const captured = (joint, amount, doing, out) => {
-      if (g < 0.995) {
-        sampleClip(this.idleClip, idleAt, joint, out);
-        if (g > 0.005) out.slerp(sampleClip(motion.walk, this.phase, joint, _q3), g * amount);
-      } else {
-        sampleClip(motion.walk, this.phase, joint, out);
-        if (amount < 0.99) out.slerp(sampleClip(this.idleClip, idleAt, joint, _q3), 1 - amount);
+    if (own < 1) {
+      const clipTime = this.time + this.seed * 31.7, idleAt = backAndForth(this.idleClip, clipTime);
+      mixClip(this.idleClip, idleAt, 1);
+      if (g > 0.005) { // walking, their upper arms as much as they swing them
+        const first = CLIP.UPPER_ARM, last = first + 1;
+        mixClip(motion.walk, this.phase, g, 0, first - 1);
+        mixClip(motion.walk, this.phase, g * this.armSwing, first, last);
+        mixClip(motion.walk, this.phase, g, last + 1);
       }
-      return act && doing > 0.003 ? out.slerp(sampleClip(act, actAt, joint, _q3), actW * doing) : out;
-    };
-    const stance = 1 - 0.7 * g; // (less of the clip's while walking)
+      if (this.actBlend > 0.003 && ACT_CLIP[this.act]) {
+        const act = motion[ACT_CLIP[this.act]], at = backAndForth(act, clipTime);
+        const share = this.actBlend * this.actBlend * (3 - 2 * this.actBlend);
+        mixClip(act, at, share * (1 - 0.7 * g), CLIP.CHEST, CLIP.CHEST); // (less of its stance while walking)
+        mixClip(act, at, share, CLIP.HEAD, CLIP.HEAD);
+        if (ONE_HANDED[this.act]) mixClip(act, at, share, CLIP.UPPER_ARM + 1, CLIP.HAND + 1, 2);
+        else mixClip(act, at, share, CLIP.UPPER_ARM);
+      }
+    }
 
     const breathe = Math.sin(this.time * 1.7) * 0.008 * idle;
     const chestLean = 0.012 + (0.018 * g + (0.065 + 0.035 * sprint) * run) * fwdLean
       + 0.2 * prepSquat * (1 - 0.5 * run) - 0.07 * airB * clamp01(vyNorm) + 1.15 * landNorm + this.slouch * (1 - run);
-    _qChest.copy(_qPelvis)
-      .multiply(qY(_q, -1.75 * this.pelvisYaw))
-      .multiply(qX(_q, chestLean + breathe))
-      .multiply(qZ(_q, -0.8 * this.pelvisRoll));
-    qY(_qBody, yaw);
     if (own < 1) {
-      captured(CLIP.CHEST, 1, stance, _qa).premultiply(_qBody);
-      if (this.bank) _qa.premultiply(_q.setFromAxisAngle(_v.set(sinY, 0, cosY), this.bank));
-      _qa.multiply(qX(_q, this.slouch));
-      _qChest.slerp(_qa, 1 - own);
+      joint(CLIP.CHEST, _qChest).premultiply(qY(_q, yaw));
+      if (this.bank) _qChest.premultiply(_q.setFromAxisAngle(_v.set(sinY, 0, cosY), this.bank));
+      if (this.slouch) _qChest.multiply(qX(_q, this.slouch));
+    }
+    if (own > 0) {
+      _qa.copy(_qPelvis)
+        .multiply(qY(_q, -1.75 * this.pelvisYaw))
+        .multiply(qX(_q, chestLean + breathe))
+        .multiply(qZ(_q, -0.8 * this.pelvisRoll));
+      if (own < 1) blend(_qChest, _qa, own);
+      else _qChest.copy(_qa);
     }
     this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
     const look = this.extras ? this.lookYaw * (1 - airB) : Math.sin(this.time * 0.37 + this.seed) * 0.22 * idle * idle;
     const headPitch = this.lookPitch + 0.015 * idle - 0.02 * run * (1 - this.back) - 0.16 * prepSquat - 0.04 * airB * clamp01(vyNorm) - 0.38 * landNorm;
     qY(_qa, yaw + this.headTurn + look).multiply(qX(_q, headPitch));
-    if (own < 1) _qa.multiply(captured(CLIP.HEAD, 1, 1, _q2).slerp(_q.identity(), own));
+    if (own < 1) _qa.multiply(blend(joint(CLIP.HEAD, _q2), _q.identity(), own));
     this.writeBone(BONE.HEAD, _qa, this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v));
 
     // Arms off the captured motion: energetic "cheek-to-hip-pocket" pump in run; backswing -> upward punch
@@ -1723,53 +1737,58 @@ class PersonRig {
     const backScale = 1 - 0.42 * this.back;
     for (let i = 0; i < 2; i++) {
       const side = SIDES[i];
-      const drive = -side * armSignal * armScale;
-      const posD = 0.5 * (drive + Math.sqrt(drive * drive + 0.015));
-      const negD = posD - drive;
-      const walkFlex = drive * 0.46;
-      const runFlex = -0.03 + posD * (0.58 + 0.1 * sprint) - negD * (0.64 + 0.12 * sprint);
-      const prepArmFlex = (-0.52 * prepBackswing + 0.42 * prepDrive) * backScale;
-      const landArmFlex = landNorm * 0.78 * (1 - 0.65 * run) * (1 - 0.5 * this.back);
-      const groundFlex = lerp(walkFlex, runFlex, fwdRun) + idle * 0.01 + prepArmFlex + landArmFlex;
-
-      const oppLead = -side * this.jumpLead;
-      // Standing/walking jump: explosive upward punch on launch (`prepDrive -> launchUp`), peaking early in ascent
-      // before sweeping open and down beside the hips through apex and descent (no horizontal mid-air hold!)
-      const launchUp = 1 - smooth(0.06, 0.56, jumpProg);
-      const jumpStandFlex = ((0.64 * launchUp + 0.16 * ascentArc) * (1 - descendReach) - 0.18 * descendReach) * backScale;
-      // Running jump: contralateral hurdle lift on ascent, smoothly counter-swinging into landing stride on descent
-      const jumpRunFlex = oppLead > 0
-        ? lerp(0.88, 0.22, descendReach)
-        : lerp(-0.56, -0.14, descendReach);
-      const airFlex = lerp(jumpStandFlex, jumpRunFlex, moveJump);
-      const flex = lerp(groundFlex, airFlex, airB);
-
-      const jumpAbd = 0.14 + 0.2 * Math.sin(Math.PI * jumpProg) + (oppLead < 0 ? 0.08 * moveJump : 0);
-      const abduction = 0.095 + run * (0.06 + 0.03 * sprint) + this.back * run * 0.05
-        + 0.1 * prepSquat + airB * jumpAbd + landNorm * 1.65;
-      const crossIn = -side * ((0.05 * g + (0.16 + 0.08 * sprint) * fwdRun) * Math.min(1.1, posD) * (1 - airB)
-        + (0.1 * (1 - moveJump) + 0.18 * moveJump) * airB * Math.max(0, airFlex));
-      const walkElbow = 0.16 * idle + 0.2 * g + 0.44 * posD;
-      const runElbow = (1.14 + 0.08 * sprint) + posD * (0.38 + 0.1 * sprint) - negD * 0.1;
-      const prepElbow = 0.42 * prepBackswing + 1.15 * prepDrive;
-      const groundElbow = lerp(walkElbow, runElbow, fwdRun) + prepElbow + landNorm * 1.95 * (1 - 0.65 * run);
-      const standAirElbow = (1.28 * launchUp + 0.48 * ascentArc) * (1 - 0.8 * descendReach) + 0.2 * descendReach;
-      const runAirElbow = oppLead > 0 ? lerp(1.38, 1.1, descendReach) : lerp(0.95, 1.08, descendReach);
-      const airElbow = lerp(standAirElbow, runAirElbow, moveJump);
-      const elbow = lerp(groundElbow, airElbow, airB);
-      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
-      _qUpper.identity()
-        .multiply(qZ(_q, side * (abduction - ARM_BIND_ABDUCTION)))
-        .multiply(qY(_q, crossIn))
-        .multiply(qX(_q, -flex));
-      qX(_q2, -elbow);
-      _qHand.identity();
       if (own < 1) {
-        const doing = i === 0 && ONE_HANDED[this.act] ? 0 : 1;
-        _qUpper.slerp(captured(CLIP.UPPER_ARM + i, this.armSwing, doing, _qa), 1 - own);
-        _q2.slerp(captured(CLIP.FOREARM + i, this.armSwing, doing, _qa), 1 - own);
-        _qHand.slerp(captured(CLIP.HAND + i, this.armSwing, doing, _qa), 1 - own);
+        joint(CLIP.UPPER_ARM + i, _qUpper);
+        joint(CLIP.FOREARM + i, _q2);
+        joint(CLIP.HAND + i, _qHand);
       }
+      if (own > 0) {
+        const drive = -side * armSignal * armScale;
+        const posD = 0.5 * (drive + Math.sqrt(drive * drive + 0.015));
+        const negD = posD - drive;
+        const walkFlex = drive * 0.46;
+        const runFlex = -0.03 + posD * (0.58 + 0.1 * sprint) - negD * (0.64 + 0.12 * sprint);
+        const prepArmFlex = (-0.52 * prepBackswing + 0.42 * prepDrive) * backScale;
+        const landArmFlex = landNorm * 0.78 * (1 - 0.65 * run) * (1 - 0.5 * this.back);
+        const groundFlex = lerp(walkFlex, runFlex, fwdRun) + idle * 0.01 + prepArmFlex + landArmFlex;
+
+        const oppLead = -side * this.jumpLead;
+        // Standing/walking jump: explosive upward punch on launch (`prepDrive -> launchUp`), peaking early in ascent
+        // before sweeping open and down beside the hips through apex and descent (no horizontal mid-air hold!)
+        const launchUp = 1 - smooth(0.06, 0.56, jumpProg);
+        const jumpStandFlex = ((0.64 * launchUp + 0.16 * ascentArc) * (1 - descendReach) - 0.18 * descendReach) * backScale;
+        // Running jump: contralateral hurdle lift on ascent, smoothly counter-swinging into landing stride on descent
+        const jumpRunFlex = oppLead > 0
+          ? lerp(0.88, 0.22, descendReach)
+          : lerp(-0.56, -0.14, descendReach);
+        const airFlex = lerp(jumpStandFlex, jumpRunFlex, moveJump);
+        const flex = lerp(groundFlex, airFlex, airB);
+
+        const jumpAbd = 0.14 + 0.2 * Math.sin(Math.PI * jumpProg) + (oppLead < 0 ? 0.08 * moveJump : 0);
+        const abduction = 0.095 + run * (0.06 + 0.03 * sprint) + this.back * run * 0.05
+          + 0.1 * prepSquat + airB * jumpAbd + landNorm * 1.65;
+        const crossIn = -side * ((0.05 * g + (0.16 + 0.08 * sprint) * fwdRun) * Math.min(1.1, posD) * (1 - airB)
+          + (0.1 * (1 - moveJump) + 0.18 * moveJump) * airB * Math.max(0, airFlex));
+        const walkElbow = 0.16 * idle + 0.2 * g + 0.44 * posD;
+        const runElbow = (1.14 + 0.08 * sprint) + posD * (0.38 + 0.1 * sprint) - negD * 0.1;
+        const prepElbow = 0.42 * prepBackswing + 1.15 * prepDrive;
+        const groundElbow = lerp(walkElbow, runElbow, fwdRun) + prepElbow + landNorm * 1.95 * (1 - 0.65 * run);
+        const standAirElbow = (1.28 * launchUp + 0.48 * ascentArc) * (1 - 0.8 * descendReach) + 0.2 * descendReach;
+        const runAirElbow = oppLead > 0 ? lerp(1.38, 1.1, descendReach) : lerp(0.95, 1.08, descendReach);
+        const airElbow = lerp(standAirElbow, runAirElbow, moveJump);
+        const elbow = lerp(groundElbow, airElbow, airB);
+        qZ(_qa, side * (abduction - ARM_BIND_ABDUCTION)).multiply(qY(_q, crossIn)).multiply(qX(_q, -flex));
+        if (own < 1) {
+          blend(_qUpper, _qa, own);
+          blend(_q2, qX(_q, -elbow), own);
+          blend(_qHand, _q.identity(), own);
+        } else {
+          _qUpper.copy(_qa);
+          qX(_q2, -elbow);
+          _qHand.identity();
+        }
+      }
+      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
       _qUpper.premultiply(_qChest);
       this.writeBone(LIMB.upperArm[i], _qUpper, _shoulder);
       this.jointFrom(LIMB.upperArm[i], LIMB.forearm[i], _qUpper, _shoulder, _v);
@@ -1814,6 +1833,9 @@ class PersonRig {
       toWorld(_target.set(side * gripHalf, bars.y + 0.02, bars.z - 0.07));
       _pole.set(side * 0.6, -1, -0.4).applyQuaternion(_qRoot);
       this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _fwd, side * ARM_BIND_ABDUCTION);
+      // (palms down over the grips)
+      this.jointFrom(LIMB.forearm[i], LIMB.hand[i], _q2, _knee, _ra);
+      this.writeBone(LIMB.hand[i], _q2.multiply(qY(_q, -side * 1.3)).multiply(qX(_q, 0.25)), _ra);
 
       // pedals go round bottom, back, top, front as `crank` grows (pedalling forwards)
       const a = crank + (i === 0 ? 0 : Math.PI);
