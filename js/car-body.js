@@ -109,12 +109,11 @@ const lampOutline = ({ inner: [u0, b0, t0], outer: [u1, b1, t1], round, slant = 
 
 const mirrored = (points) => [...points, ...points.filter(([x]) => x > 1e-6).map(([x, y]) => [-x, y]).reverse()];
 
-// How finely each level is made: cells round & along, the bend & length at which edges split, rounds, size at cuts
+// How finely each level but the last is made (see addFarBody): cells round & along, the bend & length at which edges split, rounds, size at cuts
 const DETAIL = [
   { nu: 24, nv: 40, bend: 0.28, least: 0.028, rounds: 3, cut: 0.1 },
   { nu: 14, nv: 24, bend: 0.4, least: 0.09, rounds: 3, cut: 0.16 },
-  { nu: 11, nv: 20, bend: 0.4, least: 0.12, rounds: 2, cut: 0.22 },
-  { nu: 7, nv: 14, bend: 0.6, least: 0.25, rounds: 1, cut: 0.4 }
+  { nu: 11, nv: 20, bend: 0.4, least: 0.12, rounds: 2, cut: 0.22 }
 ];
 
 /**
@@ -179,7 +178,7 @@ function cutSkin(s, f, level, lining = false) {
     front: (x, y, z) => (z < c.roofFront - 0.15 || z > c.cowl + 0.12 ? 1 : shield(x, y)),
     back: (x, y, z) => (z > min(middle, c.roofRear + 0.1) ? 1 : back(x, y))
   };
-  if (q.cut) for (const g of Object.values(G)) skin.fine(g, q.cut);
+  for (const g of Object.values(G)) skin.fine(g, q.cut);
   const seal = level < 2 ? 0.014 : 0;
 
   // Windows, in their black surrounds, with the pillars between them
@@ -203,19 +202,19 @@ function cutSkin(s, f, level, lining = false) {
   for (const [name, wz] of [['arch', s.wheelZ], ['arch2', -s.wheelZ]]) {
     const p = s.archPower ?? 2;
     const g = (x, y, z) => (x < 0.45 ? 1 : (abs((y - s.wheelRadius) / f.archR) ** p + abs((z - wz) / f.archR) ** p) ** (1 / p) * f.archR - f.archR);
-    if (q.cut) skin.fine(g, q.cut);
+    skin.fine(g, q.cut);
     skin.cut(g, name);
-    if (s.cladding && level < 3) skin.cut((x, y, z) => g(x, y, z) - 0.05, 'clad', [0]);
+    if (s.cladding) skin.cut((x, y, z) => g(x, y, z) - 0.05, 'clad', [0]);
   }
   const foot = (x, y, z) => y - f.sill(z) - 0.012;
   if (level === 2) skin.fine(foot, q.cut);
-  if (level < 3) skin.cut(foot, 'under', [0]);
+  skin.cut(foot, 'under', [0]);
   if (s.cladding) skin.cut((x, y) => y - s.cladding, 'clad', [0]);
 
   // A pickup's bed, open
   if (s.bed) {
     const [w, z0, z1] = s.bed, g = (x, y, z) => (y < f.edge(z) - 0.1 ? 1 : blend(blend(x - w, z - z0, 0.05), z1 - z, 0.05));
-    if (q.cut) skin.fine(g, q.cut * 1.5);
+    skin.fine(g, q.cut * 1.5);
     skin.cut(g, 'bed', [0]);
   }
 
@@ -223,7 +222,7 @@ function cutSkin(s, f, level, lining = false) {
   const { front, rear } = s;
   const uf = (x, z) => x + max(0, s.zFront - 0.2 - z), ur = (x, z) => x + max(0, z - s.zRear - 0.17);
   const near = (z, reach = 0.8) => z > s.zFront - reach, far = (z, reach = 0.7) => z < s.zRear + reach;
-  const fine = (g, size) => { if (level < 3) skin.fine(g, size * [1, 2, 3][level], true); };
+  const fine = (g, size) => skin.fine(g, size * [1, 2, 3][level], true);
   const head = lampOutline(front.lamp), tail = lampOutline(rear.lamp);
   const gHead = (x, y, z) => (near(z) ? head(uf(x, z), y) : 1), gTail = (x, y, z) => (far(z) ? tail(ur(x, z), y) : 1);
   fine(gHead, 0.045); fine(gTail, 0.045);
@@ -244,7 +243,7 @@ function cutSkin(s, f, level, lining = false) {
       skin.cut((x, v) => v - y + half, name, [into]);
     }
   };
-  if (level < 3 && front.grille) {
+  if (front.grille) {
     const { outline, round, frame } = front.grille;
     const p = panel(outline, round, 'grilleFrame');
     inner('grilleFrame', p, frame, 'grille');
@@ -254,16 +253,16 @@ function cutSkin(s, f, level, lining = false) {
       bars('grille', 'bar', y0 + frame, step, step * (front.grille.weight ?? 0.2), y1 - frame - step / 2);
     }
   }
-  if (level < 3 && front.intake) panel(front.intake.outline, front.intake.round, 'intake');
+  if (front.intake) panel(front.intake.outline, front.intake.round, 'intake');
   if (level < 2 && front.fogs) {
     const [x, y, w, h] = front.fogs, p = shape([[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]], min(w, h) * 0.6);
     fine((u, v, z) => (near(z, 0.6) ? p(uf(u, z), v) : 1), 0.03);
     skin.cut((u, v, z) => (near(z, 0.6) ? p(uf(u, z), v) : 1), 'fog', [0, 'clad']);
   }
-  if (level < 3 && front.skid) panel(front.skid, 0.02, 'skid');
-  if (level < 3 && rear.skid) panel(rear.skid, 0.02, 'skid', far);
-  if (level < 3 && rear.applique) panel(rear.applique, 0.02, 'applique', far, 0.06, [0]);
-  if (level < 3 && rear.reverse) panel2(skin, rear.reverse, 'reverse', far, ['applique', 0], fine);
+  if (front.skid) panel(front.skid, 0.02, 'skid');
+  if (rear.skid) panel(rear.skid, 0.02, 'skid', far);
+  if (rear.applique) panel(rear.applique, 0.02, 'applique', far, 0.06, [0]);
+  if (rear.reverse) panel2(skin, rear.reverse, 'reverse', far, ['applique', 0], fine);
   if (level < 2 && rear.reflector) {
     const [x, y, w, h] = rear.reflector;
     panel2(skin, [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]], 'reflector', far, [0, 'clad'], fine, 0.02);

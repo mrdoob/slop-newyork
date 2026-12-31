@@ -2,7 +2,7 @@ import { Builder, clamp } from './modelling.js';
 import { BODY_SPECS } from './car-specs.js';
 import { BUS_SPEC, modelBus } from './bus.js';
 import * as body from './car-body.js';
-import { buildWheel, addWells, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
+import { buildWheel, addWells, addFarBody, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
 import { addTaxiSigns, addPoliceKit } from './car-parts.js';
 import { DECALS } from './car-decals.js';
 
@@ -54,8 +54,8 @@ function modelCar(kind, level, { driver = true } = {}) {
   }
   const s = BODY_SPECS[kind], f = body.bodyShape(s);
   const b = new Builder(), glass = new Builder(), wheel = new Builder();
-  const skin = remember(`${s.skin}${level}`, () => body.cutSkin(s, f, level).skin);
-  b.surface(skin, regionsOf(s, level));
+  const skin = level < 3 && remember(`${s.skin}${level}`, () => body.cutSkin(s, f, level).skin);
+  if (skin) b.surface(skin, regionsOf(s, level)); else addFarBody(b, s, f);
   if (level < 2) {
     // The lining: the skin again, coarser, from inside
     const c = s.cabin;
@@ -80,7 +80,7 @@ function modelCar(kind, level, { driver = true } = {}) {
       ...(level === 0 ? { head: { m: GLASS, sink: 0.001, noWall: true }, fog: { m: GLASS, sink: 0.001, noWall: true } } : {})
     });
   }
-  addWells(b, s, f, level);
+  if (skin) addWells(b, s, f, level);
   if (s.bed) { const [w, z0, z1, d] = s.bed, y = f.edge(-2) - d + 0.03; b.quad([[0, y, z0], [w + 0.1, y, z0], [w + 0.1, y, z1], [0, y, z1]], PLASTIC); }
   addSide(b, s, f, level);
   if (s.sign) addTaxiSigns(b, s, f, level);

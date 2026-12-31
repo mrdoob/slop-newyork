@@ -1,13 +1,13 @@
 import { PI, clamp, lerp, gradient, stuff, GLOW } from './modelling.js';
 import { DECALS } from './car-decals.js';
 import {
-  sideGlass, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, RUN, AMBER, lamp
+  sideGlass, DARK_GLASS, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, BRAKE, RUN, AMBER, lamp
 } from './car-body.js';
 
 // What is bolted on to the cars' bodies (car-body.js), and what is inside them: wheels, mirrors, wipers, lamps' insides,
 // plates, seats, dashboard, people
 
-const { abs, cos, max, min, sin } = Math;
+const { abs, cos, hypot, max, min, sin } = Math;
 const LEATHER = stuff(0x1c1d20, 0.55), CLOTH = stuff(0x33353a, 0.9), GREY = stuff(0x5f6064, 0.8), TRIM = stuff(0x232428, 0.7);
 const CARPET = stuff(0x101113, 1), LINING = stuff(0x5d5a55, 0.95);
 const SCREEN = lamp(0x0a1420, GLOW.DASH, 0.6, 0.1);
@@ -28,8 +28,9 @@ function buildWheel(b, R, { rim, width, spokes = 5, twin = false, wide = 0.05, d
   if (black) finish = stuff(0x1a1b1d, 0.45);
   const n = [36, 20, 12, 8][level], h = width / 2, wall = R - rim;
   if (level === 3) {
-    b.lathe([[0, h * 0.8], [rim, h * 0.8]], n, cap || steel ? finish : { ...finish, tint: finish.tint.map((v, i) => (i < 3 ? v * 0.55 : v)) });
-    b.lathe([[rim, h * 0.8], [R, h * 0.8], [R, -h]], n, RUBBER);
+    const h1 = h * 0.8 + 0.06; // (out of the flat arch behind it, see addFarBody)
+    b.lathe([[0, h1], [rim, h1]], n, cap || steel ? finish : { ...finish, tint: finish.tint.map((v, i) => (i < 3 ? v * 0.55 : v)) });
+    b.lathe([[rim, h1], [R, h1], [R, -h]], n, RUBBER);
     return;
   }
   // The tyre: bulging sidewalls, rounded shoulders, grooves round the tread
@@ -86,6 +87,56 @@ function addWells(b, s, f, level) {
     const x1 = f.W(wz) - 0.012, x0 = x1 - 0.42, at = [0, s.wheelRadius, wz], foot = Math.asin(clamp((f.sill(wz) + 0.03 - s.wheelRadius) / R, -0.5, 0.5));
     b.lathe([[R, x0], [R, x1]], n, UNDER, { at, from: foot, arc: PI - 2 * foot });
     b.lathe([[0.02, x0], [R, x0]], n, UNDER, { at, from: foot, arc: PI - 2 * foot });
+  }
+}
+
+/** One side of a car far away: a few rings of points on its body's surface, with patches for the lamps & wheel arches */
+function addFarBody(b, s, f) {
+  const c = s.cabin, z0 = s.zRear, z1 = s.zFront;
+  // Where a level ray from inside, at [x, z] = [0, from], leaves the body towards a point
+  const out = (from, x, y, z) => {
+    let a = 0, e = 1;
+    const l = hypot(x, z - from), dx = (x / l) * 4, dz = ((z - from) / l) * 4;
+    for (let i = 0; i < 18; i++) { const t = (a + e) / 2; if (f(dx * t, y, from + dz * t) < 0) a = t; else e = t; }
+    return [dx * a, y, from + dz * a];
+  };
+  const patch = (rows, material) => {
+    for (let j = 0; j + 1 < rows.length; j++) {
+      for (let i = 0; i + 1 < rows[j].length; i++) {
+        const q = [rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]], m = material(j, (q[0][2] + q[1][2]) / 2);
+        const k = q.map((p) => { const n = gradient(f, max(p[0], 1e-3), p[1], p[2]); return b.vertex(...p, p[0] ? n[0] : 0, n[1], n[2], m); });
+        b.index.push(k[0], k[2], k[1], k[0], k[3], k[2]);
+      }
+    }
+  };
+  const top = (z) => { let a = f.sill(z) + 0.2, e = 3.2; for (let i = 0; i < 16; i++) { const y = (a + e) / 2; if (f(0, y, z) < 0) a = y; else e = y; } return [0, a, z]; };
+  const level = (y) => [[0, z1], [0.6, z1], [0.9, z1 - 0.12], [1, z1 - 0.5], [1, s.wheelZ - 0.6], [1, 0], [1, 0.6 - s.wheelZ], [1, z0 + 0.45], [0.9, z0 + 0.12], [0.6, z0], [0, z0]]
+    .map(([x, z]) => out(clamp(z, z0 + 0.6, z1 - 0.6), x, y(z), z));
+  const rim = level((z) => f.edge(z) - 0.035), sill = level((z) => f.sill(z) + 0.05);
+  patch([rim.map(([, , z]) => top(clamp(z, z0 + 0.1, z1 - 0.1))).map((p) => (p[2] < c.cowl && p[2] > c.deck ? [0, f.edge(p[2]), p[2]] : p)), rim, level((z) => lerp(f.sill(z), f.edge(z), 0.45)), sill, sill.map(([, y, z]) => [0, y, z])],
+    (j, z) => (j === 3 ? UNDER : !j && s.bed && z < s.bed[1] ? PLASTIC : PAINT));
+  const ring = (y, back, front) => [[0, 1], [0.75, 1], [1, 0.9], [1, 0.6], [1, 0.35], [1, 0.1], [0.7, 0], [0, 0]].map(([x, t]) => {
+    const z = lerp(back, front, t);
+    return out(clamp(z, c.roofRear + 0.15, c.roofFront - 0.15), x, y(clamp(z, back, front)), z);
+  });
+  const roof = ring((z) => f.roofY(clamp(z, c.roofRear, c.roofFront)) - 0.1, c.roofRear, c.roofFront);
+  const foot = ring((z) => f.edge(z) + 0.05, c.deck, c.cowl);
+  const blind = s.blindFrom ? c.pillars[s.blindFrom - 1] : -9;
+  patch([roof.map(([, , z]) => top(clamp(z, c.roofRear, c.roofFront))), roof, foot, foot.map(([x, y, z]) => [x, y - 0.12, z])], (j, z) => (j === 1 && z > blind ? DARK_GLASS : PAINT));
+  for (const wz of [s.wheelZ, -s.wheelZ]) {
+    const x = f.side(f.shoulder(wz), wz) + 0.012, at = (r, a) => b.vertex(x, s.wheelRadius + sin(a) * r, wz + cos(a) * r, 1, 0, 0, UNDER);
+    const middle = at(0, 0), arc = Array.from({ length: 7 }, (_, i) => at(f.archR, (i / 6) * (PI + 0.4) - 0.2));
+    for (let i = 0; i < 6; i++) b.index.push(middle, arc[i + 1], arc[i]);
+  }
+  for (const [{ inner: [u0, y0, t0], outer: [u1, y1, t1] }, dir, m] of [[s.front.lamp, 1, FAR_HEAD], [s.rear.lamp, -1, BRAKE]]) {
+    const p = (x, y) => {
+      let a = 0, e = dir * 4;
+      for (let i = 0; i < 16; i++) { const z = (a + e) / 2; if (f(x, y, z) < 0) a = z; else e = z; }
+      return [x, y, a + dir * 0.03];
+    };
+    const x1 = min(u1, f.W(dir * 2.2) - 0.12), quad = [p(u0, y0), p(x1, y1), p(x1, t1), p(u0, t0)];
+    b.quad(dir > 0 ? quad : quad.reverse(), m);
+    if (dir > 0) b.quad([p(0, y0 - 0.06), p(u0 - 0.08, y0 - 0.06), p(u0 - 0.05, t0), p(0, t0)], GLOSS);
   }
 }
 
@@ -378,4 +429,4 @@ function addPoliceKit(b, s, f, level) {
   } else (b.later ??= []).push(() => addSideDecal(b, f, s.doors[0], s.doors[2], 0.69, 0.92, DECALS.nypd, 3, PAINT));
 }
 
-export { addSideDecal, addPerson, addSeat, addSteeringWheel, addTaxiSigns, addPoliceKit, buildWheel, addWells, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };
+export { addSideDecal, addPerson, addSeat, addSteeringWheel, addTaxiSigns, addPoliceKit, buildWheel, addWells, addFarBody, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };

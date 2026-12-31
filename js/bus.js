@@ -53,7 +53,7 @@ const CURB_PANES = [[2.9, 4.25], [1.4, 2.8], [-0.1, 1.3], [-0.9, -0.2], [-3.5, -
 /** One side's skin, cut into regions. side: 1 the street's, -1 the curb's */
 function cutSide(f, side, level) {
   const s = BUS_SPEC;
-  const q = [{ n: [26, 60], cut: 0.11, bend: 0.3, rounds: 2 }, { n: [18, 44], cut: 0.2, bend: 0.35, rounds: 1 }, { n: [10, 26], cut: 0.4, bend: 0.5, rounds: 1 }, { n: [6, 16], cut: 0, bend: 0.7, rounds: 1 }][level];
+  const q = [{ n: [26, 60], cut: 0.11, bend: 0.3, rounds: 2 }, { n: [18, 44], cut: 0.2, bend: 0.35, rounds: 1 }, { n: [10, 26], cut: 0.4, bend: 0.5, rounds: 1 }, { n: [5, 12], cut: 0, bend: 0.9, rounds: 1 }][level];
   const shell = new Surface(f), fan = 0.16;
   shell.sheet(...q.n, (u, v) => {
     const a = (u - 0.5) * PI, e = v < fan ? v / fan - 1 : v > 1 - fan ? (v - 1 + fan) / fan : 0, p = (e * PI) / 2;
@@ -118,7 +118,7 @@ const REGIONS = (level) => {
   return {
     0: { m: (x, y, z, n) => (n[1] < -0.6 ? UNDER : PAINT) }, body: { m: PAINT }, gold: { m: GOLD }, sky: { m: SKY }, gap: { m: SEAM }, slit: { m: GAP },
     band: { m: GLOSS }, mask: { m: GLOSS }, front: pane, pane, door: { m: GLOSS, sink: 0.02 * deep },
-    arch: { open: 0.05, m: PAINT }, arch2: { open: 0.05, m: PAINT }, bumper: { m: PLASTIC },
+    ...Object.fromEntries(['arch', 'arch2'].map((k) => [k, level < 3 ? { open: 0.05, m: PAINT } : { m: UNDER, sink: 0.2, noWall: true }])), bumper: { m: PLASTIC },
     head: { m: level ? FAR_HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC }, louvre: { m: GAP, sink: 0.05 * deep }, slat: { m: PLASTIC, sink: 0.012 * deep },
     brake: { m: BRAKE }, tail: { m: TAIL_BAR }, turn: { m: AMBER }, reverse: { m: REVERSE }
   };
@@ -133,7 +133,7 @@ function modelBus(level) {
     const mark = b.mark(), panes = glass.mark();
     const skin = cutSide(f, side, level);
     b.surface(skin, regions);
-    addWells(b, s, f, level);
+    if (level < 3) addWells(b, s, f, level);
     if (level < 3) addBusSide(b, f, side, level);
     if (clear) {
       glass.surface(skin, { pane: tinted, front: tinted, ...(level ? {} : { head: { ...tinted, sink: 0.001 } }) });
