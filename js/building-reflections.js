@@ -89,7 +89,7 @@ function createBuildingReflections({ camera, lighting, map, heights, shade, dept
       const inBay = fract(grid);
       const width = glassy.select(0.44, 0.24), height = glassy.select(0.4, 0.3);
       const pane = smoothstep(width.add(0.04), width.sub(0.04), inBay.x.sub(0.5).abs()).mul(smoothstep(height.add(0.04), height.sub(0.04), inBay.y.sub(0.5).abs()));
-      // The windows blend into the wall before they get smaller than a pixel, sooner on what is curved, like a car
+      // The windows blend into the wall before they get smaller than a pixel, sooner on what is curved, like a car, or rough
       const pixel = far.mul(spread).add(far.add(distance).mul(PIXEL));
       const detail = smoothstep(1.4, 0.4, pixel).toConst();
       const windows = onRoof.select(0, mix(width.mul(height).mul(4), pane, detail)).toConst();
@@ -110,7 +110,8 @@ function createBuildingReflections({ camera, lighting, map, heights, shade, dept
     const roughness = surface.r.oneMinus().toConst();
     const storedDepth = depth.load(coord).level(int(0)).r.toConst();
     const encoded = normals.load(coord).rg.toConst();
-    const spread = fwidth(encoded).length().mul(2).toConst(); // of the reflected ray, across the pixel
+    // Of the reflected ray: across the pixel, and by the roughness, so that wet asphalt doesn't sparkle with single windows
+    const spread = fwidth(encoded).length().mul(2).add(max(roughness.mul(roughness).sub(0.015), 0)).toConst();
     const result = vec4(0).toVar();
     If(surface.g.greaterThan(0).and(isBackgroundDepth(storedDepth).not()), () => {
       const viewPosition = getViewPosition(screenUV, storedDepth, projectionInverse).toConst();

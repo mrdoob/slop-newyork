@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { CROSSWALK, LANE } from './road-network.js';
-import { createRoadPaintMaterial } from './tsl-materials.js';
+import { prand } from './random.js';
+import { createLaneWearMaterial, createRoadPaintMaterial } from './tsl-materials.js';
 
 // Road markings generated from the drivable road network (js/road-network.js), so the paint matches where traffic
 // actually drives and stops: dashed lane lines, double yellow centre lines on two-way roads, stop bars at the stop
@@ -10,6 +11,7 @@ const WHITE = new THREE.Color(0xe6e2d6);
 const YELLOW = new THREE.Color(0xe8ad22);
 const GREEN = new THREE.Color(0x2a8a4e);
 const HEIGHT = 0.012; // above the asphalt
+const WEAR_CULL_DISTANCE = 320; // createLaneWearMaterial has faded out by then
 const PAINT_CELL_SIZE = 1200;
 const PAINT_CULL_DISTANCE = 1650;
 const PAINT_MAX_SEGMENT = 200;
@@ -17,7 +19,7 @@ const WIDEN_SPHERE_PAD = 16; // createRoadPaintMaterial widens thin distant stri
 
 // Spatial chunk builder shared by Manhattan street markings and perimeter highway markings (js/city-grid.js), so
 // off-screen and distant (> 1.65 km) road paint is culled instead of transforming all 12.5 km of vertices every frame.
-function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDistance = PAINT_CULL_DISTANCE } = {}) {
+function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDistance = PAINT_CULL_DISTANCE, createMaterial = createRoadPaintMaterial, renderOrder = -1 } = {}) {
   const cells = new Map();
 
   function pushQuad(ax, ay, az, bx, by, bz, sx, sz, col, period, duty, u0, u1) {
@@ -66,7 +68,7 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
   function build() {
     const group = new THREE.Group();
     group.name = name;
-    const material = createRoadPaintMaterial();
+    const material = createMaterial();
     let first = null;
 
     for (const cell of cells.values()) {
@@ -92,7 +94,7 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = `${name}Chunk`;
       mesh.receiveShadow = true;
-      mesh.renderOrder = -1; // under the other see-through ground effects (contact shadows, headlight beams)
+      mesh.renderOrder = renderOrder; // under the other see-through ground effects (contact shadows, headlight beams)
       mesh.userData.cullDistance = cullDistance;
       if (first) mesh.userData.sharesPipelineWith = first;
       else first = mesh;
@@ -108,6 +110,10 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
 
 function buildRoadPaint(scene, network, sharedBuilder = null) {
   const builder = sharedBuilder || createRoadPaintChunkBuilder('RoadMarkings');
+  // Small cells: the tracks only show close by
+  const wearBuilder = createRoadPaintChunkBuilder('LaneWear', {
+    cellSize: 400, cullDistance: WEAR_CULL_DISTANCE, createMaterial: createLaneWearMaterial, renderOrder: -2
+  });
   const lines = [];
   const bends = new Map();
 
@@ -143,6 +149,15 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
   }
 
   for (const [e, back] of roads.values()) {
+    // The tracks of the traffic along each lane up to its stop line (createLaneWearMaterial), none where a street bends
+    for (const f of back ? [e, back] : [e]) {
+      const s0 = f.from.shape ? 0 : -CROSSWALK, s1 = f.to.shape ? f.len : f.len + CROSSWALK;
+      for (const o of f.lanes) {
+        const [ax, az] = at(f, s0, o), [bx, bz] = at(f, s1, o);
+        wearBuilder.strip3D(ax, HEIGHT, az, bx, HEIGHT, bz, LANE, WHITE, f.to.shape ? 1e4 : s1 - s0, Math.floor(prand(ax, az) * 256));
+      }
+    }
+
     const firstLine = lines.length;
     // Lanes of both directions, measured to the right of e, left to right
     const lanes = e.lanes.map((o) => ({ o, dir: 1 }));
@@ -264,6 +279,7 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
 
   const group = builder.build();
   scene.add(group);
+  scene.add(wearBuilder.build());
   return group;
 }
 
