@@ -48,9 +48,9 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   // Keyboard guide for each mode: [keys, action]. The first ones show for a moment when the mode starts, all of them
   // in the menu's options.
   const controlHints = {
-    person: [['W S', 'Walk'], ['A D', 'Turn'], ['Space', 'Jump']],
+    person: [['W S', 'Run'], ['A D', 'Turn'], ['Shift', 'Sprint'], ['C', 'Walk'], ['Space', 'Jump']],
     car: [['W S', 'Drive'], ['A D', 'Steer'], ['Space', 'Handbrake'], ['B', 'Horn']],
-    cyclist: [['W S', 'Pedal'], ['A D', 'Turn'], ['Space', 'Brake']],
+    cyclist: [['W S', 'Pedal & brake'], ['A D', 'Steer'], ['Space', 'Skid'], ['B', 'Bell']],
     helicopter: [['W S', 'Pitch'], ['A D', 'Turn'], ['E', 'Up'], ['Q', 'Down']]
   };
   const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['M', 'Map'], ['Esc', 'Menu']];

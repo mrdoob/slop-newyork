@@ -202,9 +202,10 @@ function playerBody(pe, halfW, halfL, body) {
 // ...and what contact `hit` did to that body back to the player: its velocity and the suspension's jolt
 function knockPlayer(pe, a, hit) {
   pe.speed = a.vx * a.sin + a.vz * a.cos;
-  if (pe.type !== 'car') return;
+  if (pe.type === 'person') return;
   pe.vx = a.vx - a.sin * pe.speed;
   pe.vz = a.vz - a.cos * pe.speed;
+  if (pe.type !== 'car') return;
   pe.angularVel = a.angularVel;
   const kick = Math.min(12, hit.impulse / a.mass);
   pe.pitchVel += (hit.nx * a.sin + hit.nz * a.cos) * kick * 0.16;
