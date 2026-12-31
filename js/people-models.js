@@ -25,7 +25,7 @@ let model = 0;
  * mirrored. `lined`: it can be seen from behind too. hidden([left, right column], [upper,
  * lower row]) says which cells never show
  */
-function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = false, flip = false, closed = true, lined = false, hidden }) {
+function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = false, flip = false, closed = true, lined = false, soft = false, hidden }) {
   const P = [];
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const k = nu - 1 - i;
@@ -36,6 +36,7 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
   }
   if (closed) for (let o = 0; o < P.length; o += nu * 3) for (let c = o; c < o + 3; c++) P[c] = P[c + (nu - 1) * 3] = (P[c] + P[c + (nu - 1) * 3]) / 2; // (no gap where it meets itself)
   const N = normals(P, nu, nv, flip, closed);
+  if (soft) soften(N, nu, nv);
   const [name, w, h, f] = tile;
   if (!tiles.has(name)) tiles.set(name, { name, w, h, nu, nv, points: P, f });
   const t = tiles.get(name);
@@ -70,6 +71,20 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
   }
 }
 
+// Light goes on under skin, so that its shape shows less in shades than that of other things does: evens out how it faces,
+// & turns what faces down a bit outwards
+function soften(N, nu, nv) {
+  for (let pass = 0; pass < 2; pass++) {
+    const O = N.slice();
+    for (let j = 1; j < nv - 1; j++) for (let i = 0; i < nu; i++) {
+      const o = (j * nu + i) * 3, l = (j * nu + (i ? i - 1 : nu - 2)) * 3, r = (j * nu + (i < nu - 1 ? i + 1 : 1)) * 3, v = [0, 1, 2].map((c) => O[o + c] * 1.2 + O[l + c] + O[r + c] + O[o - nu * 3 + c] + O[o + nu * 3 + c]);
+      if (pass && v[1] < 0) v[1] *= 0.6;
+      const n = Math.hypot(...v);
+      for (let c = 0; c < 3; c++) N[o + c] = v[c] / n;
+    }
+  }
+}
+
 function normals(P, nu, nv, flip, closed) {
   const N = new Float32Array(P.length);
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
@@ -81,6 +96,7 @@ function normals(P, nu, nv, flip, closed) {
     const x = vy * uz - vz * uy, y = vz * ux - vx * uz, z = vx * uy - vy * ux, n = (Math.sqrt(x * x + y * y + z * z) || 1) * (flip ? -1 : 1);
     N[o] = x / n; N[o + 1] = y / n; N[o + 2] = z / n;
   }
+  for (let o = 0; o < nu * 3; o += 3) if (Math.hypot(N[o], N[o + 1], N[o + 2]) < 0.5) for (let c = o; c < o + 3; c++) N[c] = N[c + nu * 3]; // (where a parting ends)
   for (const j of [0, nv - 1]) { // a pole faces the way its ring does on average
     const o = j * nu * 3, q = o + 3 * (nu >> 1);
     if (Math.abs(P[o] - P[q]) + Math.abs(P[o + 1] - P[q + 1]) + Math.abs(P[o + 2] - P[q + 2]) > 1e-6) continue;
@@ -112,6 +128,7 @@ const TRAITS = [
 const OWN = ['brow', 'eyeWide', 'eyeOpen', 'eyeTilt', 'noseUp', 'noseWide', 'mouthUp', 'mouthWide', 'upperLip', 'lowerLip', 'chinUp', 'jawWide', 'chinWide', 'faceWide', 'corner'];
 const LIKE_PHOTOS = [[0, 125, 110, 0, 20, 10, 0, 30, 0, 0, -60, 0, 25, 0, 6], [9, 185, 110, 2, 25, -45, -20, 40, 40, 20, -90, 15, 50, -50, 11]]; // from the scans to the photos, & to a friendlier look
 
+const APART = [1.9, 1.4, 1, 1.4, 1.7, 1.5, 1.4, 1.3, 1, 1, 1.5, 1.5, 1.4, 1.6, 1.1]; // how much further apart people are than the scans
 const SOFTER = [[-6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [-19, -5, -5, -6, 8, 4, 0, -8, 12, 8, 0, 0, 0]]; // & how far out, as TRAITS
 
 /** How many times wider a face is than the average man's at (x, y) on that one */
@@ -231,7 +248,7 @@ function headShape(f) {
     const row = skull ? 1.7 + 0.1 * Math.sin((SKULL_ROWS[j] * PI) / 180) : FACE_ROWS[j - n], y = skull ? 0 : usual(row), from = skull ? 1.7 : Math.max(y, 1.634); // (the jaw & what is under it are seen from inside the mouth)
     const up = skull ? (SKULL_ROWS[j] * PI) / 180 : Math.atan2(y - from, 0.095);
     let t = average[j][i];
-    TRAITS.forEach(([ty, ta, high, wide], k) => { t += ((shape[k] + SOFTER[woman][k]) / 1e4) * bell(row, ty, high) * bell(COLUMNS[i], ta, wide); });
+    TRAITS.forEach(([ty, ta, high, wide], k) => { t += ((shape[k] * 1.25 + SOFTER[woman][k]) / 1e4) * bell(row, ty, high) * bell(COLUMNS[i], ta, wide); });
     if (row < 1.64) {
       const p = onto(column, a, from, up, 0.16), out = Math.hypot(p[0], p[1] - from, p[2] + 0.004);
       t = -melt(-t, -out, lerp(0.018, 0.004, ease(60, 20, COLUMNS[i])));
@@ -279,7 +296,7 @@ function head(f) {
     return lerp(along(sides[i]), along(sides[i + 1]), clamp((COLUMNS[i] - degrees) / (COLUMNS[i] - COLUMNS[i + 1]), 0, 1));
   };
   sheet({
-    nu: HEAD_NU, nv: HEAD_NV, half: true, kind: KIND.SKIN, tile: [`face${model}`, 512, 512, f], lods: HEAD_LODS, hidden: UNDER_HAIR, bones: (x, y, z, u, v) => (v * (HEAD_NV - 1) > HEAD_NV - 3.5 ? [BONE.CHEST, BONE.CHEST, 0] : neckBones(x, y)),
+    nu: HEAD_NU, nv: HEAD_NV, half: true, soft: true, kind: KIND.SKIN, tile: [`face${model}`, 512, 512, f], lods: HEAD_LODS, hidden: UNDER_HAIR, bones: (x, y, z, u, v) => (v * (HEAD_NV - 1) > HEAD_NV - 3.5 ? [BONE.CHEST, BONE.CHEST, 0] : neckBones(x, y)),
     at: (u, v, i, j) => {
       const p = at(i, j), y = FACE_ROWS[j - SKULL_ROWS.length];
       if (p[2] > 0.045 && y > 1.57) {
@@ -318,6 +335,8 @@ function head(f) {
 const HAIRLINE = curve([[0, 27], [12, 28.5], [27, 32], [38, 30], [47, 22], [56, 13], [64, 6], [72, -6], [80, -10], [87, -3], [97, -1], [108, -7], [117, -26], [135, -42], [180, -48]]);
 const SOFT_HAIRLINE = curve([[0, 28], [22, 29], [38, 25], [50, 15], [60, 6], [69, -3], [78, -6], [86, -2], [97, -1], [108, -7], [117, -26], [135, -42], [180, -48]]);
 const LOW_HAIRLINE = curve([[0, 21], [20, 22], [38, 20], [52, 9], [64, -4], [72, -16], [82, -18], [92, -10], [106, -16], [118, -32], [140, -46], [180, -50]]);
+const HIGH_HAIRLINE = curve([[0, 41], [10, 42], [22, 47], [34, 44], [45, 31], [56, 16], [64, 6], [72, -6], [80, -10], [87, -3], [97, -1], [108, -7], [117, -26], [135, -42], [180, -48]]);
+const FRINGE = curve([[0, 5], [20, 4], [38, 0], [50, -4], [62, 4], [78, 32], [180, 50]]);
 const deg = (a) => Math.abs((a * 180) / PI);
 /** A point `over` the skin of a head, `a` round from the front & `up` from level */
 const overSkull = (f, a, up, over) => {
@@ -329,7 +348,7 @@ const overSkull = (f, a, up, over) => {
  * A layer of hair over the scalp down to its hairline, thickness(a, e, y) thick (a: degrees round from the front, + on the
  * left; e: degrees up). It runs out from a crown `tilt` degrees back from the top of the head
  */
-function scalpHair(f, { tile, thick, line = HAIRLINE, kind = KIND.HAIR, layers = 1, lift = 0.0014, rim = 0.12, levels = 3, tilt = 28 }) {
+function scalpHair(f, { tile, thick, line = HAIRLINE, kind = KIND.HAIR, layers = 1, lift = 0.0014, rim = 0.12, round = false, tilt = 28, lods = [[24, 10], [16, 7], [8, 4]] }) {
   const ct = Math.cos((tilt * PI) / 180), st = Math.sin((tilt * PI) / 180);
   // the way that is `a` round from the front of the crown & `down` from it: [degrees round, degrees up] as seen from the front
   const way = (a, down) => {
@@ -340,7 +359,7 @@ function scalpHair(f, { tile, thick, line = HAIRLINE, kind = KIND.HAIR, layers =
     const ends = new Map(); // how far down each strand goes
     sheet({
       nu: 37, nv: 15, kind, tile: [tile + (layer ? 'Wisps' : ''), 1024, 256], bones: neckBones,
-      lods: [layer ? [18, 6] : [24, 10], layer ? null : [16, 7], layer || levels < 3 ? null : [8, 4]],
+      lods: layer ? [[18, 6], null, null] : lods,
       at: (u, v) => {
         const a = -PI + u * 2 * PI;
         if (!ends.has(u)) {
@@ -352,7 +371,7 @@ function scalpHair(f, { tile, thick, line = HAIRLINE, kind = KIND.HAIR, layers =
           ends.set(u, low);
         }
         const [b, up] = way(v ? a : 0, ends.get(u) * v ** 0.95), s = (b * 180) / PI, e = (up * 180) / PI;
-        const over = Math.max(0.0008, (thick(s, e, 0) + layer * lift) * lerp(1, rim, ease(kind === KIND.HAIR ? 0.55 : 0.62, 1, v)));
+        const over = Math.max(0.0008, (thick(s, e, 0) + layer * lift) * lerp(1, rim, round ? 1 - Math.sqrt(1 - clamp(v * 1.9 - 0.9, 0, 1) ** 2) : ease(kind === KIND.HAIR ? 0.55 : 0.62, 1, v)));
         return overSkull(f, b, up, over);
       }
     });
@@ -363,12 +382,14 @@ function scalpHair(f, { tile, thick, line = HAIRLINE, kind = KIND.HAIR, layers =
  * Long hair in one piece from a parting, `side` metres to the left, over the temples & down to the ends: rings
  * [y, half width, front, back] below the ears, thick(share down) over the scalp, open at the face by `open` degrees
  */
+const mirrored = (half) => [...half, ...half.slice(0, -1).reverse().map((i) => 32 - i)];
+const BOTH_SIDES = mirrored([0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 15, 16]), FEWER = mirrored([0, 1, 3, 5, 8, 11, 14, 16]); // (so that they meet at the parting)
 function longHair(f, { table, tile, thick = 0.013, open = 52, front = 29, wave = 0, wide = 0, part = 0 }) {
   const [rx, rf, rb] = [1, 2, 3].map((k) => rows(table, k)), low = table.at(-1)[0], split = 0.5;
   for (let layer = 0; layer < 2; layer++) {
     sheet({
-      nu: 33, nv: 17, kind: KIND.HAIR, tile: [tile + (layer ? 'Wisps' : ''), 512, 256], closed: false, lined: !layer,
-      lods: [layer ? [14, 7] : [22, [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16]], layer ? null : [14, [0, 1, 3, 5, 7, 8, 11, 16]], layer ? null : [8, 5]],
+      nu: 33, nv: 17, kind: KIND.HAIR, tile: [tile + (layer ? 'Wisps' : ''), layer ? 512 : 1024, 256], closed: false, lined: !layer,
+      lods: [layer ? [FEWER, 7] : [BOTH_SIDES, [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16]], layer ? null : [FEWER, [0, 1, 3, 5, 7, 8, 11, 16]], layer ? null : [8, 5]],
       bones: (x, y) => [BONE.HEAD, BONE.CHEST, 0.85 * ease(1.56, 1.42, y)],
       at: (u, v) => {
         // (starts at the face's left & ends at its right, round the back)
@@ -376,8 +397,8 @@ function longHair(f, { table, tile, thick = 0.013, open = 52, front = 29, wave =
         const e0 = lerp(front, 180 - 42, half) * (PI / 180); // along the parting, over the top to the back
         const a1 = lerp(open, 180, back) * (PI / 180) * sign, lead = part * (1 - half) ** 0.7;
         const from = [lead * 0.7, Math.sin(e0), Math.cos(e0)], to = [Math.sin(a1), 0.02, Math.cos(a1)];
-        const w = Math.min(1, v / split), swing = ease(0, 1, w) * 0.35 + w * 0.65;
-        const d = [0, 1, 2].map((k) => lerp(from[k], to[k], swing)), l = Math.hypot(...d) || 1;
+        const w = Math.min(1, v / split), sideways = 1 - (1 - w) ** 1.9; // (round the head first, then down)
+        const d = [0, 1, 2].map((k) => lerp(from[k], to[k], k === 1 ? w : sideways)), l = Math.hypot(...d) || 1;
         const edge = lerp(0.14, 1, ease(0, 0.16, half)), over = (thick * (0.3 + 0.7 * ease(0, 0.6, w)) * edge + layer * 0.003) * (1 + wide * w);
         const round = Math.atan2(d[0], d[2]), up = Math.asin(d[1] / l), p = overSkull(f, round, up, over);
         if (v <= split) return p;
@@ -403,17 +424,25 @@ function tuft(f, tied, table, tile) {
 }
 
 const crop = (top, sides, wild = 0) => (a, e) => lerp(sides, top, ease(12, 50, e)) * (1 + wild * Math.sin(a * 0.13 + e * 0.07) * Math.sin(e * 0.11 + a * 0.05));
-const ROOTS = { mop: LOW_HAIRLINE, curls: SOFT_HAIRLINE, afro: SOFT_HAIRLINE, tail: SOFT_HAIRLINE, bun: SOFT_HAIRLINE }; // (HAIRLINE otherwise)
+const ROOTS = { thin: HIGH_HAIRLINE, mop: LOW_HAIRLINE, curls: SOFT_HAIRLINE, afro: SOFT_HAIRLINE, tail: SOFT_HAIRLINE, bun: SOFT_HAIRLINE }; // (HAIRLINE otherwise)
+const BOB = [[1.72, 0.09, 0.07, 0.107], [1.65, 0.099, 0.08, 0.113], [1.61, 0.1, 0.086, 0.108], [1.58, 0.092, 0.084, 0.096], [1.56, 0.08, 0.076, 0.084]];
+const FRONT = (step) => [Array.from({ length: 24 / step / 2 + 1 }, (_, i) => 12 + i * step), step > 1 ? [0, 5, 10, 14] : [0, 3, 6, 9, 12, 14]]; // (only the third that shows)
 const HAIR = {
   buzz: (f) => scalpHair(f, { tile: 'hairBuzz', thick: () => 0.0058, rim: 0.7 }),
   short: (f) => scalpHair(f, { tile: 'hairShort', thick: crop(0.015, 0.004, 0.15), layers: 2 }),
+  thin: (f) => scalpHair(f, { tile: 'hairShort', line: HIGH_HAIRLINE, thick: crop(0.008, 0.0045, 0.1), layers: 2 }),
+  quiff: (f) => scalpHair(f, { tile: 'hairShort', thick: (a, e) => lerp(0.0035, 0.016 + 0.018 * bell(a, 0, 55) * bell(e, 48, 28), ease(14, 44, e)), layers: 2, rim: 0.4 }),
   side: (f) => scalpHair(f, { tile: 'hairShort', thick: (a, e) => lerp(0.004, 0.02 + 0.007 * Math.sin((a + 40) / 57), ease(12, 50, e)), layers: 2, rim: 0.3 }),
   mop: (f) => scalpHair(f, { tile: 'hairWavy', thick: crop(0.024, 0.014, 0.3), line: LOW_HAIRLINE, layers: 2, rim: 0.35 }),
   curls: (f) => scalpHair(f, { tile: 'hairCurly', thick: crop(0.02, 0.006, 0.12), line: SOFT_HAIRLINE, layers: 2, rim: 0.15 }),
-  afro: (f) => scalpHair(f, { tile: 'hairCurly', line: SOFT_HAIRLINE, thick: (a, e) => 0.03 + 0.03 * ease(-5, 60, e) - 0.012 * bell(a, 0, 40) * ease(60, 30, e), layers: 1, rim: 0.2, lift: 0.006 }),
-  long: (f) => longHair(f, { tile: 'hairLong', table: [[1.72, 0.085, 0.066, 0.1], [1.64, 0.087, 0.074, 0.105], [1.58, 0.084, 0.078, 0.098], [1.52, 0.092, 0.08, 0.092], [1.46, 0.108, 0.088, 0.108], [1.37, 0.108, 0.1, 0.122]] }),
+  afro: (f) => scalpHair(f, { tile: 'hairAfro', line: SOFT_HAIRLINE, thick: (a, e) => 0.042 + 0.008 * ease(40, 85, e) - 0.012 * bell(a, 0, 30) * ease(60, 30, e) + 0.002 * Math.sin(a * 0.09 + 1) * Math.sin(e * 0.12), rim: 0.05, round: true }),
+  long: (f) => longHair(f, { tile: 'hairLong', table: [[1.72, 0.085, 0.066, 0.1], [1.64, 0.087, 0.074, 0.105], [1.58, 0.089, 0.08, 0.1], [1.52, 0.099, 0.083, 0.096], [1.46, 0.111, 0.09, 0.11], [1.37, 0.1, 0.1, 0.12]] }),
   wavy: (f) => longHair(f, { tile: 'hairWaves', part: 0.35, thick: 0.017, wide: 0.4, wave: 0.045, table: [[1.72, 0.094, 0.068, 0.112], [1.64, 0.101, 0.078, 0.116], [1.58, 0.104, 0.084, 0.11], [1.52, 0.11, 0.086, 0.102], [1.45, 0.112, 0.09, 0.11]] }),
-  bob: (f) => longHair(f, { tile: 'hairLong', part: 0.45, thick: 0.015, table: [[1.72, 0.088, 0.07, 0.105], [1.64, 0.094, 0.08, 0.108], [1.59, 0.093, 0.084, 0.1], [1.565, 0.086, 0.08, 0.092]] }),
+  bob: (f) => longHair(f, { tile: 'hairLong', part: 0.45, thick: 0.017, wide: 0.15, table: BOB }),
+  fringe: (f) => {
+    longHair(f, { tile: 'hairLong', thick: 0.015, table: BOB });
+    scalpHair(f, { tile: 'hairFringe', line: FRINGE, tilt: 12, thick: (a, e) => lerp(0.019, 0.004, Math.max(ease(30, 72, Math.abs(a)), 0.3 * ease(50, 15, e), 0.7 * ease(62, 88, e))), rim: 0.4, lods: [FRONT(1), FRONT(2), null] });
+  },
   tail: (f) => {
     scalpHair(f, { tile: 'hairBack', thick: crop(0.009, 0.005), line: SOFT_HAIRLINE, tilt: 88, rim: 0.2 });
     tuft(f, 22, [[0.016, 0.006, 0.006, 0.014], [0.009, 0.017, 0.016, 0.004], [-0.018, 0.027, 0.022, -0.014], [-0.07, 0.03, 0.023, -0.022], [-0.14, 0.026, 0.019, -0.02], [-0.21, 0.018, 0.013, -0.016], [-0.25, 0.004, 0.004, -0.014]], 'hairLocks');
@@ -867,19 +896,19 @@ const HEADS = [[
   ['curls', 'stubble', [5, 7], { brows: 1.1, stubble: 0.4, own: [-14, 50, 165, 17, -53, 114, -51, -66, 362, 337, -91, 76, 79, 73, -14], shape: [-43, -34, -3, 32, 71, 49, -2, 30, 24, 18, 20, 20, 28] }],
   ['buzz', 'beard', [4, 7], { own: [4, -17, -130, 0, 7, 63, 13, -6, 349, 325, 13, -32, -21, -2, 19], shape: [12, -2, 6, 55, 92, 74, 69, 21, 19, 9, -20, 0, 57] }],
   ['mop', 'plain', [0, 1], { brows: 0.75, iris: GREEN, freckles: 0.6, own: [7, 17, -42, -3, -17, -35, 13, -29, -152, -103, 41, 28, 9, -7, -8], shape: [-1, -18, 7, -19, -17, -23, 20, 30, 6, -7, 6, 16, -7] }],
-  ['short', 'old', [0, 3], { brows: 0.9, iris: BLUE, neck: 0.003, own: [-30, 0, -190, -2, -6, 16, -8, 35, -21, -128, -3, -3, 56, -21, 10], shape: [13, 27, 16, 1, -7, 2, 28, 30, 24, 18, 17, 20, 10] }],
+  ['thin', 'old', [0, 3], { brows: 0.9, iris: BLUE, neck: 0.003, own: [-30, 0, -190, -2, -6, 16, -8, 35, -21, -128, -3, -3, 56, -21, 10], shape: [13, 27, 16, 1, -7, 2, 28, 30, 24, 18, 17, 20, 10] }],
   ['cap', 'stubble', [0, 6], { brows: 1.2, neck: 0.002, own: [10, 50, 234, -2, 18, -85, 16, -133, 27, -90, 35, -27, -44, -8, -23], shape: [5, 13, 2, -25, -34, -5, -53, -11, -5, -7, -20, 0, 30] }],
   ['beanie', 'beard', [0, 4], { brows: 1.25, iris: HAZEL, own: [33, -59, -47, -3, 14, 2, -10, 25, -196, -207, -22, 22, 39, 5, 12], shape: [7, -28, -22, -15, -28, -31, -55, 30, 14, -9, 7, -20, -16] }],
-  ['short', 'plain', [1, 2], { brows: 0.95, own: [4, 61, 207, 4, -18, 27, -3, 35, -50, -34, 6, 35, 4, 45, -7], shape: [-36, -45, -42, -36, -51, -45, -27, -3, -21, 11, 9, 14, -16] }]
+  ['quiff', 'plain', [1, 2], { brows: 0.95, own: [4, 61, 207, 4, -18, 27, -3, 35, -50, -34, 6, 35, 4, 45, -7], shape: [-36, -45, -42, -36, -51, -45, -27, -3, -21, 11, 9, 14, -16] }]
 ], [
-  ['long', 'plain', [0, 2], { iris: HAZEL, own: [51, 68, 216, 10, 14, 5, 8, -16, 199, 180, -6, -17, 5, -9, -17], shape: [1, -13, -9, -15, -22, -16, -50, 30, -9, 17, 0, 0, 43] }],
+  ['long', 'plain', [0, 2], { iris: HAZEL, own: [30, 68, 216, 10, 14, 5, 8, -16, 199, 180, -6, -17, 5, -9, -17], shape: [1, -13, -9, -15, -22, -16, -50, 30, -9, 17, 0, 0, 43] }],
   ['tail', 'plain', [1, 4], { brows: 0.9, own: [8, 36, 104, 6, 39, -119, 58, -89, -42, 95, 88, -80, -88, -60, -5], shape: [21, 33, 33, 16, 13, -2, 18, 28, -14, -18, 0, 0, -4] }],
   ['wavy', 'made', [0, 3], { brows: 1.15, iris: BLUE, own: [-10, -19, 36, 3, 47, 52, 27, 103, 93, 71, 41, -50, -26, -40, 23], shape: [1, -39, 1, 9, -20, -3, -26, 30, 24, -7, 0, 0, -19] }],
-  ['bob', 'plain', [0, 1], { brows: 0.8, own: [12, 49, 113, -5, -8, -2, -8, 26, -94, -66, -10, 42, -19, 61, -6], shape: [-16, -30, -30, -26, -48, -48, -87, -13, -24, -17, 0, 0, 3] }],
+  ['fringe', 'plain', [0, 1], { brows: 0.8, own: [12, 49, 113, -5, -8, -2, -8, 26, -94, -66, -10, 42, -19, 61, -6], shape: [-16, -30, -30, -26, -48, -48, -87, -13, -24, -17, 0, 0, 3] }],
   ['bun', 'made', [1, 5], { brows: 1.2, iris: HAZEL, own: [0, 17, -21, 3, -26, 43, -70, 1, -165, -203, -100, 75, 115, 18, 23], shape: [-1, 16, 1, 31, 47, 40, 21, -26, -24, -18, 0, 0, 61] }],
   ['afro', 'made', [5, 7], { own: [17, -35, -34, 2, -4, 111, 13, 35, 296, 297, -4, 25, 14, 33, -16], shape: [-36, 24, 21, 45, 74, 72, 44, 0, -24, -18, 0, 0, -3] }],
   ['bob', 'old', [0, 3], { brows: 0.75, iris: BLUE, own: [-14, -76, -170, -6, -7, -10, 30, 36, -94, -178, 33, -53, -58, -43, 2], shape: [33, 27, 29, 11, 10, 6, 41, 30, 5, -6, 0, 0, 17] }],
-  ['curls', 'plain', [3, 6], { brows: 1.1, freckles: 0.5, own: [-42, -40, -92, -13, -55, 59, -58, -96, 7, 5, -43, 57, 56, 40, -4], shape: [-24, -28, -7, 23, 32, 29, 1, 30, -3, 9, 0, 0, -48] }]
+  ['curls', 'plain', [3, 6], { brows: 1.1, freckles: 0.5, own: [-24, -40, -92, -13, -55, 59, -58, -96, 7, 5, -43, 57, 56, 40, -4], shape: [-24, -28, -7, 23, 32, 29, 1, 30, -3, 9, 0, 0, -48] }]
 ]];
 
 /**
@@ -896,7 +925,7 @@ function sculptPeople() {
   };
   for (const female of [0, 1]) {
     for (const [hair, face, skin, traits] of HEADS[female]) {
-      const f = { ...FACES[face], ...traits, ...Object.fromEntries(OWN.map((name, k) => [name, traits.own[k] + LIKE_PHOTOS[female][k]])), woman: female, deep: +(skin[0] > 3), roots: ROOTS[hair] ?? HAIRLINE };
+      const f = { ...FACES[face], ...traits, ...Object.fromEntries(OWN.map((name, k) => [name, traits.own[k] * APART[k] + LIKE_PHOTOS[female][k]])), woman: female, deep: +(skin[0] > 3), roots: ROOTS[hair] ?? HAIRLINE };
       add({ type: 'head', name: hair, female, skin, grey: face === 'old' }, () => {
         const first = mesh.position.length;
         head(f);
