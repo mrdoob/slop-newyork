@@ -148,6 +148,61 @@ for (const interruption of ['blur', 'hidden', 'reset']) {
   });
 }
 
+test('the bicycle turns as sharply as it leans: tightly at walking pace, wide at speed', () => {
+  const ride = (speed, keys, seconds, fps = 60) => {
+    const { controller, cyclist } = bikeHarness(speed);
+    Object.assign(controller.keys, keys);
+    for (let i = 0; i < seconds * fps; i++) controller.updateCyclist(1 / fps);
+    return cyclist;
+  };
+  assert.equal(ride(0, { left: true }, 1).heading, 0, 'it does not turn on the spot');
+  const slow = ride(3, { left: true }, 1), fast = ride(15, { left: true }, 1);
+  assert.ok(slow.heading > 1 && fast.heading > 0.25 && fast.heading < 0.5, `turned ${slow.heading} and ${fast.heading}`);
+  assert.ok(fast.leanAngle < -0.3 && fast.leanAngle > -0.45, `leans into the turn as a city rider does, by ${fast.leanAngle}`);
+  assert.ok(slow.steerAngle > 0.35 && fast.steerAngle > 0 && fast.steerAngle < 0.1, 'the bars hardly turn at speed');
+  // The same ride at any frame rate
+  const a = ride(10, { left: true, forward: true }, 2, 30), b = ride(10, { left: true, forward: true }, 2, 120);
+  assert.ok(Math.abs(a.heading - b.heading) < 0.02 && Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) < 0.3);
+});
+
+test('Space swings the tail out in a turn, and the bicycle rolls straight on when it is released', () => {
+  const { controller, cyclist } = bikeHarness(10);
+  controller.keys.left = controller.keys.up = true;
+  for (let i = 0; i < 36; i++) controller.updateCyclist(1 / 60);
+  const slip = Math.atan2(Math.hypot(cyclist.vx, cyclist.vz), cyclist.speed);
+  assert.ok(slip > 0.25 && slip < 0.8, `slides at ${slip}`);
+  assert.ok(cyclist.skid > 0.9 && cyclist.steerAngle < 0, 'the front wheel steers into the slide');
+  controller.keys.left = controller.keys.up = false;
+  for (let i = 0; i < 24; i++) controller.updateCyclist(1 / 60);
+  assert.ok(Math.hypot(cyclist.vx, cyclist.vz) < 1e-6 && cyclist.speed > 1 && cyclist.skid === 0);
+});
+
+test('the rider changes gear to pedal at a steady pace, and coasts with the pedals level', () => {
+  const { controller, cyclist } = bikeHarness(0);
+  controller.keys.forward = true;
+  for (let i = 0; i < 600; i++) {
+    controller.updateCyclist(1 / 60);
+    if (i > 60) assert.ok(cyclist.cadence > 0.9 && cyclist.cadence < 1.8, `${cyclist.cadence} turns a second at ${cyclist.speed} m/s`);
+  }
+  assert.equal(cyclist.gear, 4);
+  controller.keys.forward = false;
+  for (let i = 0; i < 180; i++) controller.updateCyclist(1 / 60);
+  assert.ok(cyclist.cadence < 0.01 && Math.abs(Math.cos(cyclist.pedalPhase)) < 0.45);
+});
+
+test('each wheel climbs a curb by itself', () => {
+  const { controller, cyclist } = bikeHarness(6);
+  controller.getGroundHeight = (x, z) => (z > 5 ? 0.22 : 0);
+  let nose = 0;
+  for (let i = 0; i < 90; i++) {
+    controller.updateCyclist(1 / 60);
+    nose = Math.min(nose, cyclist.leanPivot.rotation.x);
+  }
+  assert.equal(cyclist.bumps, 2);
+  assert.ok(nose < -0.08, `tilts ${nose}`);
+  assert.ok(Math.abs(cyclist.position.y - 0.22) < 1e-9, `stands at ${cyclist.position.y}`);
+});
+
 function advanceWithTouch(mode, strength, reverse) {
   const { controller } = keyboardHarness();
   const entity = { position: { x: 0, y: 0, z: 0 }, heading: 0, speed: 0 };
@@ -157,7 +212,7 @@ function advanceWithTouch(mode, strength, reverse) {
     chassisPivot: { rotation: { x: 0, z: 0 }, position: { y: 0 } }, wheels: []
   });
   if (mode === 'Cyclist') Object.assign(entity, {
-    leanAngle: 0, leanPivot: { rotation: { z: 0 } },
+    leanAngle: 0, leanPivot: { rotation: { x: 0, z: 0 } },
     frontWheel: { rotation: { x: 0 } }, rearWheel: { rotation: { x: 0 } },
     pedalPhase: 0, crankPivot: { rotation: { x: 0 } }, pedals: []
   });
@@ -187,7 +242,17 @@ for (const mode of ['Person', 'Car', 'Cyclist', 'Helicopter']) {
         assert.ok(Math.abs(partial.steerAngle) > 0 && Math.abs(partial.steerAngle) < Math.abs(full.steerAngle), 'partial steering turns less');
         continue;
       }
-      assert.ok(Math.abs(partial.speed - full.speed * 0.4) < 1e-10, 'movement should scale with joystick strength');
+      if (mode === 'Cyclist') {
+        for (const value of ['speed', 'steerAngle', 'heading']) {
+          assert.equal(Math.sign(partial[value]), Math.sign(full[value]));
+          assert.ok(Math.abs(partial[value]) > 0 && Math.abs(partial[value]) < Math.abs(full[value]), `partial input gives less ${value}`);
+        }
+        continue;
+      }
+      if (mode === 'Person') { // a stick goes from a walk to a run, not evenly
+        assert.equal(Math.sign(partial.speed), Math.sign(full.speed));
+        assert.ok(Math.abs(partial.speed) > 0 && Math.abs(partial.speed) < Math.abs(full.speed), 'a stick held halfway moves more slowly');
+      } else assert.ok(Math.abs(partial.speed - full.speed * 0.4) < 1e-10, 'movement should scale with joystick strength');
       assert.ok(Math.abs(partial.heading - full.heading * 0.4) < 1e-10, 'turning should scale with joystick strength');
       if (mode === 'Helicopter') {
         assert.ok(Math.abs(partial.verticalSpeed - full.verticalSpeed * 0.4) < 1e-10);
@@ -801,6 +866,24 @@ test('walk mode keeps curb step-offs grounded while real jumps arc and pin the c
   assert.ok(shadow.scale.x < 0.85, 'contact shadow shrinks with jump height');
 });
 
+test('on foot the keys run, walk and sprint, and sprinting takes the breath away', () => {
+  const run = (keys, seconds) => {
+    const { controller } = keyboardHarness();
+    const person = { type: 'person', position: { x: 0, y: 0, z: 0 }, heading: 0, speed: 0, verticalVel: 0, jumping: false };
+    controller.entities = { person };
+    controller.getGroundHeight = () => 0;
+    controller.resolveHorizontalCollision = () => {};
+    Object.assign(controller.keys, keys);
+    for (let i = 0; i < seconds * 60; i++) controller.updatePerson(1 / 60);
+    return person;
+  };
+  const walk = run({ forward: true, down: true }, 8), jog = run({ forward: true }, 8), sprint = run({ forward: true, sprint: true }, 8);
+  assert.ok(walk.speed > 1.2 && walk.speed < 1.7, `walks at ${walk.speed}`);
+  assert.ok(jog.speed > 3 && jog.speed < 5, `runs at ${jog.speed}`);
+  assert.ok(sprint.speed > 6 && sprint.speed < 8, `sprints at ${sprint.speed}`);
+  assert.ok(walk.exertion < 0.01 && jog.exertion < sprint.exertion, 'a stroll tires nobody');
+});
+
 test('walk mode clamps phantom speed when blocked head-on by a building wall', () => {
   const { controller } = keyboardHarness({
     ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, sidewalkHeight: 0.22 },
@@ -832,33 +915,33 @@ test('walk mode clamps phantom speed when blocked head-on by a building wall', (
   assert.ok(person.speed < 0 && person.position.z < -0.48, 'pedestrian backs away from wall without waiting to bleed phantom speed');
 });
 
-test('cyclist braking stops briskly, pauses at zero before reversing, and supports Space handbrake', () => {
-  function bikeHarness(speed = 0, colliders = []) {
-    const { controller } = keyboardHarness({
-      ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, sidewalkHeight: 0.22 },
-      CENTRAL_PARK_BOUNDS: { minX: 9999, maxX: 9999, minZ: 9999, maxZ: 9999 },
-      blockAt: () => null
-    });
-    const cyclist = {
-      type: 'cyclist',
-      position: { x: 0, y: 0, z: 0 },
-      heading: 0,
-      speed,
-      leanAngle: 0,
-      pedalPhase: 0,
-      leanPivot: { rotation: { z: 0 } },
-      frontWheel: { rotation: { x: 0 } },
-      rearWheel: { rotation: { x: 0 } },
-      crankPivot: { rotation: { x: 0 } },
-      pedals: []
-    };
-    controller.activeMode = 'cyclist';
-    controller.colliders = colliders;
-    controller.entities = { cyclist };
-    controller.getGroundHeight = () => 0;
-    return { controller, cyclist };
-  }
+function bikeHarness(speed = 0, colliders = []) {
+  const { controller } = keyboardHarness({
+    ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, sidewalkHeight: 0.22 },
+    CENTRAL_PARK_BOUNDS: { minX: 9999, maxX: 9999, minZ: 9999, maxZ: 9999 },
+    blockAt: () => null
+  });
+  const cyclist = {
+    type: 'cyclist',
+    position: { x: 0, y: 0, z: 0 },
+    heading: 0,
+    speed,
+    leanAngle: 0,
+    pedalPhase: 0,
+    leanPivot: { rotation: { x: 0, z: 0 } },
+    frontWheel: { rotation: { x: 0 } },
+    rearWheel: { rotation: { x: 0 } },
+    crankPivot: { rotation: { x: 0 } },
+    pedals: []
+  };
+  controller.activeMode = 'cyclist';
+  controller.colliders = colliders;
+  controller.entities = { cyclist };
+  controller.getGroundHeight = () => 0;
+  return { controller, cyclist };
+}
 
+test('cyclist braking stops briskly, pauses at zero before reversing, and Space never reverses', () => {
   // Holding S from cruising speed (12 m/s) stops in ~6.5 m and pauses cleanly at 0 before backing up
   const sBrake = bikeHarness(12);
   sBrake.controller.keys.backward = true;
@@ -869,14 +952,14 @@ test('cyclist braking stops briskly, pauses at zero before reversing, and suppor
 
   // Continuing to hold S past the brief stop hold engages gentle reverse
   for (let i = 0; i < 30; i++) sBrake.controller.updateCyclist(1 / 60);
-  assert.ok(sBrake.cyclist.speed < -0.5, 'continuing to hold S after stopping backs the bike up');
+  assert.ok(sBrake.cyclist.speed < -0.3, 'continuing to hold S after stopping backs the bike up');
 
   // Holding Space (keys.up) brakes to a complete stop and never reverses
   const handbrake = bikeHarness(15);
   handbrake.controller.keys.up = true;
   for (let i = 0; i < 150; i++) handbrake.controller.updateCyclist(1 / 60);
-  assert.equal(handbrake.cyclist.speed, 0, 'Space handbrake stops at zero and never reverses');
-  assert.ok(handbrake.cyclist.position.z < 11.5, 'Space handbrake stops crisply from high speed');
+  assert.equal(handbrake.cyclist.speed, 0, 'the locked rear wheel stops at zero and never reverses');
+  assert.ok(handbrake.cyclist.position.z > 14 && handbrake.cyclist.position.z < 21, 'one sliding tire brakes less than two rolling ones');
 
   // Wall-blocked cyclist clamps phantom speed so braking/reversing away works immediately
   const blocked = bikeHarness(0, [{ minX: -10, maxX: 10, minZ: 0.5, maxZ: 10, maxY: 30 }]);

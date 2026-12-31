@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { engineBanks, tireBuffers, sirenBuffers } from '../js/audio-vehicles.js';
+import { createEventResources } from '../js/audio-events.js';
+import { engineBanks, tireBuffers, sirenBuffers, bicycleBuffers } from '../js/audio-vehicles.js';
 
 const rate = 44100;
 const context = {
@@ -57,6 +58,17 @@ test('tires and sirens loop without a click', () => {
   for (const [name, buffer] of Object.entries({ ...tireBuffers(context), ...sirenBuffers(context) })) assertLoop(buffer.channels[0], name);
 });
 
+test('the freewheel clicks at each speed in the same tone, and loops without a click of its own', () => {
+  const { freewheel, ...loops } = bicycleBuffers(context);
+  for (const [name, buffer] of Object.entries(loops)) assertLoop(buffer.channels[0], name);
+  for (const { rate: clicks, buffer } of freewheel) {
+    const data = buffer.channels[0];
+    assertLoop(data, `${clicks} clicks a second`);
+    const teeth = data.length / rate * clicks;
+    assert.ok(Math.abs(teeth / 24 - Math.round(teeth / 24)) < 1e-6, 'whole turns of the hub, so that neighbours blend in step');
+  }
+});
+
 test('the siren wails up and down between 690 and 1720 Hz every five seconds', () => {
   const data = sirenBuffers(context).wail.channels[0];
   assert.equal(data.length, 5 * rate);
@@ -64,4 +76,22 @@ test('the siren wails up and down between 690 and 1720 Hz every five seconds', (
   assert.ok(Math.abs(at(0.04) - 710) < 60);
   assert.ok(Math.abs(at(2.08) - 1700) < 60);
   assert.ok(at(1) > at(0.3) && at(4.5) < at(3));
+});
+
+test('steps differ by what is underfoot, and are thuds rather than hiss', () => {
+  const { steps } = createEventResources(context, {});
+  const level = (data, low, high) => { let sum = 0; for (let f = low; f < high; f *= 1.07) sum += tone(data, f) ** 2; return sum; };
+  const knock = {};
+  for (const ground of ['concrete', 'asphalt', 'grass']) {
+    for (const pace of ['walk', 'run']) {
+      for (const buffer of steps[ground][pace]) {
+        const data = buffer.getChannelData(0);
+        assert.ok(data.every(Number.isFinite), `${ground} ${pace} is finite`);
+        assert.ok(level(data, 80, 1000) > 4 * level(data, 5000, 16000), `${ground} ${pace} has a body`);
+      }
+    }
+    const data = steps[ground].walk[0].getChannelData(0);
+    knock[ground] = level(data, 600, 1200) / level(data, 80, 300);
+  }
+  assert.ok(knock.grass < knock.asphalt && knock.asphalt < knock.concrete, 'grass is dull, concrete hard');
 });
