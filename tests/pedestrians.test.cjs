@@ -385,7 +385,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
     imports: {
       'three/webgpu': {},
       './city-config.js': { streetZ: () => 0, isTypingInField: () => false },
-      './tsl-materials.js': {},
+      './scene-culling.js': {}, './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
       './bicycle.js': {},
