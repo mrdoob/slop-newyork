@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { buildRoadNetwork, CROSSWALK } from './road-network.js';
 import { createPedestrianSystem } from './pedestrian-system.js';
+import { createWalkMap } from './walk-map.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
 import { signalPhase, walkSignal } from './city-config.js';
@@ -131,7 +132,8 @@ function knockPlayer(pe, a, hit) {
   pe.heaveVel += Math.min(0.7, kick * 0.06);
 }
 
-function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
+// `people`: where they walk besides the sidewalks (`plazas`, outlines) and what else stands in their way (`obstacles`)
+function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, people = {}) {
   const group = new THREE.Group();
   group.name = 'ManhattanTrafficAndPedestrians';
   let collisionListener = null;
@@ -293,7 +295,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   const player = { active: false, entity: null, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0,
     halfW: 0.93, halfL: 2.7 };
   const nearEdges = [];
-  const nearSignals = [];
   // The vehicles around the focus as the people they knock down see them (ragdoll.js): the player's taxi and traffic,
   // with their bodies' shapes (from their meshes, made when first needed)
   const movers = [];
@@ -376,7 +377,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   const pedestrianSystem = createPedestrianSystem(network, {
-    player, nearEdges, nearSignals, mayCross, walkOn, visible, nearView, movers
+    player, map: createWalkMap([...obstacles, ...(people.obstacles || [])], people.plazas), plazas: people.plazas,
+    mayCross, walkOn, visible, nearView, movers
   });
   pedestrianSystem.setHitListener((p, m) => {
     const speed = Math.hypot(m.vx, m.vz);
@@ -565,7 +567,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     return hasView && Math.hypot(x - camX, camY, z - camZ) < distance && visible(x, z, radius);
   }
 
-  // Edges and signalized intersections around the focus, to place vehicles and pedestrians on
+  // Edges around the focus, to place vehicles on
   let nearX = Infinity;
   let nearZ = Infinity;
   function refreshNear() {
@@ -573,15 +575,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     nearX = focusX;
     nearZ = focusZ;
     nearEdges.length = 0;
-    nearSignals.length = 0;
     for (const e of edges) {
       const s = clamp((focusX - e.sx) * e.dx + (focusZ - e.sz) * e.dz, 0, e.len);
       const dx = e.sx + e.dx * s - focusX, dz = e.sz + e.dz * s - focusZ;
       if (dx * dx + dz * dz < NEAR_RADIUS * NEAR_RADIUS) nearEdges.push(e);
-    }
-    for (const n of nodes) {
-      const dx = n.x - focusX, dz = n.z - focusZ;
-      if (n.signal && dx * dx + dz * dz < NEAR_RADIUS * NEAR_RADIUS) nearSignals.push(n);
     }
   }
 
@@ -810,17 +807,17 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // Seconds v takes to cover dist metres from now, speeding up from rest if it has to
   const timeTo = (v, dist) => dist / Math.max(v.speed, Math.sqrt((v.driver.a * dist) / 2), 0.1);
 
-  // Do people on crosswalk `side` have the WALK? Across the avenue with the cross street's traffic, across the street
-  // with the avenue's.
-  function walkOn(side) {
-    return side >= 2 ? stWalk : aveWalk;
+  // Do people on p's crosswalk ({ node, crossing } or the crossing itself) have the WALK? Across the avenue with the
+  // cross street's traffic, across the street with the avenue's; always where there is no signal.
+  function walkOn(p) {
+    return !p.node.signal || ((p.crossing || p).group === 0 ? stWalk : aveWalk);
   }
 
   // May p step off the curb onto its crosswalk? On the WALK (early in the parallel traffic's green, so red for the
   // traffic arriving over it), once no vehicle is crossing it or committed to, and none is too close to stop
   function mayCross(p) {
     const n = p.node;
-    if (!walkOn(p.side) || n.crossing[p.side] > 0) return false;
+    if (!walkOn(p) || n.crossing[p.side] > 0) return false;
     const e = n.approach[p.side];
     if (!e) return true;
     for (const list of e.occ) {

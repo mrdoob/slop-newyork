@@ -168,7 +168,6 @@ class CityAudioSources {
     item.seed = rig.seed;
     item.phase = rig.phase;
     item.player = player;
-    item.soft = player && this.onGrass(x, z);
     item.conversation = player ? null : id.conversation || null;
     const left = rig.feet[0], right = rig.feet[1];
     item.leftX = left.px; item.leftY = left.py; item.leftZ = left.pz;
@@ -178,6 +177,13 @@ class CityAudioSources {
   // Central Park's lawns & woods
   onGrass(x, z) {
     return this.snapshot.park > 0 && !['road', 'path', 'plaza', 'court', 'rock'].some((c) => coverDistance(c, x, z) > 0);
+  }
+
+  // What is underfoot: lawns & woods give way, streets & the park's roads are asphalt
+  ground(x, z) {
+    if (this.onGrass(x, z)) return 'grass';
+    if (this.snapshot.park > 0) return ['road', 'path'].some((c) => coverDistance(c, x, z) > 0) ? 'asphalt' : 'concrete';
+    return this.controllers.isPointOnSidewalk?.(x, z) === false ? 'asphalt' : 'concrete';
   }
 
   streetVehicles(vehicles, elapsed, seedOffset) {
@@ -242,15 +248,20 @@ class CityAudioSources {
       } else {
         // Inactive bicycles stop updating and are silent, even if their stored speed is left over from riding.
         if (!player && entity.type === 'cyclist') continue;
+        if (entity.rotor <= 0.02) continue; // A helicopter whose engine has stopped
         const kind = entity.type === 'car' ? 'v8' : entity.type;
         const helicopter = kind === 'helicopter';
         const verticalSpeed = player && helicopter ? helicopterVerticalSpeed(entity) : 0;
         const load = player ? helicopter ? helicopterLoad(entity, keys, verticalSpeed) : driveLoad(keys, entity.speed) : 0;
         const gain = player ? 1 : helicopter ? 0.22 : 0.5;
         const range = helicopter ? (player ? 500 : 200) : VOICE_RANGE;
-        const item = this.motor(entity, kind, x, y + (helicopter ? 2.66 : 0.7), z, player ? entity.speed : 0, load, entity.heading,
+        const item = this.motor(entity, kind, x, y + (helicopter ? 2.95 : 0.7), z, player ? entity.speed : 0, load, entity.heading,
           false, player, seedAt(i), false, gain, range, verticalSpeed);
         if (item && player && kind === 'v8') writeDrive(item, entity, keys);
+        if (item && helicopter) {
+          item.rotor = entity.rotor;
+          item.bank = Math.abs(entity.rollAngle);
+        }
         if (item && kind === 'cyclist') {
           writeRide(item, entity);
           item.soft = this.driven.soft = this.onGrass(x, z);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { engineBanks, tireBuffers, sirenBuffers, bicycleBuffers } from '../js/audio-vehicles.js';
+import { createEventResources } from '../js/audio-events.js';
+import { engineBanks, tireBuffers, sirenBuffers, bicycleBuffers, helicopterBuffers } from '../js/audio-vehicles.js';
 
 const rate = 44100;
 const context = {
@@ -75,4 +76,33 @@ test('the siren wails up and down between 690 and 1720 Hz every five seconds', (
   assert.ok(Math.abs(at(0.04) - 710) < 60);
   assert.ok(Math.abs(at(2.08) - 1700) < 60);
   assert.ok(at(1) > at(0.3) && at(4.5) < at(3));
+});
+
+test('the helicopter\'s rotors loop without a click at the speeds they turn', () => {
+  const { rotor, fan, turbine } = helicopterBuffers(context);
+  for (const [name, buffer] of Object.entries({ rotor, fan, turbine })) buffer.channels.forEach((data, i) => assertLoop(data, `${name} ${i}`));
+  // Three blades at 6.5 turns a second: energy at multiples of 19.5 Hz, not between them
+  const beat = rotor.channels[0];
+  assert.ok(tone(beat, 97.5) > 4 * tone(beat, 104));
+  // Ten blades at 59.5 turns a second, spaced unevenly: 595 Hz & the turns' multiples around it
+  assert.ok(tone(fan.channels[0], 595) > 4 * tone(fan.channels[0], 565));
+  assert.ok(tone(fan.channels[0], 714) > 4 * tone(fan.channels[0], 740));
+});
+
+test('steps differ by what is underfoot, and are thuds rather than hiss', () => {
+  const { steps } = createEventResources(context, {});
+  const level = (data, low, high) => { let sum = 0; for (let f = low; f < high; f *= 1.07) sum += tone(data, f) ** 2; return sum; };
+  const knock = {};
+  for (const ground of ['concrete', 'asphalt', 'grass']) {
+    for (const pace of ['walk', 'run']) {
+      for (const buffer of steps[ground][pace]) {
+        const data = buffer.getChannelData(0);
+        assert.ok(data.every(Number.isFinite), `${ground} ${pace} is finite`);
+        assert.ok(level(data, 80, 1000) > 4 * level(data, 5000, 16000), `${ground} ${pace} has a body`);
+      }
+    }
+    const data = steps[ground].walk[0].getChannelData(0);
+    knock[ground] = level(data, 600, 1200) / level(data, 80, 300);
+  }
+  assert.ok(knock.grass < knock.asphalt && knock.asphalt < knock.concrete, 'grass is dull, concrete hard');
 });

@@ -5,7 +5,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { gunzipSync } = require('node:zlib');
 const { loadModule } = require('./helpers/module.cjs');
+const { block, box, sidewalks } = require('./helpers/sidewalks.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
+const gait = loadModule(readFileSync(join(__dirname, '../js/gait.js'), 'utf8'));
 
 const pedestriansSource = readFileSync(join(__dirname, '../js/pedestrians.js'), 'utf8');
 const controllersSource = readFileSync(join(__dirname, '../js/controllers.js'), 'utf8');
@@ -236,7 +238,7 @@ const ragdollModule = loadModule(readFileSync(join(__dirname, '../js/ragdoll.js'
 const pedestriansModule = loadModule(pedestriansSource, {
   imports: {
     './ragdoll.js': ragdollModule,
-    './random.js': random,
+    './random.js': random, './gait.js': gait,
     './tsl-materials.js': { withPreviousPosition: (position) => position },
     './people-data.js': { PEOPLE, PEOPLE_TEXTURE: {} },
     'three/webgpu': { Vector3, Quaternion, Matrix4, BufferAttribute, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Mesh,
@@ -338,13 +340,17 @@ test('renderPed skips hidden rig updates beyond 50m while preserving <=50m foots
     let calls = 0;
     let drawn = 0;
     const ped = {
-      x, z, ux: 0, uz: 1, dir: 1,
+      x, z, v: 1.3, vx: 0, vz: 1.3, leg: 0, mode: 0, party: { legs: [], members: [{}], place: { plaza: false } },
       rig: { placed: true, update() { calls++; } }
     };
     const renderPed = vm.runInNewContext(`(${match[0].trim()})`, {
       hasView: true,
       visible: () => inView,
       pedGround: () => 0,
+      SIDEWALK_Y: 0.22,
+      CURB_SIDE: 1,
+      STAND: 4,
+      clock: 0,
       focusX: 0,
       focusZ: 0,
       Math,
@@ -525,6 +531,37 @@ test('PersonRig walk and full-speed run keep smooth kneecushion, bounded swing s
       `speed ${speed}: pelvis vertical arc stays smooth and shake-free [${minPelvisY.toFixed(3)}, ${maxPelvisY.toFixed(3)}]`);
     assert.ok(minRelZ > -0.58 && maxRelZ < 0.48, `speed ${speed}: body-carried swing prevents world-space overshoot [${minRelZ.toFixed(2)}, ${maxRelZ.toFixed(2)}]`);
     assert.ok(minSoleY > -0.005, `speed ${speed}: shoe soles stay above pavement (${(minSoleY * 100).toFixed(2)} cm)`);
+  }
+});
+
+test('An athletic PersonRig walks with a foot always down, runs with both off the ground, and never slides or sinks its feet', () => {
+  const dt = 1 / 60;
+  for (const [speed, flight] of [[1.45, [0, 0.001]], [4.2, [0.25, 0.5]], [6.6, [0.4, 0.65]]]) {
+    const rig = new PersonRig({ seed: 4.2, athletic: true });
+    rig.reset(0, 0, 0, () => 0);
+    let z = 0, up = 0, frames = 0, slide = 0, minSole = Infinity, sharpest = 0;
+    const planted = [null, null], heights = [];
+    for (let f = 0; f < 420; f++) {
+      z += speed * dt;
+      rig.update(dt, 0, z, 0, () => 0);
+      if (f < 120) continue;
+      frames++;
+      if (rig.feet[0].swing && rig.feet[1].swing) up++;
+      heights.push(rig.pelvisY);
+      const n = heights.length;
+      if (n > 2) sharpest = Math.max(sharpest, Math.abs(heights[n - 1] - 2 * heights[n - 2] + heights[n - 3]) * 3600);
+      for (let i = 0; i < 2; i++) {
+        const toe = boneWorldPos(rig, i ? PERSON_BONES.TOE_R : PERSON_BONES.TOE_L);
+        minSole = Math.min(minSole, boneWorldPos(rig, i ? PERSON_BONES.TOE_R : PERSON_BONES.TOE_L, new Vector3(i ? -0.09 : 0.09, 0.005, 0.208)).y);
+        const foot = rig.feet[i], flat = !foot.swing && foot.pitch >= 0 && foot.pitch < 0.3; // (landing, the toes come down as it rolls over the heel)
+        if (flat && planted[i] !== null) slide = Math.max(slide, Math.abs(toe.z - planted[i]));
+        planted[i] = flat ? toe.z : null;
+      }
+    }
+    assert.ok(up / frames >= flight[0] && up / frames <= flight[1], `${speed} m/s: both feet are up ${(100 * up / frames).toFixed(0)}% of the time`);
+    assert.ok(slide < 0.012, `${speed} m/s: a flat foot stays where it is (${(slide * 100).toFixed(1)} cm a frame)`);
+    assert.ok(minSole > -0.01, `${speed} m/s: the toes stay above the ground (${(minSole * 100).toFixed(1)} cm)`);
+    assert.ok(sharpest < 45, `${speed} m/s: the body rides smoothly (${sharpest.toFixed(0)} m/s²)`);
   }
 });
 
@@ -867,15 +904,6 @@ test('PersonRig bind-pose ragdoll points rebuild the bind pose exactly', () => {
 });
 
 test('a vehicle driving into a walker knocks them down; they lie a while, get up and walk back to their way', () => {
-  const { createPedestrianSystem } = loadModule(readFileSync(join(__dirname, '../js/pedestrian-system.js'), 'utf8'), {
-    imports: {
-      './random.js': random,
-      './city-config.js': { blockAt: () => null },
-      './pedestrian-routes.js': { createPedestrianRoutes: () => ({ next: () => null, share: () => 1, canDodge: () => true }) },
-      './pedestrians.js': pedestriansModule,
-      './ragdoll.js': ragdollModule
-    }
-  });
   // a box of a car body coming down the sidewalk line the other way, braking hard once it hits
   const v = [];
   for (const x of [-0.9, 0.9]) for (const y of [0.3, 1.2]) for (const z of [-2.2, 2.2]) v.push(x, y, z);
@@ -887,16 +915,12 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   });
   const car = Object.assign(ragdollModule.createMover(), { shape, x: 0, z: 34, heading: Math.PI, vz: -10, mass: 1600 });
   const movers = [car];
-  const system = createPedestrianSystem({ nodes: [] }, {
-    player: { active: false }, nearEdges: [], nearSignals: [], mayCross: () => true, walkOn: () => true,
-    visible: () => true, nearView: () => false, movers
+  const island = block(-2, 60, -40, 100);
+  const { system, map, place, wayOf, routes } = sidewalks({
+    blocks: [island], obstacles: [box(2, 56, -36, 96)], visible: () => true, movers, pedestrians: pedestriansModule, ragdoll: ragdollModule
   });
-  const p = system.peds[0];
-  Object.assign(p, { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, side: 0, line: 0, edge: {} }, {
-    placed: true, t: 20, dir: 1, x: 0, z: 20, v: p.speed, pause: 0,
-    goalX: 0, goalZ: 1e4, goalTime: Infinity, restTime: Infinity, socialTime: Infinity, avoidCheck: 0
-  });
-  p.route = p;
+  const way = wayOf(island), south = routes.nearest(way, 0, 30).s - routes.nearest(way, 0, 20).s;
+  const p = place(0, way, routes.nearest(way, 0, 20).s, Math.sign(south));
   const hits = [];
   system.setHitListener((who, by) => hits.push([who, by]));
   const seen = new Set();
@@ -920,6 +944,6 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   assert.ok(hitAt > 0 && hits.length >= 1 && hits[0][0] === p && hits[0][1] === car, 'knocked down by the car (reported once)');
   assert.deepEqual([...seen], ['tumble', 'rise', 'return'], 'fell, got up and walked back');
   assert.equal(p.fall, null, 'back on its way');
-  assert.ok(Math.abs(p.x) < 0.3 && p.t > 0 && p.t < 60, `on its sidewalk line again (x ${p.x.toFixed(2)}, t ${p.t.toFixed(1)})`);
+  assert.ok(map.free(p.x, p.z), `on its sidewalk again (${p.x.toFixed(2)}, ${p.z.toFixed(1)})`);
   assert.ok(highest < 2.5, `no launch (pelvis at most ${highest.toFixed(2)} m)`);
 });

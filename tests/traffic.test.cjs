@@ -153,15 +153,11 @@ function populationContext() {
     hasView: true, camX: 0, camY: 10, camZ: 0, visible: () => true,
     focusX: 0, focusZ: 0, player: { active: false },
     clock: 0,
-    VEHICLE_SPAWN_DISTANCE: 250, PED_SPAWN_DISTANCE: 150, NEAR_RADIUS: 350, PED_AVOID_INTERVAL: 0.12,
-    nearEdges: [], nearSignals: [], track: {}, KERB: 1.6, QUEUE_GAP: 0.62,
-    atCurb: () => {}, laneClear: () => true,
+    VEHICLE_SPAWN_DISTANCE: 250, NEAR_RADIUS: 350,
+    nearEdges: [], laneClear: () => true,
     place: (v, e, lane, s) => Object.assign(v, { edge: e, lane, s })
   };
   context.nearView = trafficFunction('nearView', context);
-  // spawnPed's neighbours: the busyness-weighted sidewalk pick & spot, the crowd check and the neighbour grid
-  Object.assign(context, { spawnEdge: () => context.nearEdges[0], densityAccepts: () => true, crowdDensity: () => 1,
-    crowdAt: () => 0, gridAdd: () => {} });
   return context;
 }
 
@@ -182,23 +178,6 @@ test('cars replenish the road ahead while nearby visible spawning stays blocked'
   edge.sz = 140;
   context.visible = () => false;
   assert.equal(spawnVehicle(car, 100, 350, true), true);
-});
-
-test('pedestrians replenish visible sidewalks ahead without appearing nearby', () => {
-  const context = populationContext();
-  context.nearEdges.push(straightEdge(0));
-  let z = 100;
-  context.sidewalkTrack = () => {
-    Object.assign(context.track, { ax: 0, az: z - 10, ux: 0, uz: 1, len: 20, node: null });
-    return true;
-  };
-  const spawnPed = trafficFunction('spawnPed', context);
-  const ped = { crossesStreets: false, speed: 1.4, rig: {} };
-  assert.equal(spawnPed(ped, 60, 280, true), false);
-  z = 220;
-  assert.equal(spawnPed(ped, 60, 280, true), true);
-  assert.equal(ped.z, 220);
-  assert.equal(ped.v, ped.speed);
 });
 
 test('long roads are available near their ends and spawn only in the local section', () => {

@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu';
-import { createTreeMaterial } from './tsl-materials.js';
+import { createTreeMaterial, treeView, TREE_CENTER } from './tsl-materials.js';
 import { createTreeImpostors, createImpostorCard } from './tree-impostors.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { mulberry32, hashPos } from './random.js';
 
 // Seeded street and park trees, regrouped by spatial cell and level of detail as the camera moves: two levels of geometry
-// near the camera, and beyond them impostors, which show pictures of the first one (tree-impostors.js).
+// near the camera, and beyond them impostors, which show pictures of the second one (tree-impostors.js). No switch between
+// them shows: with the distance, each level turns into the next one before that takes over (`aTreeFar`, LOD_NEAR...).
 // Bark tubes and leaf cards share a material; atlas mipmaps preserve leaf coverage at a distance.
 // Crown normals, occlusion and wind weights are baked into the geometry (see createTreeMaterial).
 
@@ -456,7 +457,28 @@ const SPECIES = [
 ];
 
 // =====================================================================================================================
-// 3. SKELETON
+// 3. LEVELS OF DETAIL
+// =====================================================================================================================
+const INSTANCE_SIZE = 12; // the tint etc., the place & turn, the scale & tier: three vec4 of the materials
+const UPDATE_STEP = 4; // the levels are chosen again whenever the camera has moved this far (m)
+const LOD_NEAR = 24; // full detail within (m)
+const LOD_MID = 70; // fewer, larger cards within
+// What the levels do before they are switched, which can be as late as UPDATE_STEP. All of them follow the distance to the
+// same point of a tree (TREE_CENTER), on the CPU as in the materials.
+const NEAR_MORPH = [7, LOD_NEAR - UPDATE_STEP]; // full detail turns into the next level
+const IMPOSTOR_FADE = [52, 59]; // the impostors show up, behind the leaves...
+const WOOD_FADE = [59, LOD_MID - UPDATE_STEP];
+const LEAF_FADE = [54, WOOD_FADE[1] - 6]; // ...which start to shrink away between these, for 6 m each
+const LOD_IMPOSTOR = IMPOSTOR_FADE[0] - UPDATE_STEP; // impostors beyond
+const CARD_GROWTH = 1.44; // makes up for the cards that the second level doesn't have
+// Draw distance per tier (0 park & plaza, 1 avenue & esplanade, 2 cross-street), towards which the trees shrink into the
+// ground. At street level everything beyond LOW_CUTOFF is behind the buildings anyway.
+const MAX_DIST = [3000, 1600, 950];
+const LOW_CUTOFF = 1150;
+const ALOFT = [40, 120]; // heights between which the camera gets to see past it
+
+// =====================================================================================================================
+// 4. SKELETON
 // =====================================================================================================================
 
 // Unit vector `angle` off `dir`, turned `azimuth` round it
@@ -572,7 +594,7 @@ function growTree(sp, seed) {
 }
 
 // =====================================================================================================================
-// 4. GEOMETRY: bark tubes & leaf cards of one species / variant at one level of detail
+// 5. GEOMETRY: bark tubes & leaf cards of one species / variant at one level of detail
 // =====================================================================================================================
 class TreeGeometryBuilder {
   constructor() {
@@ -580,14 +602,17 @@ class TreeGeometryBuilder {
     this.nrm = [];
     this.uv = [];
     this.attr = [];
+    this.far = [];
     this.idx = [];
   }
 
-  vertex(p, n, u, v, leaf, ao, sway, rnd) {
+  /** `far`: where the vertex goes with the distance, from `start` to `end` (m, whole numbers under 100) */
+  vertex(p, n, u, v, leaf, ao, sway, rnd, far, [start, end]) {
     this.pos.push(p.x, p.y, p.z);
     this.nrm.push(n.x, n.y, n.z);
     this.uv.push(u, v);
     this.attr.push(leaf, ao, sway, rnd);
+    this.far.push(far.x, far.y, far.z, start + end / 100);
     return this.pos.length / 3 - 1;
   }
 
@@ -597,6 +622,7 @@ class TreeGeometryBuilder {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('aTree', new THREE.Float32BufferAttribute(this.attr, 4));
+    g.setAttribute('aTreeFar', new THREE.Float32BufferAttribute(this.far, 4));
     const vCount = this.pos.length / 3;
     g.setIndex(vCount > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
     g.computeBoundingSphere();
@@ -605,58 +631,75 @@ class TreeGeometryBuilder {
   }
 }
 
-// Tapered tube along a branch with parallel-transported rings (every `stride`-th skeleton point); uv in metres
-function addTube(gb, b, radial, stride, aoAt, swayAt) {
+// Tapered tube along a branch with parallel-transported rings; uv in metres. The simpler one has every `stride`-th of the
+// skeleton's rings and half the sides, and the full one turns into it with the distance: into nothing if it has no stride.
+function addTube(gb, b, radial, stride, lod, aoAt, swayAt) {
   const n = b.pts.length;
-  const keep = [];
-  for (let i = 0; i < n; i += stride) keep.push(i);
-  if (keep[keep.length - 1] !== n - 1) keep.push(n - 1);
   const tangent = (i) => {
     const a = b.pts[Math.max(0, i - 1)];
     const c = b.pts[Math.min(n - 1, i + 1)];
     return c.clone().sub(a).normalize();
   };
-  let T = tangent(keep[0]);
-  let N = Math.abs(T.y) < 0.9 ? new V3(0, 1, 0).cross(T).normalize() : new V3(1, 0, 0).cross(T).normalize();
+  let T = tangent(0);
+  const N = Math.abs(T.y) < 0.9 ? new V3(0, 1, 0).cross(T).normalize() : new V3(1, 0, 0).cross(T).normalize();
   const q = new THREE.Quaternion();
-  const around = 2 * Math.PI * Math.max(b.rad[0], 0.02);
-  let vLen = 0;
-  const base = gb.pos.length / 3;
-  const dir = new V3();
-  const p = new V3();
-  keep.forEach((i, ki) => {
-    if (ki > 0) {
+  const rings = b.pts.map((center, i) => {
+    if (i > 0) {
       const T2 = tangent(i);
       q.setFromUnitVectors(T, T2);
       N.applyQuaternion(q).normalize();
       T = T2;
-      vLen += b.pts[i].distanceTo(b.pts[keep[ki - 1]]);
     }
     const Bn = new V3().crossVectors(T, N);
-    const t = b.ts[i];
-    const ao = aoAt(b.pts[i]);
-    const sway = swayAt(b, t);
-    for (let j = 0; j <= radial; j++) {
+    return Array.from({ length: radial + 1 }, (_, j) => {
       const ang = (j / radial) * Math.PI * 2;
-      dir.copy(N).multiplyScalar(Math.cos(ang)).addScaledVector(Bn, Math.sin(ang));
-      p.copy(b.pts[i]).addScaledVector(dir, b.rad[i]);
-      gb.vertex(p, dir, (j / radial) * around, vLen, 0, ao, sway, 0);
-    }
+      return N.clone().multiplyScalar(Math.cos(ang)).addScaledVector(Bn, Math.sin(ang));
+    });
   });
+  const lengths = [0];
+  for (let i = 1; i < n; i++) lengths.push(lengths[i - 1] + b.pts[i].distanceTo(b.pts[i - 1]));
+  const on = (i, j) => b.pts[i].clone().addScaledVector(rings[i][j], b.rad[i]);
+
+  // A vertex of the full tube, on the simpler one
+  const simple = Array.from({ length: n }, (_, i) => i).filter((i) => i % stride === 0 || i === n - 1);
+  const simplified = (i, j) => {
+    const side = (k) => (j % 2 ? on(k, j - 1).lerp(on(k, j + 1), 0.5) : on(k, j));
+    const next = simple.find((k) => k >= i);
+    if (next === i) return side(i);
+    const last = simple[simple.indexOf(next) - 1];
+    return side(last).lerp(side(next), (lengths[i] - lengths[last]) / (lengths[next] - lengths[last]));
+  };
+
+  // The thinnest have half the rings, also up close
+  const keep = lod ? simple : lengths.map((_, i) => i).filter((i) => stride || i % 2 === 0 || i === n - 1);
+  const sides = lod ? radial / 2 : radial;
+  const around = 2 * Math.PI * Math.max(b.rad[0], 0.02);
+  const base = gb.pos.length / 3;
+  for (const i of keep) {
+    const ao = aoAt(b.pts[i]);
+    const sway = swayAt(b, b.ts[i]);
+    for (let k = 0; k <= sides; k++) {
+      const j = lod ? k * 2 : k;
+      const far = lod || !stride ? b.pts[i] : simplified(i, j);
+      gb.vertex(on(i, j), rings[i][j], (j / radial) * around, lengths[i], 0, ao, sway, 0, far, lod ? WOOD_FADE : NEAR_MORPH);
+    }
+  }
   // Rings run counter-clockwise round the tangent, so (a, a + 1, c) is counter-clockwise seen from outside: the front
   // faces point out along the normals (the material drops the bark's back faces)
   for (let k = 0; k < keep.length - 1; k++) {
-    for (let j = 0; j < radial; j++) {
-      const a = base + k * (radial + 1) + j;
-      const c = a + radial + 1;
+    for (let j = 0; j < sides; j++) {
+      const a = base + k * (sides + 1) + j;
+      const c = a + sides + 1;
       gb.idx.push(a, a + 1, c, a + 1, c + 1, c);
     }
   }
 }
 
 // Leaf card: bottom edge centred on `at`, rising along `up`, facing `face`; uv over atlas tile `tile` (mirrored or not).
-// `bent` cards are two strips, folded back along the middle and curving down to the tip, so none is seen as a flat sheet.
-function addCard(gb, { at, up, face, size, tile, mirror, random, shade, outline }, bent) {
+// Up close they are two strips, folded back along the middle and curving down to the tip, so none is seen as a flat sheet.
+// With the distance they flatten, and those that are in the simpler tree (`kept`) grow to stand in for the others, which
+// shrink away. There, all of them shrink away, one after the other, before the impostor is alone.
+function addCard(gb, { at, up, face, size, tile, mirror, random, shade, outline, kept }, lod) {
   const side = new V3().crossVectors(up, face).normalize();
   const nrm = new V3().crossVectors(side, up).normalize();
   const [ox, oy] = tileOrigin(tile);
@@ -665,17 +708,21 @@ function addCard(gb, { at, up, face, size, tile, mirror, random, shade, outline 
   if (mirror) [u0, u1] = [u1, u0];
   const vTop = (oy + GUTTER) / ATLAS_SIZE;
   const vBot = (oy + TILE - GUTTER) / ATLAS_SIZE;
-  const columns = bent ? [-1, 0, 1] : [-1, 1];
+  const columns = lod ? [-1, 1] : [-1, 0, 1];
+  const middle = at.clone().addScaledVector(up, outline.height / 2 * size); // it grows & shrinks around this
+  const leaves = Math.round(lerp(...LEAF_FADE, random));
+  const change = lod ? [leaves, leaves + 6] : NEAR_MORPH;
   const base = gb.pos.length / 3;
-  const p = new V3();
   for (const sy of [0, 1]) {
     for (const column of columns) {
       const sx = column * (sy ? outline.top : outline.foot);
       const height = sy * outline.height;
-      p.copy(at).addScaledVector(side, sx * size).addScaledVector(up, height * size);
-      if (bent) p.addScaledVector(nrm, (0.09 - Math.abs(sx) * 0.36 + sy * (sx === 0 ? -0.12 : -0.04)) * size);
-      const { n, ao } = shade(p, nrm);
-      gb.vertex(p, n, lerp(u0, u1, sx + 0.5), lerp(vBot, vTop, height), 1, ao, lerp(0.8, 1.0, sy), random);
+      const flat = (s) => middle.clone().addScaledVector(side, sx * s).addScaledVector(up, (height - outline.height / 2) * s);
+      const near = flat(size).addScaledVector(nrm, (0.09 - Math.abs(sx) * 0.36 + sy * (sx === 0 ? -0.12 : -0.04)) * size);
+      const far = flat(size * CARD_GROWTH);
+      const { n, ao } = shade(near, nrm);
+      gb.vertex(lod ? far : near, n, lerp(u0, u1, sx + 0.5), lerp(vBot, vTop, height), 1, ao, lerp(0.8, 1.0, sy), random,
+        lod || !kept ? middle : far, change);
     }
   }
   const n = columns.length;
@@ -788,7 +835,7 @@ function placeCards(sp, branches, { tileMeters, outlines }, rng, crown) {
   return cards;
 }
 
-// One species / variant: its two levels of geometry. The second has every other card, larger, on the same twigs.
+// One species / variant: its two levels of geometry. The second has 4 of 7 cards, larger, on the same twigs.
 function buildTreeGeometries(speciesIndex, variant, atlas) {
   const sp = SPECIES[speciesIndex];
   const seed = 7919 * (speciesIndex + 1) + 104729 * (variant + 1);
@@ -800,21 +847,20 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
   const crown = makeCrown(cards.map((c) => c.at.clone().addScaledVector(c.up, c.size * 0.75)));
   shadeCards(cards, crown);
   // The leaves deepest in the crown are dark and behind others from all sides: drawing them costs, and doesn't show
-  const visible = (share) => {
-    const least = cards.map((c) => c.open).sort((a, b) => a - b)[Math.floor(cards.length * (1 - share))];
-    // The outermost first, so that they hide the others before those are shaded
-    return cards.filter((c) => c.open >= least).sort((a, b) => b.open - a.open);
-  };
+  const least = cards.map((c) => c.open).sort((a, b) => a - b)[Math.floor(cards.length * 0.3)];
+  // The outermost first, so that they hide the others before those are shaded
+  const visible = cards.filter((c) => c.open >= least).sort((a, b) => b.open - a.open);
+  visible.forEach((c, i) => { c.kept = i % 7 % 2 === 0; });
 
   const aoAt = (p) => crown.barkAO(p);
   return [0, 1].map((lod) => {
     const gb = new TreeGeometryBuilder();
     for (const b of branches) {
-      if (lod === 0) addTube(gb, b, [9, 6, 4, 3][b.level], [1, 1, 2, 2][b.level], aoAt, swayWeight);
-      else if (b.level <= 1) addTube(gb, b, [5, 3][b.level], [3, 3][b.level], aoAt, swayWeight);
+      const inBoth = b.level <= 1;
+      if (lod === 0 || inBoth) addTube(gb, b, [10, 6, 4, 3][b.level], inBoth ? 3 : 0, lod, aoAt, swayWeight);
     }
-    const used = lod === 0 ? visible(0.7) : visible(0.8).filter((_, i) => i % 2 === 0).map((c) => ({ ...c, size: c.size * 1.35 }));
-    for (const c of used) addCard(gb, c, lod === 0);
+    const used = lod === 0 ? visible : visible.filter((c) => c.kept);
+    for (const c of used) addCard(gb, c, lod);
     const g = gb.build();
     g.userData = { species: sp.name, variant, lod, cards: used.length, triangles: gb.idx.length / 3 };
     return g;
@@ -822,17 +868,9 @@ function buildTreeGeometries(speciesIndex, variant, atlas) {
 }
 
 // =====================================================================================================================
-// 5. TREE FIELD: per-tree level of detail, with spatial cells culled separately in the view and shadow passes
+// 6. TREE FIELD: per-tree level of detail, with spatial cells culled separately in the view and shadow passes
 // =====================================================================================================================
 const TREE_CELL_SIZE = 200;
-const LOD_NEAR = 26; // full detail within (m)
-const LOD_MID = 75; // fewer, larger cards within; impostors beyond
-const LOD_HYSTERESIS = 6;
-// Draw distance per tier (0 park & plaza, 1 avenue & esplanade, 2 cross-street); at street level everything beyond
-// LOW_CUTOFF is behind the buildings anyway
-const MAX_DIST = [3000, 1600, 950];
-const LOW_CUTOFF = 1150;
-
 // Placement checks run once, against nearby buildings and bridge structures.
 function createTreeClearance(colliders) {
   const cellSize = 64;
@@ -885,11 +923,11 @@ function createTreeField(renderer, sites, colliders = []) {
 
   // Geometries: [species][variant][lod]
   const geos = SPECIES.map((_, s) => [0, 1].map((v) => buildTreeGeometries(s, v, atlas)));
-  const impostors = createTreeImpostors(renderer, geos.flatMap((variants, species) => variants.map(([geometry]) => ({ geometry, species }))), atlas);
+  const impostors = createTreeImpostors(renderer, geos.flatMap((variants, species) => variants.map(([, geometry]) => ({ geometry, species }))), atlas, IMPOSTOR_FADE);
   geos.forEach((variants, s) => variants.forEach((levels, v) => {
     const g = createImpostorCard();
-    g.boundingBox = levels[0].boundingBox;
-    g.boundingSphere = levels[0].boundingSphere;
+    g.boundingBox = levels[1].boundingBox;
+    g.boundingSphere = levels[1].boundingSphere;
     g.userData = { species: SPECIES[s].name, variant: v, lod: 2, cards: 1, triangles: g.index.count / 3, material: impostors[s * 2 + v] };
     levels.push(g);
   }));
@@ -907,24 +945,20 @@ function createTreeField(renderer, sites, colliders = []) {
   // Allocate for candidate sites; N counts only trees clear of buildings.
   const capacity = sites.length;
   let N = 0;
-  const mats = new Float32Array(capacity * 16);
-  const data = new Float32Array(capacity * 4);
-  const places = new Float32Array(capacity * 4);
-  const scales = new Float32Array(capacity * 3);
+  const instanceData = new Float32Array(capacity * INSTANCE_SIZE);
   const px = new Float32Array(capacity);
   const py = new Float32Array(capacity);
   const pz = new Float32Array(capacity);
   const meshOf = new Int32Array(capacity * 3); // mesh index per level
   const tier = new Uint8Array(capacity);
-  const lod = new Uint8Array(capacity).fill(255);
+  const lod = new Uint8Array(capacity); // the levels in use, a bit each: a tree on its way to being an impostor has two
 
   // Shared geometry types per species, variant and level.
   const types = [];
   const makeType = (geo, name) => {
-    const height = Math.max(Math.abs(geo.boundingBox.min.y), Math.abs(geo.boundingBox.max.y));
-    // The material adds wind after the instance transform: height-squared lean/rock, plus bob and flutter.
-    const windPadding = Math.hypot(0.2, 0.06) * Math.hypot(0.86, 0.51) * (height / 11) ** 2 + 2;
-    const type = { geo, name, windPadding, meshes: [] };
+    const { min, max } = geo.boundingBox;
+    const size = Math.hypot(Math.max(-min.x, max.x), Math.max(max.y, TREE_CENTER), Math.max(-min.z, max.z));
+    const type = { geo, name, size, reach: 0, meshes: [] };
     types.push(type);
     return type;
   };
@@ -955,15 +989,16 @@ function createTreeField(renderer, sites, colliders = []) {
     if (!clearOfBuildings(worldBounds)) return;
     const i = N++;
     plantedSites.add(t);
-    dummy.matrix.toArray(mats, i * 16);
-    places.set([dummy.position.x, dummy.position.y, dummy.position.z, dummy.rotation.y], i * 4);
-    scales.set([dummy.scale.x, dummy.scale.y, dummy.scale.z], i * 3);
-    tint.setHex(SPECIES[sp].tints[Math.floor(r3 * 2.999)]).multiplyScalar(0.82 + r1 * 0.36);
-    data.set([tint.r, tint.g, tint.b, sp + r2 * 0.999], i * 4);
-    px[i] = t.x;
-    py[i] = (t.y || 0) + 6 * s;
-    pz[i] = t.z;
     tier[i] = Math.min(2, t.tier || 0);
+    tint.setHex(SPECIES[sp].tints[Math.floor(r3 * 2.999)]).multiplyScalar(0.82 + r1 * 0.36);
+    instanceData.set([
+      tint.r, tint.g, tint.b, sp + r2 * 0.999,
+      ...dummy.position, dummy.rotation.y,
+      ...dummy.scale, tier[i]
+    ], i * INSTANCE_SIZE);
+    px[i] = t.x;
+    py[i] = (t.y || 0) + TREE_CENTER;
+    pz[i] = t.z;
     const cellX = Math.floor(t.x / TREE_CELL_SIZE);
     const cellZ = Math.floor(t.z / TREE_CELL_SIZE);
     const cellKey = (cellX + 32768) * 65536 + (cellZ + 32768);
@@ -982,14 +1017,17 @@ function createTreeField(renderer, sites, colliders = []) {
     const treeTypes = [mi.l0[variant], mi.l1[variant], mi.l2[variant]];
     for (let l = 0; l < 3; l++) {
       const type = treeTypes[l];
+      // No leaf is further from TREE_CENTER, also in the wind
+      type.reach = Math.max(type.reach, type.size * Math.max(1, ...dummy.scale) + 2);
       let index = cell.meshes.get(type);
       if (index === undefined) {
         index = meshes.length;
-        meshes.push({ type, cell, name: `${type.name}_${cell.label}`, capacity: 0 });
+        meshes.push({ type, cell, name: `${type.name}_${cell.label}`, capacity: 0, box: new THREE.Box3() });
         cell.meshes.set(type, index);
       }
       meshOf[i * 3 + l] = index;
       meshes[index].capacity++;
+      meshes[index].box.union(worldBounds);
     }
   });
 
@@ -998,8 +1036,8 @@ function createTreeField(renderer, sites, colliders = []) {
     const trees = Int32Array.from(cell.trees);
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    let maxCutoffAloft = 0;
-    let minCutoffAloft = Infinity;
+    let firstTier = 2; // lower tiers are seen from further
+    let lastTier = 0;
     for (let k = 0; k < trees.length; k++) {
       const i = trees[k];
       const x = px[i], y = py[i], z = pz[i];
@@ -1009,9 +1047,8 @@ function createTreeField(renderer, sites, colliders = []) {
       if (y > maxY) maxY = y;
       if (z < minZ) minZ = z;
       if (z > maxZ) maxZ = z;
-      const td = MAX_DIST[tier[i]];
-      if (td > maxCutoffAloft) maxCutoffAloft = td;
-      if (td < minCutoffAloft) minCutoffAloft = td;
+      firstTier = Math.min(firstTier, tier[i]);
+      lastTier = Math.max(lastTier, tier[i]);
     }
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
@@ -1029,36 +1066,28 @@ function createTreeField(renderer, sites, colliders = []) {
     cell.cy = cy;
     cell.cz = cz;
     cell.radius = Math.sqrt(maxR2) + 1e-3;
-    cell.maxCutoffAloft = maxCutoffAloft;
-    cell.maxCutoffLow = Math.min(maxCutoffAloft, LOW_CUTOFF);
-    cell.minCutoffAloft = minCutoffAloft;
-    cell.minCutoffLow = Math.min(minCutoffAloft, LOW_CUTOFF);
-    cell.uniformLod = 255;
+    cell.firstTier = firstTier;
+    cell.lastTier = lastTier;
+    cell.uniformLod = 0;
     return cell;
   });
 
   const instanced = meshes.map((m) => {
-    const geo = new THREE.BufferGeometry();
+    // The instances aren't an InstancedMesh's: their matrices, and those of the previous frame, would be more than twice as
+    // much data, and the morph needs what is in them. The bounds of the geometry are those of the instances.
+    const geo = new THREE.InstancedBufferGeometry();
     for (const name of Object.keys(m.type.geo.attributes)) geo.setAttribute(name, m.type.geo.attributes[name]);
     geo.setIndex(m.type.geo.index);
-    geo.boundingSphere = m.type.geo.boundingSphere;
-    geo.boundingBox = m.type.geo.boundingBox;
-    const cap = m.capacity;
+    geo.boundingBox = m.box;
+    geo.boundingSphere = new THREE.Sphere();
+    geo.instanceCount = 0;
+    geo.userData.capacity = m.capacity;
     // Static usage on purpose: three.js re-uploads a DynamicDrawUsage attribute in every render pass of every frame
-    // (both shadow cascades + the scene pass, ~7 MB/frame here). rebuild() uploads just the instances in use, and only
-    // when the levels change.
-    geo.setAttribute('aTreeData', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4));
-    m.instances = [[geo.attributes.aTreeData, data]];
-    const impostor = m.type.geo.userData.material;
-    if (impostor) {
-      geo.setAttribute('aTreePlace', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4));
-      geo.setAttribute('aTreeScale', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
-      m.instances.push([geo.attributes.aTreePlace, places], [geo.attributes.aTreeScale, scales]);
-    }
-    const mesh = new THREE.InstancedMesh(geo, impostor || material, cap);
-    m.instances.push([mesh.instanceMatrix, mats]);
+    // (both shadow cascades + the scene pass). rebuild() uploads just the instances in use, and only when the levels change.
+    m.instances = new THREE.InstancedInterleavedBuffer(new Float32Array(m.capacity * INSTANCE_SIZE), INSTANCE_SIZE);
+    ['aTreeData', 'aTreePlace', 'aTreeScale'].forEach((name, k) => geo.setAttribute(name, new THREE.InterleavedBufferAttribute(m.instances, 4, k * 4)));
+    const mesh = new THREE.Mesh(geo, m.type.geo.userData.material || material);
     mesh.name = m.name;
-    mesh.count = 0;
     mesh.visible = false;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -1070,31 +1099,34 @@ function createTreeField(renderer, sites, colliders = []) {
 
   // Repack only cells whose trees changed level; the meshes and their buffer capacities stay fixed.
   const dirtyCells = new Set();
+  const boxes = meshes.map(() => new THREE.Box3());
+  const place = new V3();
   function rebuild() {
     for (const cell of dirtyCells) {
       const mIndices = cell.meshIndices;
-      if (cell.uniformLod === 255) {
+      if (cell.uniformLod === 0) {
         for (let m = 0; m < mIndices.length; m++) {
-          const mi = mIndices[m];
-          counts[mi] = 0;
-          const mesh = instanced[mi];
-          mesh.count = 0;
+          const mesh = instanced[mIndices[m]];
+          mesh.geometry.instanceCount = 0;
           mesh.visible = false;
         }
         cell.group.visible = false;
         continue;
       }
-      for (let m = 0; m < mIndices.length; m++) counts[mIndices[m]] = 0;
+      for (let m = 0; m < mIndices.length; m++) {
+        counts[mIndices[m]] = 0;
+        boxes[mIndices[m]].makeEmpty();
+      }
       const trees = cell.trees;
       for (let k = 0; k < trees.length; k++) {
         const i = trees[k];
-        const l = lod[i];
-        if (l === 255) continue;
-        const mi = meshOf[i * 3 + l];
-        const c = counts[mi]++;
-        for (const [attr, source] of meshes[mi].instances) {
-          const size = attr.itemSize;
-          for (let j = 0; j < size; j++) attr.array[c * size + j] = source[i * size + j];
+        for (let l = 0; l < 3; l++) {
+          if (!(lod[i] & (1 << l))) continue;
+          const mi = meshOf[i * 3 + l];
+          const c = counts[mi]++;
+          const { array } = meshes[mi].instances;
+          for (let j = 0; j < INSTANCE_SIZE; j++) array[c * INSTANCE_SIZE + j] = instanceData[i * INSTANCE_SIZE + j];
+          boxes[mi].expandByPoint(place.set(px[i], py[i], pz[i]));
         }
       }
       let visible = false;
@@ -1102,17 +1134,15 @@ function createTreeField(renderer, sites, colliders = []) {
         const mi = mIndices[m];
         const mesh = instanced[mi];
         const n = counts[mi];
-        mesh.count = n;
+        mesh.geometry.instanceCount = n;
         mesh.visible = n > 0;
         if (n > 0) {
           visible = true;
-          for (const [attr] of meshes[mi].instances) {
-            attr.clearUpdateRanges();
-            attr.addUpdateRange(0, n * attr.itemSize);
-            attr.needsUpdate = true;
-          }
-          mesh.computeBoundingSphere();
-          mesh.boundingSphere.radius += meshes[mi].type.windPadding;
+          const { instances, type } = meshes[mi];
+          instances.clearUpdateRanges();
+          instances.addUpdateRange(0, n * INSTANCE_SIZE);
+          instances.needsUpdate = true;
+          boxes[mi].getBoundingSphere(mesh.geometry.boundingSphere).radius += type.reach;
         }
       }
       // Hidden cells avoid traversing all their dormant species/variant/LOD meshes in every render pass.
@@ -1121,20 +1151,10 @@ function createTreeField(renderer, sites, colliders = []) {
     dirtyCells.clear();
   }
 
-  // Squared LOD and hysteresis thresholds eliminate per-tree Math.sqrt and temporary array allocations.
-  const NEAR_SQ = LOD_NEAR * LOD_NEAR;
-  const NEAR_LO_SQ = (LOD_NEAR - LOD_HYSTERESIS) * (LOD_NEAR - LOD_HYSTERESIS);
-  const NEAR_HI_SQ = (LOD_NEAR + LOD_HYSTERESIS) * (LOD_NEAR + LOD_HYSTERESIS);
-  const MID_SQ = LOD_MID * LOD_MID;
-  const MID_LO_SQ = (LOD_MID - LOD_HYSTERESIS) * (LOD_MID - LOD_HYSTERESIS);
-  const MID_HI_SQ = (LOD_MID + LOD_HYSTERESIS) * (LOD_MID + LOD_HYSTERESIS);
-  const MAX_DIST_LOW = MAX_DIST.map((d) => Math.min(d, LOW_CUTOFF));
-  const MAX_SQ_ALOFT = MAX_DIST.map((d) => d * d);
-  const MAX_LO_SQ_ALOFT = MAX_DIST.map((d) => (d - LOD_HYSTERESIS) * (d - LOD_HYSTERESIS));
-  const MAX_HI_SQ_ALOFT = MAX_DIST.map((d) => (d + LOD_HYSTERESIS) * (d + LOD_HYSTERESIS));
-  const MAX_SQ_LOW = MAX_DIST_LOW.map((d) => d * d);
-  const MAX_LO_SQ_LOW = MAX_DIST_LOW.map((d) => (d - LOD_HYSTERESIS) * (d - LOD_HYSTERESIS));
-  const MAX_HI_SQ_LOW = MAX_DIST_LOW.map((d) => (d + LOD_HYSTERESIS) * (d + LOD_HYSTERESIS));
+  // The levels in use at a squared distance (as in `lod`)
+  const levelsAt = (d2, cutoff) => (d2 < LOD_NEAR ** 2 ? 1 : d2 < LOD_MID ** 2 ? 2 : 0)
+    | (d2 >= LOD_IMPOSTOR ** 2 && d2 < cutoff ** 2 ? 4 : 0);
+  const cutoffs = [0, 0, 0]; // by tier
 
   function setCellUniformLod(cell, target) {
     if (cell.uniformLod === target) return false;
@@ -1152,80 +1172,50 @@ function createTreeField(renderer, sites, colliders = []) {
     return cellChanged;
   }
 
-  // Cell-hierarchical LOD update (3D distance to mid-crown) with exact hysteresis at every boundary.
+  // Cell-hierarchical LOD update, by the 3D distance to the middle of the trees
   const last = new V3(Infinity, Infinity, Infinity);
   const cam = new V3();
   function update(position) {
     cam.copy(position);
-    if (cam.distanceToSquared(last) < 16) return false;
+    const aloft = Math.min(1, Math.max(0, (cam.y - ALOFT[0]) / (ALOFT[1] - ALOFT[0])));
+    MAX_DIST.forEach((d, t) => { cutoffs[t] = lerp(Math.min(d, LOW_CUTOFF), d, aloft); });
+    // The materials follow every move
+    treeView.position.value.copy(cam);
+    treeView.cutoffs.value.set(...cutoffs);
+    if (cam.distanceToSquared(last) < UPDATE_STEP * UPDATE_STEP) return false;
     last.copy(cam);
-    const camX = cam.x, camY = cam.y, camZ = cam.z;
-    const low = camY < 40;
-    const maxSq = low ? MAX_SQ_LOW : MAX_SQ_ALOFT;
-    const maxLoSq = low ? MAX_LO_SQ_LOW : MAX_LO_SQ_ALOFT;
-    const maxHiSq = low ? MAX_HI_SQ_LOW : MAX_HI_SQ_ALOFT;
     let changed = false;
 
     for (let ci = 0; ci < cellList.length; ci++) {
       const cell = cellList[ci];
-      const cdx = cell.cx - camX;
-      const cdy = cell.cy - camY;
-      const cdz = cell.cz - camZ;
-      const centerDist = Math.sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
-      const minD = centerDist - cell.radius;
-      const maxDCell = centerDist + cell.radius;
-      const cellMaxCutoff = low ? cell.maxCutoffLow : cell.maxCutoffAloft;
+      const centerDist = Math.hypot(cell.cx - cam.x, cell.cy - cam.y, cell.cz - cam.z);
+      const minD = Math.max(0, centerDist - cell.radius);
+      const maxD = centerDist + cell.radius;
 
-      // Fast-path cells lying wholly outside the cutoff or wholly inside a single interior LOD band.
-      if (minD >= cellMaxCutoff + LOD_HYSTERESIS) {
-        if (setCellUniformLod(cell, 255)) changed = true;
-        continue;
-      }
-      if (maxDCell < LOD_NEAR - LOD_HYSTERESIS) {
-        if (setCellUniformLod(cell, 0)) changed = true;
-        continue;
-      }
-      if (minD >= LOD_NEAR + LOD_HYSTERESIS && maxDCell < LOD_MID - LOD_HYSTERESIS) {
-        if (setCellUniformLod(cell, 1)) changed = true;
-        continue;
-      }
-      const cellMinCutoff = low ? cell.minCutoffLow : cell.minCutoffAloft;
-      if (minD >= LOD_MID + LOD_HYSTERESIS && maxDCell < cellMinCutoff - LOD_HYSTERESIS) {
-        if (setCellUniformLod(cell, 2)) changed = true;
+      // Cells wholly within one band: no two bands have the same levels
+      const levels = levelsAt(minD * minD, cutoffs[cell.firstTier]);
+      if (levels === levelsAt(maxD * maxD, cutoffs[cell.lastTier])) {
+        if (setCellUniformLod(cell, levels)) changed = true;
         continue;
       }
 
-      // Only cells straddling an LOD / hysteresis boundary evaluate per-tree squared distances.
+      // Only the others look at each tree
       const trees = cell.trees;
       let cellChanged = false;
-      let firstLod = 0;
       let allSame = true;
       for (let k = 0; k < trees.length; k++) {
         const i = trees[k];
-        const dx = px[i] - camX;
-        const dy = py[i] - camY;
-        const dz = pz[i] - camZ;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        const t = tier[i];
-        const cur = lod[i];
-        const curL = cur === 255 ? 3 : cur;
-        let nextL = d2 < NEAR_SQ ? 0 : d2 < MID_SQ ? 1 : d2 < maxSq[t] ? 2 : 3;
-        if (nextL - curL === 1) {
-          const hiSq = curL === 0 ? NEAR_HI_SQ : curL === 1 ? MID_HI_SQ : maxHiSq[t];
-          if (d2 < hiSq) nextL = curL;
-        } else if (curL - nextL === 1) {
-          const loSq = nextL === 0 ? NEAR_LO_SQ : nextL === 1 ? MID_LO_SQ : maxLoSq[t];
-          if (d2 > loSq) nextL = curL;
-        }
-        const next = nextL === 3 ? 255 : nextL;
-        if (next !== cur) {
+        const dx = px[i] - cam.x;
+        const dy = py[i] - cam.y;
+        const dz = pz[i] - cam.z;
+        const next = levelsAt(dx * dx + dy * dy + dz * dz, cutoffs[tier[i]]);
+        if (next !== lod[i]) {
           lod[i] = next;
           cellChanged = true;
         }
-        if (k === 0) firstLod = next;
-        else if (next !== firstLod) allSame = false;
+        if (next !== lod[trees[0]]) allSame = false;
       }
-      cell.uniformLod = allSame ? firstLod : -1;
+      cell.uniformLod = allSame ? lod[trees[0]] : -1;
       if (cellChanged) {
         dirtyCells.add(cell);
         changed = true;

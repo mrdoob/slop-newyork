@@ -13,12 +13,12 @@ const GLIDE = 0.09;
 
 // Reference distance and range (m) of the one-shot sounds
 const EVENT_REACH = {
-  crash: [4, 50], horn: [8, 140], chirp: [6, 110], airbrake: [4, 45], talk: [2, 30], footstep: [1.8, 22], signal: [1.8, 35],
+  crash: [4, 50], horn: [8, 140], chirp: [6, 110], airbrake: [4, 45], talk: [2, 30], footstep: [1.8, 22], breath: [2, 14], signal: [1.8, 35],
   bell: [5, 70], shift: [4, 20], bump: [4, 35]
 };
 
 // Felt under the rider or right behind them: panning them in detail would add nothing
-const PLAIN_EVENTS = new Set(['footstep', 'signal', 'shift', 'bump']);
+const PLAIN_EVENTS = new Set(['footstep', 'breath', 'signal', 'shift', 'bump']);
 // What the player's vehicle does, from audio-sources.js to its voice
 const DRIVE_PARAMS = ['speed', 'load', 'sliding', 'slideSpeed', 'locked', 'cadence', 'braking', 'soft'];
 
@@ -184,7 +184,7 @@ class CityAudioSystem {
     this.collisionSystems = [simulation.controllerManager, simulation.trafficSystem];
     this.onCollision = (impact) => this.crash(impact);
     for (const system of this.collisionSystems) system.setCollisionListener?.(this.onCollision);
-    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, cadence: 0, braking: 0, soft: false, blocked: false, acceleration: 0 };
+    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, cadence: 0, braking: 0, soft: false, blocked: false, acceleration: 0, rotor: 1, bank: 0, inside: false };
     this.ambienceParams = { speed: 0, altitude: 0, night: 0, traffic: 0, enclosure: 0, park: 0, water: 0 };
     this.nextFarHorn = 0;
     this.footPosition = { x: 0, y: 0, z: 0, seed: 0 };
@@ -397,6 +397,11 @@ class CityAudioSystem {
       params.seed = source.seed;
       params.blocked = source.blocked;
       params.acceleration = source.acceleration;
+      if (source.kind === 'helicopter') {
+        params.rotor = source.rotor;
+        params.bank = source.bank;
+        params.inside = source.player && distance < 3; // The cockpit camera is that close to the mast
+      }
       params.doppler = clamp(343 / (343 + radial), 0.85, 1.18);
       slot.voice.update(params, now);
       if (source.player) this.driveTime = now;
@@ -434,6 +439,7 @@ class CityAudioSystem {
     } else if (kind === 'footstep') {
       range -= 13 * this.sources.snapshot.traffic; // Traffic drowns out the steps of the people farther away
     }
+    if (options.priority === 'own') ref = 5; // The player's own body is heard as from beside it, not from the camera behind
     if (Math.hypot(source.x - this.listener.x, source.y - this.listener.y, source.z - this.listener.z) > range) return false;
     if (crash || options.priority) {
       // Impacts are immediate, between the 10 Hz ambience updates. Reclaim finished events first, then let
@@ -455,14 +461,14 @@ class CityAudioSystem {
       if (this.events.length >= this.limits.events) {
         let background = this.events.findIndex(event => event.kind !== 'crash' && event.kind !== 'horn');
         // A struck driver's reaction must still play when the ambience or a pile-up fills the pool.
-        if (background < 0 && options.priority) background = 0;
+        if (background < 0 && options.priority === true) background = 0;
         if (background < 0) return false;
         this.removeEvent(background);
       }
     }
     if (this.events.length >= this.limits.events) return false;
     const emitter = new SpatialEmitter(this.context, this.mix, this.reflections, this.acoustics,
-      ref, { height: kind === 'talk' ? 1.5 : 0, directional: kind === 'horn', hrtf: !PLAIN_EVENTS.has(kind) });
+      ref, { height: kind === 'talk' || kind === 'breath' ? 1.5 : 0, directional: kind === 'horn', hrtf: !PLAIN_EVENTS.has(kind) });
     // Do not fade away the first few milliseconds of a crash: its spatial gain and filtering are ready at onset.
     emitter.update(source, this.listener, now, range, true, crash);
     const voice = playEvent(this.context, this.resources, kind, emitter.input, { seed: source.seed, ...options });
@@ -574,8 +580,47 @@ class CityAudioSystem {
     this.driveTime = now;
   }
 
+  // The player's own steps are heard as each foot lands, and breath as the chest moves. Ten updates a second would have them stumble
+  updateWalk() {
+    const person = this.sources.controllers.getActiveEntity();
+    const walk = this.walk ??= { person: null, down: [true, true], jumping: false, breath: 0, count: 0 };
+    if (person.type !== 'person' || !this.haveListener || !person.rig?.feet[0]) {
+      walk.person = null;
+      return;
+    }
+    const { rig } = person, { x, y, z } = person.position;
+    const fresh = walk.person !== person;
+    walk.person = person;
+    const step = (foot, intensity, heavy = false) => {
+      const position = this.footPosition;
+      position.x = foot.px; position.y = foot.py; position.z = foot.pz;
+      position.seed = rig.seed + walk.count++;
+      this.emit('footstep', position, { priority: 'own', intensity, heavy, speed: heavy ? 5 : rig.speed, ground: this.sources.ground(foot.px, foot.pz),
+        clothes: rig.speed > 1 ? Math.min(0.1, rig.speed * 0.016) : 0 });
+    };
+    const landed = walk.jumping && !person.jumping;
+    walk.jumping = person.jumping;
+    for (let i = 0; i < 2; i++) {
+      const down = !rig.feet[i].swing && !person.jumping;
+      if (!fresh && !landed && down && !walk.down[i]) step(rig.feet[i], Math.min(0.95, 0.3 + rig.speed * 0.1));
+      walk.down[i] = down;
+    }
+    if (landed && !fresh) step(rig.feet[0], 1, true);
+    // The chest fills over the first half of a breath
+    const breathing = rig.breath ?? 0, effort = person.exertion ?? 0;
+    const inhale = breathing < walk.breath, exhale = walk.breath < Math.PI && breathing >= Math.PI;
+    walk.breath = breathing;
+    if (!fresh && effort > 0.12 && (inhale || exhale)) {
+      const position = this.footPosition;
+      position.x = x; position.y = y; position.z = z;
+      position.seed = rig.seed + walk.count++;
+      this.emit('breath', position, { priority: 'own', intensity: Math.min(1, effort * 1.15), inhale, rate: 0.82 + effort * 0.25 });
+    }
+  }
+
   update(dt, elapsed, camera, night = false) {
     if (!this.playing) return;
+    this.updateWalk();
     this.updateRide();
     this.accumulator += dt;
     if (this.accumulator < 0.1) return this.updateDrive();
@@ -633,7 +678,7 @@ class CityAudioSystem {
     for (const source of sources.people) {
       const state = this.state(source, now);
       const moved = Math.hypot(source.x - state.x, source.z - state.z);
-      if (source.grounded && moved < 3 && Number.isFinite(state.phase)) {
+      if (!source.player && source.grounded && moved < 3 && Number.isFinite(state.phase)) {
         for (let foot = 0; foot < 2; foot++) {
           // The rig plants each foot when its phase wraps, including different stride lengths and running gaits.
           const offset = foot * 0.5;
@@ -645,7 +690,7 @@ class CityAudioSystem {
             position.z = foot ? source.rightZ : source.leftZ;
             position.seed = source.seed;
             this.emit('footstep', position, { intensity: source.speed > 3 ? 0.65 : 0.4,
-              seed: source.seed + state.stepSequence++, speed: source.speed, soft: source.soft });
+              seed: source.seed + state.stepSequence++, speed: source.speed });
           }
         }
       }

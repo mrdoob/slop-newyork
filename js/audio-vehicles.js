@@ -348,6 +348,126 @@ export function sirenBuffers(context) {
   };
 }
 
+// The sounds of an Airbus H130 in flight, at the rotor speeds of helicopter.js: loops of two seconds, each a whole number of
+// turns. Three layers in step on the channels of `rotor`, for the main rotor:
+//   0: the beat of the blades passing, low & round; 1: the slap when a blade cuts through the eddies left by the one before
+//   it, as it descends or turns; 2: the rush of air, which swells with every blade
+// `fan`: the tail rotor in its duct. Its ten blades are spaced unevenly, which spreads its howl over many tones, one for each
+// multiple of its 59.5 turns a second. `turbine`: 0: the whine of its compressor & gears, 1: the roar of its exhaust.
+const ROTOR_TURNS = 6.5, ROTOR_BLADES = 3, FAN_TURNS = 59.5, FAN_BLADES = 10;
+
+function mainRotorLoop(context, seconds) {
+  const rate = context.sampleRate, length = Math.round(rate * seconds);
+  const buffer = context.createBuffer(3, length, rate);
+  const [beat, slap, wash] = [0, 1, 2].map((channel) => buffer.getChannelData(channel));
+  const random = randomSequence(0x726f746f);
+  const passes = Math.round(ROTOR_TURNS * ROTOR_BLADES * seconds), interval = length / passes;
+  // No blade tracks quite like the others, and gusts change every pass
+  const blades = Array.from({ length: ROTOR_BLADES }, () => 0.9 + random() * 0.2);
+  const swell = new Float32Array(length);
+  for (let pass = 0; pass < passes; pass++) {
+    const blade = pass % ROTOR_BLADES, strength = blades[blade] * (0.93 + random() * 0.14);
+    const start = Math.round((pass + (random() - 0.5) * 0.016) * interval);
+    const put = (data, t0, duration, wave) => {
+      const from = start + Math.round(t0 * rate);
+      for (let i = 0; i < duration * rate; i++) data[(from + i + length) % length] += wave(i / rate) * strength;
+    };
+    // The pressure rises as a blade comes, drops as it passes overhead, and the air rings after it
+    put(beat, -0.012, 0.075, (t) => {
+      const x = (t - 0.012) / 0.0015;
+      const pulse = -x * Math.exp(0.5 - x * x / 2);
+      const ring = t > 0.012 ? (Math.sin(TAU * 92 * (t - 0.012)) * 0.6 + Math.sin(TAU * 171 * (t - 0.012)) * 0.35) * Math.exp(-(t - 0.012) / 0.012) : 0;
+      return pulse + ring;
+    });
+    // Two or three eddies in quick succession, each a sharp crack
+    const eddies = 2 + (random() > 0.5 ? 1 : 0);
+    let at = 0.004;
+    for (let k = 0; k < eddies; k++) {
+      const crack = (k === 0 ? 1 : 0.3 + random() * 0.45) * (0.75 + random() * 0.5), width = 0.00042 + random() * 0.0004;
+      put(slap, at, 0.012, (t) => {
+        const x = (t - 0.003) / width;
+        return crack * ((1 - x * x) * Math.exp(-x * x / 2) + (t > 0.003 ? Math.sin(TAU * 310 * (t - 0.003)) * Math.exp(-(t - 0.003) / 0.0026) * 0.35 : 0));
+      });
+      at += 0.0035 + random() * 0.005;
+    }
+    put(swell, -0.01, 0.05, (t) => Math.pow(Math.sin(Math.PI * Math.min(1, t / 0.05)), 2) * (0.85 + random() * 0.02));
+  }
+  const noise = Float32Array.from(wash, () => random() * 2 - 1);
+  const low = lowpass(150, rate), high = lowpass(850, rate), top = lowpass(2600, rate);
+  const gusts = wandering(random, length, Math.round(7 * seconds));
+  for (let n = -4000; n < length; n++) {
+    const i = (n + length) % length, white = noise[i];
+    const air = top(high(white - low(white)));
+    if (n >= 0) wash[n] = air * (0.16 + swell[n]) * (1 + gusts(n) * 0.18);
+  }
+  normalize(beat, 0.24, 0.92);
+  normalize(slap, 0.12, 0.92);
+  normalize(wash, 0.2, 0.92);
+  return buffer;
+}
+
+function ductedFanLoop(context, seconds) {
+  const rate = context.sampleRate, length = Math.round(rate * seconds);
+  const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
+  const random = randomSequence(0x66656e65);
+  const turn = length / (FAN_TURNS * seconds), turns = Math.round(FAN_TURNS * seconds);
+  const spacing = Array.from({ length: FAN_BLADES }, (_, k) => k / FAN_BLADES + Math.sin(TAU * 2 * k / FAN_BLADES) * 0.021);
+  const loads = spacing.map(() => 0.9 + random() * 0.2);
+  const width = 0.00034 * rate, reach = Math.ceil(width * 4);
+  for (let n = 0; n < turns; n++) {
+    for (let k = 0; k < FAN_BLADES; k++) {
+      const at = (n + spacing[k]) * turn, first = Math.floor(at) - reach;
+      const strength = loads[k] * (0.94 + random() * 0.12);
+      for (let i = 0; i <= reach * 2; i++) {
+        const x = (first + i - at) / width;
+        data[(first + i + length) % length] -= x * Math.exp(0.5 - x * x / 2) * strength;
+      }
+    }
+  }
+  const noise = Float32Array.from(data, () => random() * 2 - 1);
+  const duct = resonator(1150, 900, rate), low = lowpass(420, rate), soft = lowpass(3400, rate);
+  const surge = wandering(random, length, Math.round(5 * seconds));
+  const tones = Float32Array.from(data);
+  for (let n = -4000; n < length; n++) {
+    const i = (n + length) % length;
+    const hiss = noise[i] - low(noise[i]);
+    const value = soft(tones[i] * (1 + surge(i) * 0.22) * 0.55 + duct(hiss) * 1.5 + hiss * 0.16);
+    if (n >= 0) data[n] = value;
+  }
+  return normalizeLoop(buffer, 0.22, 0.9);
+}
+
+function turbineLoop(context, seconds) {
+  const rate = context.sampleRate, length = Math.round(rate * seconds);
+  const buffer = context.createBuffer(2, length, rate);
+  const whine = buffer.getChannelData(0), roar = buffer.getChannelData(1);
+  const random = randomSequence(0x74757262);
+  const drift = wandering(random, length, Math.round(3 * seconds)), rough = wandering(random, length, Math.round(45 * seconds));
+  // The gears' teeth meshing, the shaft of the gas generator and what is left of its compressor's scream
+  const tones = [[866, 0.1], [1733, 0.16], [2140, 0.3], [2154, 0.2], [4280, 0.1], [5196, 0.13], [6930, 0.05]].map(([f, level]) =>
+    [Math.round(f * seconds) / seconds, level, random() * TAU]);
+  const noise = Float32Array.from(whine, () => random() * 2 - 1);
+  const breath = resonator(3300, 1500, rate);
+  const rumble = lowpass(110, rate), body = lowpass(420, rate), edge = lowpass(1100, rate), throat = resonator(235, 130, rate);
+  for (let n = -4000; n < length; n++) {
+    const i = (n + length) % length, t = i / rate, white = noise[i];
+    let value = breath(white) * 0.5;
+    for (const [f, level, phase] of tones) value += Math.sin(TAU * f * t + phase + drift(i) * f / 900) * level * (1 + rough(i) * 0.15);
+    const exhaust = edge(body(white - rumble(white))) + throat(white) * 0.8;
+    if (n < 0) continue;
+    whine[n] = value;
+    roar[n] = exhaust * (1 + rough(i) * 0.3);
+  }
+  normalize(whine, 0.2, 0.9);
+  normalize(roar, 0.22, 0.9);
+  return buffer;
+}
+
+export function helicopterBuffers(context) {
+  return { rotor: mainRotorLoop(context, 2), fan: ductedFanLoop(context, 2), turbine: turbineLoop(context, 2) };
+}
+
+
 // A small, light metal part struck once. It has dozens of modes that are not in tune with each other and die within
 // milliseconds, so it makes a tick with a color rather than a note. `ring` (s) is how long the lowest of them last.
 export function struck(rate, random, low, high, ring, count = 48) {

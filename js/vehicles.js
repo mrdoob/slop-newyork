@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// Building blocks shared by the vehicle models (cars.js, bus.js, helicopter.js).
+// Building blocks shared by the vehicle models (the helicopter).
 
 // Tags a piece of a merged vehicle mesh with its material part id (indexed, with uvs, so all pieces merge)
 function part(geometry, id) {

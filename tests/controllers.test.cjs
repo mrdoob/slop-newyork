@@ -249,7 +249,10 @@ for (const mode of ['Person', 'Car', 'Cyclist', 'Helicopter']) {
         }
         continue;
       }
-      assert.ok(Math.abs(partial.speed - full.speed * 0.4) < 1e-10, 'movement should scale with joystick strength');
+      if (mode === 'Person') { // a stick goes from a walk to a run, not evenly
+        assert.equal(Math.sign(partial.speed), Math.sign(full.speed));
+        assert.ok(Math.abs(partial.speed) > 0 && Math.abs(partial.speed) < Math.abs(full.speed), 'a stick held halfway moves more slowly');
+      } else assert.ok(Math.abs(partial.speed - full.speed * 0.4) < 1e-10, 'movement should scale with joystick strength');
       assert.ok(Math.abs(partial.heading - full.heading * 0.4) < 1e-10, 'turning should scale with joystick strength');
       if (mode === 'Helicopter') {
         assert.ok(Math.abs(partial.verticalSpeed - full.verticalSpeed * 0.4) < 1e-10);
@@ -861,6 +864,24 @@ test('walk mode keeps curb step-offs grounded while real jumps arc and pin the c
   assert.ok(person.position.y > 0.5, 'a real jump lifts the person');
   assert.ok(Math.abs((person.position.y + shadow.position.y) - 0.02) < 1e-6, 'contact shadow stays on the ground beneath the jump');
   assert.ok(shadow.scale.x < 0.85, 'contact shadow shrinks with jump height');
+});
+
+test('on foot the keys run, walk and sprint, and sprinting takes the breath away', () => {
+  const run = (keys, seconds) => {
+    const { controller } = keyboardHarness();
+    const person = { type: 'person', position: { x: 0, y: 0, z: 0 }, heading: 0, speed: 0, verticalVel: 0, jumping: false };
+    controller.entities = { person };
+    controller.getGroundHeight = () => 0;
+    controller.resolveHorizontalCollision = () => {};
+    Object.assign(controller.keys, keys);
+    for (let i = 0; i < seconds * 60; i++) controller.updatePerson(1 / 60);
+    return person;
+  };
+  const walk = run({ forward: true, down: true }, 8), jog = run({ forward: true }, 8), sprint = run({ forward: true, sprint: true }, 8);
+  assert.ok(walk.speed > 1.2 && walk.speed < 1.7, `walks at ${walk.speed}`);
+  assert.ok(jog.speed > 3 && jog.speed < 5, `runs at ${jog.speed}`);
+  assert.ok(sprint.speed > 6 && sprint.speed < 8, `sprints at ${sprint.speed}`);
+  assert.ok(walk.exertion < 0.01 && jog.exertion < sprint.exertion, 'a stroll tires nobody');
 });
 
 test('walk mode clamps phantom speed when blocked head-on by a building wall', () => {
