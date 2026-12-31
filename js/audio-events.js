@@ -1,5 +1,5 @@
 import { setControlRate } from './audio-synthesis.js';
-import { squealSamples } from './audio-vehicles.js';
+import { squealSamples, struck } from './audio-vehicles.js';
 
 const TAU = Math.PI * 2;
 const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -308,40 +308,42 @@ function bicycleBell(ctx) {
   }, 0.6);
 }
 
-// The lever clicks, and the chain climbs onto the next sprocket
-function gearShift(ctx, seed) {
-  const random = randomSource(seed);
-  const hits = [[0.004, 3900, 0.0016, 0.5], [0.03 + random() * 0.015, 1500 + random() * 300, 0.006, 1], [0.052 + random() * 0.02, 2300 + random() * 500, 0.004, 0.7], [0.085 + random() * 0.02, 1900, 0.004, 0.4]];
-  return makeBuffer(ctx, 0.16, (t) => {
-    const noise = random() * 2 - 1;
-    let sound = 0;
-    for (const [time, frequency, decay, level] of hits) {
-      const local = t - time;
-      if (local > 0) sound += (Math.sin(TAU * frequency * local) * 0.6 + Math.sin(TAU * frequency * 2.37 * local) * 0.3 + noise * 0.7) * Math.exp(-local / decay) * level;
-    }
+// Parts of the bicycle knocking together: [time (s), sound, level] each
+function knocks(ctx, duration, hits, more = () => 0) {
+  return makeBuffer(ctx, duration, (t, i) => {
+    let sound = more(t);
+    for (const [time, sample, level] of hits) sound += (sample[i - Math.round(time * ctx.sampleRate)] ?? 0) * level;
     return sound;
-  }, 0.5);
+  });
 }
 
-// A wheel hits a curb: the tire's dull thump, then the chain slaps the frame and the fenders rattle
+// The lever clicks, and the chain rattles over to the next sprocket and drops onto it
+function gearShift(ctx, seed) {
+  const random = randomSource(seed), rate = ctx.sampleRate;
+  const small = () => struck(rate, random, 1300, 7500, 0.0018, 40);
+  const hits = [[0.002, small(), 0.35], [0.014 + random() * 0.006, small(), 0.2]];
+  let time = 0.05 + random() * 0.03;
+  for (let link = 0; link < 5; link++, time += 0.011 + random() * 0.009) hits.push([time, small(), 0.15 + random() * 0.3]);
+  hits.push([time, struck(rate, random, 520, 5200, 0.006, 44), 1], [time + 0.017 + random() * 0.01, small(), 0.4]);
+  return knocks(ctx, 0.3, hits);
+}
+
+// A wheel hits a curb: the tire's dull thump, then everything loose on the bicycle clatters
 function bicycleBump(ctx, seed) {
-  const random = randomSource(seed);
-  const pitch = 88 + random() * 22;
-  const rattles = Array.from({ length: 7 }, (_, i) => ({
-    time: 0.008 + i * 0.017 + random() * 0.014, frequency: 1300 + random() * 2600, decay: 0.003 + random() * 0.005, level: (0.35 + random() * 0.65) * Math.exp(-i * 0.35) }));
-  const coefficient = 1 - Math.exp(-TAU * 480 / ctx.sampleRate);
-  let low = 0;
-  return makeBuffer(ctx, 0.3, (t) => {
-    const noise = random() * 2 - 1;
-    low += (noise - low) * coefficient;
-    const tire = Math.sin(TAU * pitch * t * (1 - t * 0.9)) * Math.exp(-t / 0.045) + low * 2.2 * Math.exp(-t / 0.02);
-    let rattle = 0;
-    for (const { time, frequency, decay, level } of rattles) {
-      const local = t - time;
-      if (local > 0) rattle += (Math.sin(TAU * frequency * local) * 0.7 + noise * 0.5) * Math.exp(-local / decay) * level;
-    }
-    return tire * (1 - Math.exp(-t * 900)) * 1.8 + rattle * 0.42;
-  }, 0.6);
+  const random = randomSource(seed), rate = ctx.sampleRate;
+  const hits = [[0.004, struck(rate, random, 260, 2600, 0.012, 40), 0.55]];
+  let time = 0.02;
+  for (let i = 0; i < 11; i++, time += 0.007 + random() * 0.022) {
+    const fender = random() < 0.4;
+    hits.push([time, fender ? struck(rate, random, 380, 3400, 0.008, 34) : struck(rate, random, 1100, 6500, 0.003, 34), (0.2 + random() * 0.4) * Math.exp(-i * 0.24)]);
+  }
+  const coefficient = 1 - Math.exp(-TAU * 260 / rate);
+  let low = 0, thump = 0;
+  return knocks(ctx, 0.42, hits, (t) => {
+    low += (random() * 2 - 1 - low) * coefficient;
+    thump += (low - thump) * coefficient;
+    return ((Math.sin(TAU * (62 + 34 * Math.exp(-t / 0.018)) * t) * 0.85 + thump * 7) * Math.exp(-t / 0.032)) * (1 - Math.exp(-t * 700)) * 1.5;
+  });
 }
 
 const AMBIENCE_RATE = 24000; // Nothing in these beds reaches 12 kHz, and they are the longest buffers.

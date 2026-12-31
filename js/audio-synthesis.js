@@ -471,17 +471,8 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
     const pawls = resources.bicycle.freewheel.map(({ rate: clicks, buffer }) => ({ clicks, ...layer(buffer, hub, 0) }));
     hub.connect(mix);
     let hubSpeed = NaN;
-    const chain = layer(resources.bicycle.chain);
-    const tires = layer(resources.road);
-    // Rubber on the rims and rubber on the road: the pads hiss, and sing as the wheels come to a stop; the locked
-    // rear tire tears along
-    const pads = filter('highpass', 2600, 0.6);
-    const scrub = loop(resources.tires.scrub), scrubRate = smoothParameter(scrub.playbackRate, 0.06, 0.002, true);
-    const padGain = gain(), skidGain = gain();
-    scrub.connect(pads).connect(padGain).connect(mix);
-    scrub.connect(skidGain).connect(mix);
-    const padLevel = smoothParameter(padGain.gain, 0.05), skidLevel = smoothParameter(skidGain.gain, 0.03);
-    const song = layer(resources.tires.howl);
+    const { chain, tires, rattle, pads, skid } = Object.fromEntries(
+      ['chain', 'tires', 'rattle', 'pads', 'skid'].map((name) => [name, layer(resources.bicycle[name])]));
     render = (speed, load, doppler, now, verticalSpeed, { cadence = 0, braking = 0, sliding = 0, soft = false }) => {
       const moving = smoothstep(speed / 1.2), pace = Math.min(1.4, speed / 12);
       // The pawls are silent while the chain drives the hub, and with the rear wheel locked
@@ -495,25 +486,24 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
         }
         hubSpeed = clicks;
       }
-      const free = (load > 0 ? 0 : 1) * (1 - sliding) * smoothstep(speed / 0.6) * 0.44;
+      const free = (load > 0 ? 0 : 1) * (1 - sliding) * smoothstep(speed / 0.6) * 0.3;
       for (let i = 0; i < pawls.length; i++) {
         const reference = pawls[i].clicks;
         const neighbour = pawls[clamp(clicks < reference ? i - 1 : i + 1, 0, pawls.length - 1)].clicks;
         const distance = neighbour === reference ? 0 : clamp(Math.log(clicks / reference) / Math.log(neighbour / reference), 0, 1);
         pawls[i].level((1 - distance) * free, now);
       }
-      chain.level(Math.min(1, cadence * 1.5) * (0.05 + load * 0.11), now);
-      chain.rate(Math.max(0.1, cadence) * doppler, now);
-      // Narrow, hard tires whisper on asphalt and rustle through grass
-      tires.level(Math.pow(pace, 1.2) * (soft ? 0.2 : 0.12) * (1 - sliding * 0.5), now);
-      tires.rate((soft ? 0.55 : 0.95 + variation * 0.06) * (0.85 + Math.min(1, pace) * 0.35) * doppler, now);
-      const rubbing = braking * moving * (1 - sliding);
-      padLevel(rubbing * (0.16 + 0.16 * Math.min(1, pace)), now);
-      skidLevel(sliding * (soft ? 0.12 : 0.25 + 0.12 * Math.min(1, pace)), now);
-      scrubRate(sliding > rubbing ? 1.05 + Math.min(1, pace) * 0.4 : 1.3 + Math.min(1, pace) * 0.5, now);
-      const squeak = rubbing * smoothstep((5.5 - speed) / 4) * 0.045;
-      song.level(soft ? squeak : Math.max(squeak, sliding * smoothstep((speed - 1.5) / 5) * 0.095), now);
-      song.rate(squeak > 0.001 && !sliding ? 1.95 - speed * 0.03 : 1.15 + Math.min(1, pace) * 0.25, now);
+      chain.level(Math.min(1, cadence * 1.5) * (0.035 + load * 0.085), now);
+      // (faster links tick more often, but hardly higher)
+      chain.rate(Math.pow(Math.max(0.1, cadence), 0.75) * doppler, now);
+      tires.level(Math.pow(pace, 1.1) * (soft ? 0.18 : 0.13) * (1 - sliding * 0.4), now);
+      tires.rate((soft ? 0.55 : 0.92 + variation * 0.06) * (0.75 + Math.min(1.2, pace) * 0.4) * doppler, now);
+      rattle.level(Math.pow(Math.min(1.2, pace), 1.6) * (soft ? 0.16 : 0.11), now);
+      rattle.rate(0.96 + Math.min(1, pace) * 0.08, now);
+      pads.level(braking * moving * (1 - sliding) * (0.05 + 0.13 * Math.min(1, pace)), now);
+      pads.rate(0.7 + Math.min(1, pace) * 0.45, now);
+      skid.level(sliding * (soft ? 0.12 : 0.24 + 0.2 * Math.min(1, pace)), now);
+      skid.rate((soft ? 0.6 : 0.72) + Math.min(1.2, pace) * 0.4, now);
     };
   } else {
     // One loudspeaker, one tone at a time

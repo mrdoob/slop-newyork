@@ -58,8 +58,8 @@ test('tires and sirens loop without a click', () => {
 });
 
 test('the freewheel clicks at each speed in the same tone, and loops without a click of its own', () => {
-  const { freewheel, chain } = bicycleBuffers(context);
-  assertLoop(chain.channels[0], 'chain');
+  const { freewheel, ...loops } = bicycleBuffers(context);
+  for (const [name, buffer] of Object.entries(loops)) assertLoop(buffer.channels[0], name);
   for (const { rate: clicks, buffer } of freewheel) {
     const data = buffer.channels[0];
     assertLoop(data, `${clicks} clicks a second`);
