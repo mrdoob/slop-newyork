@@ -21,11 +21,21 @@ function partyWallHeight(record, a, b, neighbours) {
   return height;
 }
 
+/** A slope over `points` as a wall: its normal, its width across the fall & how far along that a point is (0..1) */
+function slopeFrame(slope, points) {
+  const { x, y } = points[0], h = slope(x, y);
+  const gx = slope(x + 1, y) - h, gz = slope(x, y + 1) - h, fall = Math.hypot(gx, gz) || 1, l = Math.hypot(gx, gz, 1);
+  const across = points.map((p) => (p.x * gz - p.y * gx) / fall);
+  const from = Math.min(...across), width = Math.max(0.1, Math.max(...across) - from);
+  return { normal: [-gx / l, 1 / l, -gz / l], width, along: (p) => ((p.x * gz - p.y * gx) / fall - from) / width };
+}
+
 // One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours, groundFloor }) and
 // 1 km cell. Explicit wall coordinates keep window bays metre-sized on any angle. With a `storefrontMaterial`, the
 // ground floor of every shop wall (up to its bucket's `groundFloor` height) goes into one storefront mesh per cell
 // instead, a quad per shop, so the facade shaders never run the shop fronts. Records list their `awnings`
-// (building-details.js): the shops under them leave their names to the awnings.
+// (building-details.js): the shops under them leave their names to the awnings. The slabs of a tower (towers.js) start `from`
+// a height & have a `seed` in common; the roof of one may slope, `slope` giving its height over the foot at a point.
 function createBuildingFootprints(buckets, storefrontMaterial = null) {
   const group = new THREE.Group();
   group.name = 'SurveyedBuildings';
@@ -57,9 +67,9 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       const key = cellKey(record);
       let cell = cells.get(key);
       if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [] }));
-      const height = record.height, top = height + 0.22;
+      const height = record.height, foot = 0.22 + (record.base ?? 0), top = height + foot;
       const seed = Math.floor(record.seed ?? index * 29) % 1000 + 0.1 + 0.8 * (record.tone ?? 0.5);
-      const neighbours = getNeighbours && height <= 60 ? getNeighbours(record) : [];
+      const neighbours = getNeighbours && height <= 60 && record.from === undefined ? getNeighbours(record) : [];
       const awningShops = new Set((record.awnings ?? []).map(a => a.shop));
 
       for (const polygon of record.polygons) {
@@ -84,14 +94,16 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             const exposedHeight = adjacentHeight ? Math.max(0, top - adjacentHeight) : height;
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
-            const shopFront = storefrontMaterial && kind === WALL_KINDS.shop && top > groundFloor;
-            const bottom = shopFront ? groundFloor : 0.22;
-            cell.positions.push(a.x, bottom, a.y, b.x, bottom, b.y, a.x, top, a.y, b.x, top, b.y);
+            const shopFront = storefrontMaterial && kind === WALL_KINDS.shop && top > groundFloor && !record.from;
+            const bottom = shopFront ? groundFloor : foot + (record.from ?? 0);
+            const topA = record.slope ? foot + record.slope(a.x, a.y) : top, topB = record.slope ? foot + record.slope(b.x, b.y) : top;
+            if (topA - bottom < 0.05 && topB - bottom < 0.05) continue;
+            cell.positions.push(a.x, bottom, a.y, b.x, bottom, b.y, a.x, topA, a.y, b.x, topB, b.y);
             for (let k = 0; k < 4; k++) {
               cell.normals.push(nx, 0, nz);
               // Footprint walls use the box's unused depth for the exposed height above adjoining roofs.
               cell.boxes.push(width, height, exposedHeight, seed);
-              cell.walls.push(reverse ? 1 - k % 2 : k % 2, k < 2 ? top - bottom : 0, kind);
+              cell.walls.push(reverse ? 1 - k % 2 : k % 2, k < 2 ? top - bottom : top - (k === 2 ? topA : topB), kind);
             }
             cell.indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
             if (shopFront) {
@@ -118,11 +130,13 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
         });
         const triangles = THREE.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
         const points = rings.flat(), offset = cell.positions.length / 3;
+        const slope = record.slope && slopeFrame(record.slope, points);
         for (const p of points) {
-          cell.positions.push(p.x, top, p.y);
-          cell.normals.push(0, 1, 0);
-          cell.boxes.push(1, height, height, seed);
-          cell.walls.push(0, 0, WALL_KINDS.front);
+          const y = slope ? foot + record.slope(p.x, p.y) : top;
+          cell.positions.push(p.x, y, p.y);
+          cell.normals.push(...(slope ? slope.normal : [0, 1, 0]));
+          cell.boxes.push(slope ? slope.width : 1, height, height, seed);
+          cell.walls.push(slope ? slope.along(p) : 0, top - y, WALL_KINDS.front);
         }
         for (const [a, b, c] of triangles) cell.indices.push(offset + a, offset + c, offset + b);
       }

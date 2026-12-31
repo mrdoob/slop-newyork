@@ -329,7 +329,7 @@ class Ragdoll {
   }
 
   /**
-   * Advance dt seconds. world: { ground(x, z), colliders(x, z, r), contact(c, x, y, z, r, out) }; movers: vehicles
+   * Advance dt seconds. world: { ground(x, z, y), colliders(x, z, r), contact(c, x, y, z, r, out) }; movers: vehicles
    * (see Mover) that collide with it
    */
   step(dt, world, movers) {
@@ -404,7 +404,7 @@ class Ragdoll {
       v[o] *= 0.999; v[o + 2] *= 0.999;
       v[o + 1] -= this.gravity * h;
       p[o] = x[o]; p[o + 1] = x[o + 1]; p[o + 2] = x[o + 2];
-      this.ground[i] = world.ground(p[o], p[o + 2]);
+      this.ground[i] = world.ground(p[o], p[o + 2], p[o + 1]);
       x[o] += v[o] * h; x[o + 1] += v[o + 1] * h; x[o + 2] += v[o + 2] * h;
       this.touched[i] = this.contact[i];
       this.contact[i] = 0;
@@ -696,7 +696,7 @@ class Ragdoll {
         }
       }
       // the ground; a curb it meets below its top stops it like a wall
-      let g = world.ground(x[o], x[o + 2]);
+      let g = world.ground(x[o], x[o + 2], x[o + 1]);
       const g0 = this.ground[i]; // where it was at the start of the substep
       if (g > g0 + 0.05 && p[o + 1] - r < g - 0.02) {
         const ddx = x[o] - p[o], ddz = x[o + 2] - p[o + 2];

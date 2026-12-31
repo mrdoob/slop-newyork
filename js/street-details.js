@@ -20,10 +20,11 @@ import { REAL_TREES } from './tree-geodata.js';
 import { placeStreetTrees } from './tree-placements.js';
 import { createSubwayEntranceParts, createFoodCartParts } from './street-props.js';
 import { createSubwayEntrances } from './subway-entrances.js';
-import { pavedPlazaRects, centralParkClearings, parkTreeSites, parkLampSites } from './city-grid.js';
+import { pavedPlazaRects, parkTreeSites, parkLampSites } from './city-grid.js';
 import { pointInPolygon, polygonBounds, distToSegment } from './polygon.js';
 import { hashPos } from './random.js';
 import { bryantParkLawn } from './landmarks.js';
+import { parkTreePlan } from './park-trees.js';
 
 // Instanced street furniture, traffic signals, trees and nearby light pools.
 
@@ -829,9 +830,6 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   //    London planes, honey locusts & American elms (one unified trunk + crown instanced mesh per species & band)
   // =========================================================================
   const treePositions = []; // { x, y, z, scale, species (0 plane, 1 honey locust, 2 elm / oak) }
-  const CP_LAWN_Y = 1.19;
-  const mixSpecies = (r, plane, locust) => (r < plane ? 0 : (r < plane + locust ? 1 : 2));
-
 
   // A. Bryant Park: double allées of London planes on the raised terraces along the Great Lawn's north & south sides
   //    and its west end, framing the lawn the library's terrace looks out over (the lawn as fitted by landmarks.js)
@@ -849,84 +847,15 @@ function buildStreetDetails(scene, renderer, colliders = []) {
     }
   }
 
-  // B. Central Park (59th to 110th St, 5th Ave to Central Park West; city-config.js CENTRAL_PARK_BOUNDS), on the lawn
-  const cp = CPB;
-  // B1. Central Park South (59th St) dense woodland border
-  for (let tx = cp.minX + 8; tx <= cp.maxX - 8; tx += 9.5) {
-    treePositions.push({ x: tx, y: CP_LAWN_Y, z: cp.maxZ - 5, scale: 0.95, species: 0 });
-    treePositions.push({ x: tx + 3.5, y: CP_LAWN_Y, z: cp.maxZ - 16, scale: 1.0, species: mixSpecies(hashPos(tx, 1, 2), 0.5, 0.1) });
-    if (hashPos(tx, 7, 3) > 0.35) {
-      treePositions.push({ x: tx - 2.5, y: CP_LAWN_Y, z: cp.maxZ - 31, scale: 1.05, species: mixSpecies(hashPos(tx, 3, 4), 0.4, 0.15) });
-    }
-  }
+  // B. Central Park, clear of its buildings & monuments
+  const parkBuildings = colliders.filter((c) => !c.open && c.maxX > CPB.minX && c.minX < CPB.maxX && c.maxZ > CPB.minZ && c.minZ < CPB.maxZ);
+  for (const site of parkTreePlan((x, z, r) => parkBuildings.some((c) => x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r
+    && (!c.polygon || pointInPolygon(c.polygon.outer, x, z) || c.polygon.outer.some((p, i, ring) => {
+      const q = ring[(i + 1) % ring.length];
+      return distToSegment(x, z, p.x, p.z, q.x, q.z) < r;
+    }))))) treePositions.push(site);
 
-  // B2. 5th Avenue & Central Park West perimeter rows inside the park wall
-  for (let tz = cp.maxZ - 10; tz >= cp.minZ + 10; tz -= 14) {
-    treePositions.push({ x: cp.maxX - 5, y: CP_LAWN_Y, z: tz, scale: 0.92, species: mixSpecies(hashPos(tz, 1, 1), 0.55, 0.1) });
-    treePositions.push({ x: cp.maxX - 15, y: CP_LAWN_Y, z: tz - 6, scale: 0.98, species: mixSpecies(hashPos(tz, 2, 1), 0.3, 0.1) });
-    treePositions.push({ x: cp.minX + 5, y: CP_LAWN_Y, z: tz, scale: 0.92, species: mixSpecies(hashPos(tz, 3, 1), 0.55, 0.1) });
-    treePositions.push({ x: cp.minX + 15, y: CP_LAWN_Y, z: tz - 6, scale: 0.98, species: mixSpecies(hashPos(tz, 4, 1), 0.3, 0.1) });
-  }
-
-  // B3. The Mall & Literary Walk quadruple row of towering American Elms (66th to 72nd St)
-  const cpClear = centralParkClearings;
-  const mall = cpClear && cpClear.mall;
-  if (mall) {
-    for (let tz = mall.z0 + 4; tz <= mall.z1 - 4; tz += 9.5) {
-      for (const [dx, sc] of [[-16, 1.08], [-9, 1.0], [9, 1.0], [16, 1.08]]) treePositions.push({ x: mall.x + dx, y: CP_LAWN_Y, z: tz, scale: sc, species: 2 });
-    }
-  }
-
-  // B4. Woodlands: a jittered grid over the park kept clear of the meadows, water, drives, transverses, rock outcrops
-  //     & terraces (laid out by city-grid.js), densest in the Ramble (between the Lake & the 79th St transverse) & the
-  //     North Woods (north of 102nd St), with glades
-  if (cpClear) {
-    const withBox = (pts) => {
-      const b = polygonBounds(pts);
-      return { pts, x0: b.minX - 4, x1: b.maxX + 4, z0: b.minZ - 4, z1: b.maxZ + 4 };
-    };
-    const polys = cpClear.polygons.map(withBox);
-    const drives = cpClear.drives.map((wp) => {
-      const b = withBox(wp.map(([x, z]) => ({ x, z })));
-      return { wp, x0: b.x0 - 4, x1: b.x1 + 4, z0: b.z0 - 4, z1: b.z1 + 4 };
-    });
-    const blocked = (x, z) => {
-      for (const P of polys) {
-        if (x < P.x0 || x > P.x1 || z < P.z0 || z > P.z1) continue;
-        for (const [ox, oz] of [[0, 0], [3.5, 0], [-3.5, 0], [0, 3.5], [0, -3.5]]) if (pointInPolygon(P.pts, x + ox, z + oz)) return true;
-      }
-      for (const D of drives) {
-        if (x < D.x0 || x > D.x1 || z < D.z0 || z > D.z1) continue;
-        for (let i = 0; i < D.wp.length - 1; i++) {
-          const [ax, az] = D.wp[i], [bx, bz] = D.wp[i + 1];
-          if (distToSegment(x, z, ax, az, bx, bz) < 7.5) return true;
-        }
-      }
-      for (const r of cpClear.rects) if (x > r.minX - 2.5 && x < r.maxX + 2.5 && z > r.minZ - 2.5 && z < r.maxZ + 2.5) return true;
-      for (const c of cpClear.circles) if (Math.hypot(x - c.x, z - c.z) < c.r) return true;
-      return false;
-    };
-    const SP = 13;
-    const z79 = streetZ(79);
-    const z102 = streetZ(102);
-    for (let gz = cp.maxZ - 24; gz >= cp.minZ + 12; gz -= SP) {
-      for (let gx = cp.minX + 22; gx <= cp.maxX - 22; gx += SP) {
-        const tx = gx + (hashPos(gx, 2.1, gz) - 0.5) * SP * 0.95;
-        const tz = gz + (hashPos(gz, 5.7, gx) - 0.5) * SP * 0.95;
-        const woods = (tz > z79 && tz < z79 + 300 && tx > cp.minX + 120 && tx < cp.minX + 480) || (tz < z102 && tx < cp.minX + 520);
-        const glade = Math.sin(tx * 0.019 + 1.3) * Math.sin(tz * 0.016 + 0.4) > 0.6;
-        const grove = Math.sin(tx * 0.009 + tz * 0.004) + Math.sin(tz * 0.011 - tx * 0.006 + 2.0); // dense groves vs open scatter
-        const skip = grove > 0.6 ? 0.05 : (grove < -0.8 ? 0.55 : 0.2);
-        if (!woods && (glade || hashPos(tx, 9.1, tz) < skip)) continue;
-        if (blocked(tx, tz)) continue;
-        const r = hashPos(tz, 6.6, tx);
-        const scale = r < 0.18 ? 0.55 + r * 0.8 : 0.72 + Math.pow(r, 0.8) * 0.72; // some young understory trees
-        treePositions.push({ x: tx, y: CP_LAWN_Y, z: tz, scale, species: mixSpecies(hashPos(tx, 4.4, tz), 0.4, 0.15) });
-      }
-    }
-  }
-
-  // B5. The squares, the other parks & the plazas (sites laid out by city-grid.js)
+  // C. The squares, the other parks & the plazas (sites laid out by city-grid.js)
   for (const s of parkTreeSites || []) treePositions.push(s);
 
   // Surveyed street trees; parks keep their authored terrain, clearings and tree layouts.

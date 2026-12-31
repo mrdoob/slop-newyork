@@ -595,7 +595,8 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
     uCoord = gridU.mul(bayWidth);
   }
 
-  const vCoord = positionWorld.y;
+  // Height over the building's foot, which Central Park's hills raise & lower
+  const vCoord = footprintLocal ? attribute('box', 'vec4').y.add(0.22).sub(attribute('facadeWall', 'vec3').y) : positionWorld.y;
   const gridV = vCoord.div(floorHeight);
   const cellId = vec2(floor(gridU), floor(gridV));
   const cellUV = vec2(fract(gridU), fract(gridV));
@@ -3211,7 +3212,10 @@ function createWaterMaterial() {
 
   const waveTex = getWaterWaveTexture();
   const harbourY = ISLAND_BOUNDS ? ISLAND_BOUNDS.waterLevel : -2.2;
-  const pond = smoothstep(harbourY + 1.0, harbourY + 2.0, positionWorld.y);
+  // Central Park's lakes, some of them lower than the harbour is drawn, and every pool above it
+  const lakes = CENTRAL_PARK_BOUNDS, at = positionWorld;
+  const inPark = step(lakes.minX, at.x).mul(step(at.x, lakes.maxX)).mul(step(lakes.minZ, at.z)).mul(step(at.z, lakes.maxZ));
+  const pond = max(smoothstep(harbourY + 1.0, harbourY + 2.0, at.y), inPark);
 
   // [tile size (m), rotation (rad), RMS slope]: incommensurate scales & angles so no pattern repeats
   const LAYERS = [
@@ -3438,93 +3442,179 @@ function createWaterMaterial() {
   return mat;
 }
 
-/**
- * Central Park & Manhattan Park grass: blades in two crossed lattices of long narrow cells and tufts, filtered like a texture for the pixel, so
- * that a lawn is blades underfoot, a nap further off and never shimmers; over it clover, sun-bleached & worn patches at
- * the scale of metres. Meadows (the Great Lawn, Sheep Meadow) are mown in broad stripes, which lay the blades towards &
- * away from the viewer.
- */
-function createParkLawnMaterial(isMeadow = false) {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.86
-  });
+// Grass is a canopy of blades that shadow each other, not a flat dielectric: at grazing angles a plain F0 = 0.04 /
+// F90 = 1 Fresnel mirrors the sky and turns lawns teal, so weaken the specular and cap its grazing rise
+function setupGrassSpecular() {
+  specularColor.assign(vec3(0.025));
+  specularColorBlended.assign(vec3(0.025));
+  specularF90.assign(0.3);
+}
 
-  // x: how much light a blade catches (0..1), y: height (0..1, settling to its mean), z: tufts, w: dry blades
+// Blades of grass at world xz `p`, with its screen derivatives, in two crossed lattices of long narrow cells and tufts,
+// filtered like a texture for the pixel. x: how much light a blade catches (0..1), y: height (0..1, settling to its
+// mean), z: tufts, w: dry blades. Can go in a branch.
+function grassBlades(p, gx, gy) {
+  const lattice = (v, c, sn, fx, fy) => vec2(v.x.mul(c).sub(v.y.mul(sn)).mul(fx), v.x.mul(sn).add(v.y.mul(c)).mul(fy));
+  const layer = (v, c, sn, fx, fy) => tableNoiseFiltered(lattice(v, c, sn, fx, fy), lattice(gx, c, sn, fx, fy), lattice(gy, c, sn, fx, fy)).toVar();
+  const tuft = layer(p, 0.71, 0.7, 9.0, 7.0);
+  // Tufts bend the blades out of their lattices & favour one direction or the other
+  const bent = p.add(tuft.zw.sub(0.5).mul(0.035)).toVar();
+  // Skipped where a pixel covers so many of them that they have settled to their mean
+  const near = smoothstep(0.08, 0.04, min(length(gx), length(gy))).toVar();
+  const blades = fadedDetail(near.greaterThan(0.0), vec2(0.5), () => {
+    const a = layer(bent, 0.92, 0.39, 105.0, 15.0);
+    const b = layer(bent, 0.47, 0.88, 90.0, 12.0);
+    const lit = mix(a.x, b.y, smoothstep(0.35, 0.65, tuft.x)).mul(0.65).add(max(a.y, b.x).mul(0.35));
+    return mix(vec2(0.5), vec2(lit, a.z), near);
+  }).toVar();
+  return vec4(blades.x.mul(0.7).add(tuft.x.mul(0.3)), blades.x.add(tuft.x.mul(0.6)), tuft.y, blades.y);
+}
+
+// The colour of grass with those blades (`turf`), over clover, sun-bleached & worn patches at the scale of metres. Meadows
+// (`meadow` 0..1: the Great Lawn, Sheep Meadow) are mown in broad stripes, which lay the blades towards & away from the
+// viewer; `foot` is the width of a pixel (m). Can go in a branch.
+function grassColor(p, turf, meadow, foot) {
+  const macro = tableNoise(p.mul(0.045)).toVar();
+  const mid = tableNoise(p.mul(0.31).add(19.0)).toVar();
+  const vigour = macro.x.mul(0.55).add(mid.x.mul(0.45)).toVar();
+  const grass = mix(color(0x2c3a18), mix(color(0x4c6029), color(0x55692c), meadow), vigour.mul(0.7).add(turf.z.mul(0.3))).toVar();
+  // Clover in cool dark patches, straw where the sun has bleached it, and thin turf showing the soil
+  grass.assign(mix(grass, color(0x2f4a22), smoothstep(0.45, 0.85, mid.y).mul(0.45)));
+  const straw = smoothstep(0.52, 0.8, macro.y.mul(0.6).add(mid.z.mul(0.4))).mul(0.55).add(smoothstep(0.72, 0.95, turf.w).mul(0.35));
+  grass.assign(mix(grass, color(0x857b48), straw.mul(0.6)));
+  const bare = smoothstep(0.6, 0.84, macro.z.mul(0.55).add(mid.w.mul(0.3)).add(turf.z.mul(0.15))).mul(mix(float(0.75), float(0.4), meadow));
+  grass.assign(mix(grass, color(0x574a35), bare));
+  const along = p.x.mul(0.94).add(p.y.mul(0.34)).div(5.0);
+  grass.mulAssign(filteredPulse(fract(along), 0.0, 0.5, float(foot).div(5.0).max(0.12)).mul(0.1).sub(0.05).mul(meadow).add(1.0));
+  // Deep between the blades it is dark
+  return grass.mul(turf.x.mul(1.5).add(0.32));
+}
+
+/** The grass of the squares & waterfront parks, or a mown meadow: blades underfoot, a nap further off that never shimmers */
+function createParkLawnMaterial(isMeadow = false) {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.86 });
   const turf = Fn(() => {
     const p = positionWorld.xz;
-    const gx = vec2(p.dFdx()).toVar(), gy = vec2(p.dFdy()).toVar();
-    const lattice = (v, c, sn, fx, fy) => vec2(v.x.mul(c).sub(v.y.mul(sn)).mul(fx), v.x.mul(sn).add(v.y.mul(c)).mul(fy));
-    const layer = (v, c, sn, fx, fy) => tableNoiseFiltered(lattice(v, c, sn, fx, fy), lattice(gx, c, sn, fx, fy), lattice(gy, c, sn, fx, fy)).toVar();
-    const tuft = layer(p, 0.71, 0.7, 9.0, 7.0);
-    // Tufts bend the blades out of their lattices & favour one direction or the other
-    const bent = p.add(tuft.zw.sub(0.5).mul(0.035)).toVar();
-    // Skipped where a pixel covers so many of them that they have settled to their mean
-    const near = smoothstep(0.08, 0.04, min(length(gx), length(gy))).toVar();
-    const blades = fadedDetail(near.greaterThan(0.0), vec2(0.5), () => {
-      const a = layer(bent, 0.92, 0.39, 105.0, 15.0);
-      const b = layer(bent, 0.47, 0.88, 90.0, 12.0);
-      const lit = mix(a.x, b.y, smoothstep(0.35, 0.65, tuft.x)).mul(0.65).add(max(a.y, b.x).mul(0.35));
-      return mix(vec2(0.5), vec2(lit, a.z), near);
-    }).toVar();
-    return vec4(blades.x.mul(0.7).add(tuft.x.mul(0.3)), blades.x.add(tuft.x.mul(0.6)), tuft.y, blades.y);
+    return grassBlades(p, vec2(p.dFdx()).toVar(), vec2(p.dFdy()).toVar());
   })().toVar();
-
   mat.colorNode = Fn(() => {
     const p = positionWorld.xz;
-    const macro = tableNoise(p.mul(0.045)).toVar();
-    const mid = tableNoise(p.mul(0.31).add(19.0)).toVar();
-    const vigour = macro.x.mul(0.55).add(mid.x.mul(0.45)).toVar();
-    const grass = mix(color(0x2c3a18), color(isMeadow ? 0x55692c : 0x4c6029), vigour.mul(0.7).add(turf.z.mul(0.3))).toVar();
-    // Clover in cool dark patches, straw where the sun has bleached it, and thin turf showing the soil
-    grass.assign(mix(grass, color(0x2f4a22), smoothstep(0.45, 0.85, mid.y).mul(0.45)));
-    const straw = smoothstep(0.52, 0.8, macro.y.mul(0.6).add(mid.z.mul(0.4))).mul(0.55).add(smoothstep(0.72, 0.95, turf.w).mul(0.35));
-    grass.assign(mix(grass, color(0x857b48), straw.mul(0.6)));
-    const bare = smoothstep(0.6, 0.84, macro.z.mul(0.55).add(mid.w.mul(0.3)).add(turf.z.mul(0.15))).mul(isMeadow ? 0.4 : 0.75);
-    grass.assign(mix(grass, color(0x574a35), bare));
-    if (isMeadow) {
-      const along = p.x.mul(0.94).add(p.y.mul(0.34)).div(5.0);
-      grass.mulAssign(filteredPulse(fract(along), 0.0, 0.5, fwidth(along).max(0.12)).mul(0.1).add(0.95));
-    }
-    // Deep between the blades it is dark
-    return grass.mul(turf.x.mul(1.5).add(0.32));
+    return grassColor(p, turf, float(isMeadow ? 1.0 : 0.0), length(fwidth(p)));
   })();
-
   mat.normalNode = Fn(() => {
     const px = length(fwidth(positionWorld.xz));
     return bumpNormal(turf.y.mul(0.012).mul(smoothstep(0.05, 0.008, px)));
   })();
-
-  // Grass is a canopy of blades that shadow each other, not a flat dielectric: at grazing angles a plain F0 = 0.04 /
-  // F90 = 1 Fresnel mirrors the sky and turns lawns teal, so weaken the specular and cap its grazing rise
-  mat.setupSpecular = function () {
-    specularColor.assign(vec3(0.025));
-    specularColorBlended.assign(vec3(0.025));
-    specularF90.assign(0.3);
-  };
-
+  mat.setupSpecular = setupGrassSpecular;
   return mat;
 }
 
-/**
- * The asphalt of park drives & paths around `base`: the grain of its stones, filtered like a texture, over worn & stained
- * patches, with cracks sealed or left open.
- */
+// Worn park asphalt of colour `base` at world xz `p` (derivatives gx & gy, `foot` their size): the grain of its stones over
+// worn & stained patches, with cracks sealed or left open. Can go in a branch.
+function parkAsphalt(base, p, gx, gy, foot) {
+  const grain = tableNoiseFiltered(p.mul(38.0), gx.mul(38.0), gy.mul(38.0)).x.add(tableNoiseFiltered(p.mul(9.0), gx.mul(9.0), gy.mul(9.0)).y.mul(0.5)).sub(0.75);
+  const broad = tableNoise(p.mul(0.13)).toVar(), mid = tableNoise(p.mul(0.9)).toVar();
+  const wear = broad.x.sub(0.5).mul(0.24).add(mid.y.sub(0.5).mul(0.14));
+  const stain = smoothstep(0.6, 0.8, broad.z.mul(0.6).add(mid.z.mul(0.4))).mul(0.2);
+  const cracks = roadCracks(p, foot, smoothstep(0.5, 0.7, broad.w));
+  return base.mul(wear.add(grain.mul(0.35)).add(1.0)).mul(stain.oneMinus())
+    .mul(cracks.x.mul(0.6).oneMinus()).mul(cracks.y.mul(0.35).oneMinus());
+}
+
+/** The asphalt of park paths around `base` */
 function createParkPathMaterial(base) {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.88 });
   const cBase = uniform(new THREE.Color(base));
   mat.colorNode = Fn(() => {
     const p = positionWorld.xz;
     const gx = vec2(p.dFdx()).toVar(), gy = vec2(p.dFdy()).toVar();
-    const foot = abs(gx).add(abs(gy)).toVar();
-    const grain = tableNoiseFiltered(p.mul(38.0), gx.mul(38.0), gy.mul(38.0)).x.add(tableNoiseFiltered(p.mul(9.0), gx.mul(9.0), gy.mul(9.0)).y.mul(0.5)).sub(0.75);
-    const broad = tableNoise(p.mul(0.13)).toVar(), mid = tableNoise(p.mul(0.9)).toVar();
-    const wear = broad.x.sub(0.5).mul(0.24).add(mid.y.sub(0.5).mul(0.14));
-    const stain = smoothstep(0.6, 0.8, broad.z.mul(0.6).add(mid.z.mul(0.4))).mul(0.2);
-    const cracks = roadCracks(p, foot, smoothstep(0.5, 0.7, broad.w));
-    return cBase.mul(wear.add(grain.mul(0.35)).add(1.0)).mul(stain.oneMinus())
-      .mul(cracks.x.mul(0.6).oneMinus()).mul(cracks.y.mul(0.35).oneMinus());
+    return parkAsphalt(cBase, p, gx, gy, abs(gx).add(abs(gy)).toVar());
   })();
+  return mat;
+}
+
+/**
+ * All of Central Park's ground on its terrain: grass, mown meadows and the woods' leaf litter, crossed by drives, paths &
+ * bridle paths, with schist breaking through and paved terraces, playgrounds & courts. What lies where comes from
+ * createParkGroundMaps (park-fields.js): signed distances in metres to the edge of each, clamped to ±range, at uv.
+ */
+function createParkGroundMaterial([mapA, mapB], range) {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.87 });
+  // Colour, and height for the relief
+  const ground = Fn(() => {
+    const p = positionWorld.xz.toVar();
+    const gx = vec2(p.dFdx()).toVar(), gy = vec2(p.dFdy()).toVar();
+    const foot = abs(gx).add(abs(gy)).toVar();
+    const width = max(foot.x, foot.y).toVar();
+    const near = smoothstep(0.05, 0.008, width).toVar();
+    // Edges wander a little: grass creeps over the paving, litter over the grass
+    const ragged = tableNoise(p.mul(2.3)).toVar();
+    const a = texture(mapA, uv()).sub(0.5).mul(range * 2).toVar();
+    const b = texture(mapB, uv()).sub(0.5).mul(range * 2).toVar();
+    // (a pixel wider than the maps reach has the mipmaps blend what lies in it)
+    const blur = min(width, range * 0.8).toVar();
+    const cover = (d, soft, creep) => smoothstep(-0.5, 0.5, d.add(ragged.x.sub(0.5).mul(creep)).div(max(blur, soft))).toVar();
+    const road = cover(a.x, 0.04, 0.05), path = cover(a.y, 0.04, 0.12), dirt = cover(a.z, 0.5, 0.7), rock = cover(a.w, 0.12, 0.9);
+    const plaza = cover(b.x, 0.04, 0.0), meadow = cover(b.y, 1.2, 0.8), wood = cover(b.z, 1.5, 2.5), court = cover(b.w, 0.05, 0.0);
+    const asphalt = max(road, path).toVar();
+    const paved = max(asphalt, max(plaza, court)).toVar();
+
+    const col = vec3(0.0).toVar(), relief = float(0.0).toVar();
+    If(paved.lessThan(0.999), () => {
+      const turf = grassBlades(p, gx, gy).toVar();
+      col.assign(grassColor(p, turf, meadow, width));
+      relief.assign(turf.y.mul(0.012).mul(near));
+      If(wood.greaterThan(0.001), () => {
+        // Leaf litter & bare soil under the trees, with ivy and ferns in patches
+        const leaves = tableNoiseFiltered(p.mul(17.0), gx.mul(17.0), gy.mul(17.0)).toVar();
+        const patch = tableNoise(p.mul(0.21).add(43.0)).toVar();
+        const litter = mix(color(0x37301f), color(0x62553a), leaves.x.mul(0.6).add(patch.x.mul(0.4))).mul(leaves.y.mul(0.5).add(0.72));
+        const green = color(0x2d3d1b).mul(turf.x.mul(1.2).add(0.45));
+        col.assign(mix(col, mix(litter, green, smoothstep(0.42, 0.62, patch.y.mul(0.7).add(leaves.z.mul(0.3)))), wood));
+      });
+      If(dirt.greaterThan(0.001), () => {
+        const grit = tableNoiseFiltered(p.mul(23.0), gx.mul(23.0), gy.mul(23.0)).toVar();
+        const damp = tableNoise(p.mul(0.4).add(9.0)).toVar();
+        col.assign(mix(col, mix(color(0x6f5b41), color(0x9a8362), damp.x.mul(0.7).add(grit.x.mul(0.3))).mul(grit.y.mul(0.3).add(0.85)), dirt));
+        relief.assign(mix(relief, grit.x.mul(0.004).mul(near), dirt));
+      });
+      If(rock.greaterThan(0.001), () => {
+        // Manhattan schist: foliated, glinting with mica, stained by rain & lichen
+        const q = vec2(p.x.mul(0.8).add(p.y.mul(0.6)), p.y.mul(0.8).sub(p.x.mul(0.6))).toVar();
+        const qx = vec2(gx.x.mul(0.8).add(gx.y.mul(0.6)), gx.y.mul(0.8).sub(gx.x.mul(0.6)));
+        const qy = vec2(gy.x.mul(0.8).add(gy.y.mul(0.6)), gy.y.mul(0.8).sub(gy.x.mul(0.6)));
+        const bands = vec2(0.7, 6.0);
+        const foliation = tableNoiseFiltered(q.mul(bands), qx.mul(bands), qy.mul(bands)).toVar();
+        const grain = tableNoiseFiltered(q.mul(21.0), qx.mul(21.0), qy.mul(21.0)).toVar();
+        const stain = tableNoise(p.mul(0.37).add(5.0)).toVar();
+        const stone = mix(color(0x4b4b4a), color(0x8a877f), foliation.x.mul(0.45).add(stain.x.mul(0.35)).add(grain.x.mul(0.2))).toVar();
+        stone.assign(mix(stone, color(0x5c6143), smoothstep(0.62, 0.85, stain.y.mul(0.7).add(grain.y.mul(0.3))).mul(0.5)));
+        col.assign(mix(col, stone.mul(grain.z.mul(0.3).add(0.85)), rock));
+        relief.assign(mix(relief, foliation.x.mul(0.05).add(grain.x.mul(0.006)).mul(smoothstep(0.12, 0.02, width)), rock));
+      });
+    });
+    If(asphalt.greaterThan(0.001), () => {
+      const base = mix(color(0x77736b), color(0x4b4c4e), road.div(max(asphalt, 0.001)));
+      col.assign(mix(col, parkAsphalt(base, p, gx, gy, foot), asphalt));
+      relief.mulAssign(asphalt.oneMinus());
+    });
+    If(max(plaza, court).greaterThan(0.001), () => {
+      const broad = tableNoise(p.mul(0.35)).toVar();
+      const row = floor(p.y.div(0.6));
+      const slab = vec2(p.x.div(0.6).add(mod(row, 2.0).mul(0.5)), p.y.div(0.6)).toVar();
+      const joint = max(filteredPulse(fract(slab.x), 0.0, 0.02, foot.x.div(0.6)), filteredPulse(fract(slab.y), 0.0, 0.02, foot.y.div(0.6)));
+      const tone = tableCell(floor(slab)).x.sub(0.5).mul(smoothstep(0.5, 0.15, width)).add(0.5);
+      const brick = mix(color(0x77736a), color(0x928d82), tone).mul(broad.x.mul(0.2).add(0.9)).mul(joint.mul(0.45).oneMinus());
+      const surface = mix(color(0x5f5a52), color(0x6e4a3b), smoothstep(0.35, 0.65, tableNoise(p.mul(0.02)).x)).mul(broad.y.mul(0.2).add(0.9));
+      const over = max(plaza, court).mul(asphalt.oneMinus());
+      col.assign(mix(col, mix(surface, brick, plaza.div(max(max(plaza, court), 0.001))), over));
+      relief.mulAssign(over.oneMinus());
+    });
+    return vec4(col, relief);
+  })().toVar();
+  mat.colorNode = ground.xyz;
+  mat.normalNode = bumpNormal(ground.w);
+  mat.setupSpecular = setupGrassSpecular;
   return mat;
 }
 
@@ -3865,6 +3955,7 @@ export {
   createWaterMaterial,
   createParkLawnMaterial,
   createParkPathMaterial,
+  createParkGroundMaterial,
   createWeatheredStoneMaterial,
   createSteamMaterial,
   createGodRayMaterial,

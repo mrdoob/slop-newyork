@@ -22,6 +22,8 @@ All geographic data is generated ahead of time into `js/`. Each file names its g
 |---|---|---|---|
 | `js/building-geodata.js` + `.bin.gz` | `tools/build-buildings.py` or `tools/build-osm.mjs` | NYC building footprints (NYC Open Data) | **City-agnostic.** Footprints with courtyards, roof height (m) and construction decade, on a 0.5 m grid |
 | `js/tree-geodata.js` + `.bin.gz` | `tools/build-trees.py` or `tools/build-osm.mjs` | NYC Parks tree points | **City-agnostic.** Tree positions on a 0.5 m grid |
+| `js/tower-geodata.js` + `.bin.gz` | `tools/build-towers.py` | OpenStreetMap building parts through Overture Maps | City-agnostic: setbacks and roofs of the tall buildings, matched to `js/building-geodata.js`. `js/towers.js` names the landmarks and their facades |
+| `js/park-geodata.js` + `.bin.gz` | `tools/build-park.py` | USGS 3DEP 1 m lidar, and OpenStreetMap through Overture Maps | **Central Park only.** Terrain, paths, bridges, water, rocks, trees and benches; `js/park-landmarks.js` places its monuments by hand |
 | `js/subway-geodata.js` | `tools/build-subway-entrances.mjs` | MTA subway entrances | City-agnostic points, but the stairs and signs are styled after the NYC subway |
 | `js/nyc-geodata.js` | `tools/build-geodata.mjs` | NYC street centrelines, borough boundaries, parks, plus OpenStreetMap | **Manhattan-specific.** Numbered streets, avenues, Broadway, Central Park, boroughs, piers, bridges and landmark sites |
 
