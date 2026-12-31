@@ -25,13 +25,20 @@ import {
   createBicycleMaterial
 } from './bicycle.js';
 import {
+  MAST,
+  FAN,
+  MAIN_ROTOR,
+  TAIL_ROTOR,
+  LANDING_LIGHT,
+  crewSeating,
   buildHelicopterBodyGeometry,
+  buildHelicopterCabinGeometry,
+  buildHelicopterGlassGeometry,
   buildHelicopterMainRotorGeometry,
   buildHelicopterTailRotorGeometry,
-  createLoftedHelicopterMaterial,
-  createRotorDisc,
-  MAIN_ROTOR,
-  TAIL_ROTOR
+  createHelicopterMaterial,
+  createHelicopterGlassMaterial,
+  createRotorDisc
 } from './helicopter.js';
 import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight, headlightBeamScale } from './vehicle-lights.js';
@@ -91,6 +98,14 @@ function driveSpeed(speed, throttle, dt, drive) {
   // Collision momentum above the powered limit decays naturally instead of being clamped.
   return Math.sign(throttle) * Math.min(Math.max(limit, coasting), coasting + Math.abs(throttle) * acceleration * dt);
 }
+
+// Helicopter: speeds in m/s, accelerations in m/s², and its centre of gravity from the ground under the skids
+const HELICOPTER_CENTRE = { y: 1.6, z: -0.35 };
+const HELICOPTER_FLIGHT = {
+  speed: 52, reverse: 0.5, acceleration: 18, coast: 0.75, climb: 16, lift: 20, sink: 3, turn: 1.4, fastTurn: 0.72, grip: 1.3,
+  spoolUp: 0.34, spoolDown: 0.07, lowest: 0.25
+};
+const CREW_DISTANCE = 150; // m, beyond which nobody can see who is on board
 
 // Walking surface for the player's pedestrian (its rig samples it around its feet)
 const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'person', controllers.entities.person?.position.y);
@@ -419,9 +434,8 @@ class ThirdPersonControllerManager {
       ent._posedX = NaN;
       if (ent.helmet) ent.helmet.visible = true;
     } else if (heli) {
-      ent.verticalSpeed = ent.pitchAngle = ent.rollAngle = 0;
-      ent.tiltPivot.rotation.x = ent.tiltPivot.rotation.z = 0;
-      ent.tiltPivot.position.y = 0;
+      ent.verticalSpeed = ent.pitchAngle = ent.rollAngle = ent.yawRate = ent.slip = ent.vx = ent.vz = 0;
+      this.tiltHelicopter(ent);
     }
     ent.mesh.position.copy(ent.position);
     ent.mesh.rotation.y = ent.heading;
@@ -440,7 +454,7 @@ class ThirdPersonControllerManager {
     const margin = heli ? 6000 : 0;
     const entity = this.getActiveEntity();
     // Conservative body cylinders, including the taxi's corners, bicycle wheels and helicopter tail/rotor.
-    const body = { person: [0.48, 1.9], car: [2.4, 1.9], cyclist: [1.0, 1.9], helicopter: [6.2, 3.2] };
+    const body = { person: [0.48, 1.9], car: [2.4, 1.9], cyclist: [1.0, 1.9], helicopter: [7.4, 3.4] };
     const others = Object.values(this.entities).filter(e => e !== entity).map(e => ({
       x: e.position.x, z: e.position.z, radius: body[e.type][0],
       bottom: e.position.y - (e.type === 'helicopter' ? 0.7 : 0), top: e.position.y + body[e.type][1]
@@ -751,64 +765,72 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 4. HELICOPTER (3D LOFTED MANHATTAN SIGHTSEEING TWIN-TURBINE CHOPPER)
+  // 4. HELICOPTER (a sightseeing Airbus H130, see helicopter.js)
   // =========================================================================
   createHelicopterEntity() {
     const root = new THREE.Group();
     root.name = 'PlayerHelicopter';
 
+    // It tilts about its centre of gravity, under the mast. The skids stand 0.25 m below the entity's position.
+    const centre = new THREE.Group();
+    centre.position.set(0, HELICOPTER_CENTRE.y - HELICOPTER_FLIGHT.lowest, HELICOPTER_CENTRE.z);
+    root.add(centre);
     const tiltPivot = new THREE.Group();
-    root.add(tiltPivot);
+    centre.add(tiltPivot);
+    const airframe = new THREE.Group();
+    tiltPivot.add(airframe);
+    airframe.position.set(0, -HELICOPTER_CENTRE.y, -HELICOPTER_CENTRE.z);
 
-    const heliLoftMat = createLoftedHelicopterMaterial();
+    const material = createHelicopterMaterial();
+    const add = (geometry, parent = airframe, mat = material) => {
+      const mesh = new THREE.Mesh(geometry, mat);
+      mesh.castShadow = mesh.receiveShadow = !mat.transparent;
+      parent.add(mesh);
+      return mesh;
+    };
+    add(buildHelicopterBodyGeometry());
+    add(buildHelicopterGlassGeometry(), airframe, createHelicopterGlassMaterial());
 
-    // 1. 3D Lofted Monocoque Fuselage + Tailboom + Twin-Turbine Cowling + Swept Fin + Stabilizers + Tubular Skids
-    const heliBodyGeo = buildHelicopterBodyGeometry();
-    const heliBodyMesh = new THREE.Mesh(heliBodyGeo, heliLoftMat);
-    heliBodyMesh.castShadow = true;
-    heliBodyMesh.receiveShadow = true;
-    tiltPivot.add(heliBodyMesh);
+    // The pilot & passengers. They never move in their seats, so their headsets are part of the cabin.
+    const crew = new PersonCrowd(crewSeating().length, { farDistance: Infinity, castShadow: false });
+    crew.meshes.forEach((m) => this.scene.add(m));
+    const cabinSpace = new THREE.Object3D();
+    const crewRigs = crewSeating().map((seating, i) => {
+      const rig = new PersonRig({ seed: 3.1 + i, model: seating.model });
+      rig.sit(cabinSpace, seating);
+      return { rig, seating };
+    });
+    const heads = crewRigs.map(({ rig }) => ({ position: rig.headPosition.clone(), quaternion: rig.headQuaternion.clone() }));
+    const cabin = add(buildHelicopterCabinGeometry(heads));
+    cabin.castShadow = false; // the hull's shadow is all that shows of it
+    // The pilot's eyes, for the cockpit camera
+    const cockpit = new THREE.Object3D();
+    cockpit.position.copy(heads[0].position).add(new THREE.Vector3(-0.05, 0.165, 0.13));
+    airframe.add(cockpit);
 
-    // 2. 4-Blade Main Rotor with Swashplate, Hub Dome & Yellow Safety Blade Tips (the blades motion-blurred)
+    // The main rotor leans the way it pulls. Its blades are motion-blurred.
+    const rotorHead = new THREE.Group();
+    rotorHead.position.copy(MAST);
+    airframe.add(rotorHead);
     const mainRotorPivot = new THREE.Group();
-    mainRotorPivot.position.set(0, 2.66, -0.35);
-    const mainRotorGeo = buildHelicopterMainRotorGeometry();
-    const mainRotorMesh = new THREE.Mesh(mainRotorGeo, heliLoftMat);
-    mainRotorMesh.castShadow = true;
-    mainRotorPivot.add(mainRotorMesh);
-
+    rotorHead.add(mainRotorPivot);
+    add(buildHelicopterMainRotorGeometry(), mainRotorPivot);
     const mainRotorDisc = createRotorDisc(MAIN_ROTOR);
     mainRotorPivot.add(mainRotorDisc.mesh);
-    tiltPivot.add(mainRotorPivot);
 
-    // 3. 4-Blade Tail Rotor Assembly on Swept Vertical Fin
     const tailRotorPivot = new THREE.Group();
-    tailRotorPivot.position.set(0.18, 2.02, -5.62);
-    const tailRotorGeo = buildHelicopterTailRotorGeometry();
-    const tailRotorMesh = new THREE.Mesh(tailRotorGeo, heliLoftMat);
-    tailRotorPivot.add(tailRotorMesh);
+    tailRotorPivot.position.copy(FAN);
+    airframe.add(tailRotorPivot);
+    add(buildHelicopterTailRotorGeometry(), tailRotorPivot).castShadow = false;
     const tailRotorDisc = createRotorDisc(TAIL_ROTOR);
     tailRotorDisc.mesh.rotation.z = -Math.PI / 2; // the disc turns about its +y, the tail rotor about +x
     tailRotorPivot.add(tailRotorDisc.mesh);
-    tiltPivot.add(tailRotorPivot);
 
-    // 4. FAA Port (Red), Starboard (Green) & Anti-Collision Fin Beacon (Red) Navigation Strobes
-    const navRed = new THREE.Mesh(
-      new THREE.SphereGeometry(0.036, 8, 8),
-      new THREE.MeshBasicNodeMaterial({ color: 0xff2b2b })
-    );
-    navRed.position.set(-1.09, 1.54, -4.35);
-    const navGreen = new THREE.Mesh(
-      new THREE.SphereGeometry(0.036, 8, 8),
-      new THREE.MeshBasicNodeMaterial({ color: 0x22ff66 })
-    );
-    navGreen.position.set(1.09, 1.54, -4.35);
-    const navTail = new THREE.Mesh(
-      new THREE.SphereGeometry(0.042, 8, 8),
-      new THREE.MeshBasicNodeMaterial({ color: 0xff3b2b })
-    );
-    navTail.position.set(0, 2.84, -6.04);
-    tiltPivot.add(navRed, navGreen, navTail);
+    // The landing light: a narrow beam at the ground ahead
+    const landingLight = new THREE.SpotLight(0xfff4e2, 0, 190, 0.17, 0.7, 2);
+    landingLight.position.copy(LANDING_LIGHT);
+    landingLight.target.position.set(0, -34, 62);
+    airframe.add(landingLight, landingLight.target);
 
     this.scene.add(root);
 
@@ -817,19 +839,33 @@ class ThirdPersonControllerManager {
       label: 'Sightseeing Helicopter',
       mesh: root,
       tiltPivot,
+      airframe,
+      cabin,
+      cockpit,
+      crew,
+      crewRigs,
+      crewPlace: new THREE.Matrix4(),
+      rotorHead,
       mainRotorPivot,
       tailRotorPivot,
       mainRotorDisc,
       tailRotorDisc,
+      lights: material.userData,
+      landingLight,
       position: new THREE.Vector3(-110, 96, SPAWN_Z - 60),
       heading: 0.62,
-      speed: 0,
+      speed: 0, // along the heading...
+      slip: 0, // ... and to the left of it
+      vx: 0, // (the slip in the world, for collisions)
+      vz: 0,
+      yawRate: 0,
       verticalSpeed: 0,
       pitchAngle: 0,
       rollAngle: 0,
+      rotor: 1, // the rotors' speed, 1 in flight
       cameraTargetOffset: new THREE.Vector3(0, 1.55, 0),
-      chaseDistance: 11.4,
-      chaseHeight: 3.3
+      chaseDistance: 14.5,
+      chaseHeight: 4.4
     };
   }
 
@@ -1082,12 +1118,7 @@ class ThirdPersonControllerManager {
   }
 
   update(dt, elapsed, focusPos = null) {
-    const heli = this.entities.helicopter;
-    heli.mainRotorPivot.rotation.y = (heli.mainRotorPivot.rotation.y + dt * MAIN_ROTOR.rate) % (Math.PI * 2);
-    heli.tailRotorPivot.rotation.x = (heli.tailRotorPivot.rotation.x + dt * TAIL_ROTOR.rate) % (Math.PI * 2);
-    // The blades blur over the angle they turn while a camera's shutter is open: half the frame (a 180° shutter)
-    heli.mainRotorDisc.sweep.value = dt * 0.5 * MAIN_ROTOR.rate;
-    heli.tailRotorDisc.sweep.value = dt * 0.5 * TAIL_ROTOR.rate;
+    this.updateRotors(dt);
 
     if (this.activeMode === 'person') {
       this.updatePerson(dt, elapsed);
@@ -1139,7 +1170,78 @@ class ThirdPersonControllerManager {
       bike.headLight.intensity = bikeActive ? 115 * beamScale : 0;
     }
 
+    this.updateHelicopterDetails(elapsed, beamScale, focusPos);
+
     this.poseCharacters(dt, focusPos);
+  }
+
+  // The engine is started when the player gets in and stopped once the helicopter is left on the ground. Left in the air, it
+  // hovers.
+  updateRotors(dt) {
+    const h = this.entities.helicopter;
+    const active = this.activeMode === 'helicopter';
+    if (active || h.position.y > HELICOPTER_FLIGHT.lowest + (parkGroundHeight(h.position.x, h.position.z) ?? 0) + 0.5) {
+      h.rotor = Math.min(1, h.rotor + HELICOPTER_FLIGHT.spoolUp * dt);
+    } else h.rotor = Math.max(0, h.rotor - HELICOPTER_FLIGHT.spoolDown * dt);
+    if (!active && (h.pitchAngle || h.rollAngle)) {
+      const k = Math.exp(-dt * 2);
+      h.pitchAngle = Math.abs(h.pitchAngle) < 1e-4 ? 0 : h.pitchAngle * k;
+      h.rollAngle = Math.abs(h.rollAngle) < 1e-4 ? 0 : h.rollAngle * k;
+      this.tiltHelicopter(h);
+    }
+    const main = MAIN_ROTOR.rate * h.rotor * dt, tail = TAIL_ROTOR.rate * h.rotor * dt;
+    h.mainRotorPivot.rotation.y = (h.mainRotorPivot.rotation.y + main * MAIN_ROTOR.direction) % (Math.PI * 2);
+    h.tailRotorPivot.rotation.x = (h.tailRotorPivot.rotation.x + tail) % (Math.PI * 2);
+    // The blades blur over the angle they turn while a camera's shutter is open: half the frame (a 180° shutter)
+    h.mainRotorDisc.sweep.value = main * 0.5;
+    h.tailRotorDisc.sweep.value = tail * 0.5;
+    h.mainRotorDisc.mesh.scale.y = Math.max(0.05, h.rotor * h.rotor); // they cone up as they lift
+  }
+
+  tiltHelicopter(h, sway = 0) {
+    h.tiltPivot.rotation.x = h.pitchAngle;
+    h.tiltPivot.rotation.z = h.rollAngle;
+    h.tiltPivot.position.y = sway;
+  }
+
+  // Its lamps, and the people in it
+  updateHelicopterDetails(elapsed, night, focusPos) {
+    const h = this.entities.helicopter;
+    const on = h.rotor > 0.02 ? 1 : 0;
+    const flash = (period, at, length) => ((elapsed + period - at) % period < length ? 1 : 0);
+    const active = this.activeMode === 'helicopter';
+    h.lights.lamps.set(
+      on * (1.3 - night * 0.75),
+      on * (1.6 + night * 3),
+      on * flash(1.25, 0, 0.16) * 14, // the red beacons
+      on * Math.max(flash(1.25, 0.6, 0.05), flash(1.25, 0.76, 0.05)) * 40 // the white strobe
+    );
+    h.lights.landing.value = active ? night * 22 : 0;
+    h.lights.cabin.value = on * night * 0.16;
+    h.lights.city.value = night * 0.03;
+    h.landingLight.intensity = active ? 42000 * night : 0;
+
+    const eye = focusPos || this.getActiveEntity().position;
+    const near = Math.hypot(eye.x - h.position.x, eye.y - h.position.y, eye.z - h.position.z) < CREW_DISTANCE;
+    h.cabin.visible = near;
+    if (near) {
+      h.mesh.position.copy(h.position);
+      h.mesh.rotation.y = h.heading;
+      h.airframe.updateWorldMatrix(true, false);
+      if (h.crewShown && h.crewPlace.equals(h.airframe.matrixWorld)) return;
+      h.crewPlace.copy(h.airframe.matrixWorld);
+      h.crew.begin();
+      for (const { rig, seating } of h.crewRigs) {
+        rig.sit(h.airframe, seating);
+        h.crew.add(rig, 0);
+      }
+      h.crew.end();
+      h.crewShown = h.crew.updates > 2;
+    } else if (h.crewShown !== false) {
+      h.crew.begin();
+      h.crew.end();
+      if (h.crew.updates > 2) h.crewShown = false; // (until then it draws one, to compile)
+    }
   }
 
   updatePerson(dt) {
@@ -1452,56 +1554,72 @@ class ThirdPersonControllerManager {
 
   updateHelicopter(dt, elapsed) {
     const h = this.entities.helicopter;
-    const maxHorizSpeed = 52.0;
-    const maxVertSpeed = 16.0;
+    const F = HELICOPTER_FLIGHT;
+    const forward = this.keys.forward || -this.keys.backward || 0;
+    const yaw = this.keys.left || -this.keys.right || 0;
+    let collective = this.keys.up || -this.keys.down || 0;
 
-    let fwdInput = 0;
-    if (this.keys.forward) fwdInput = this.keys.forward;
-    else if (this.keys.backward) fwdInput = -this.keys.backward;
+    const lowest = F.lowest + (parkGroundHeight(h.position.x, h.position.z) ?? 0);
+    const landed = h.position.y <= lowest + 0.02 && !(h.verticalSpeed > 0.2);
+    // Nothing happens before the rotor is up to speed. To fly off along the ground, it lifts a little first.
+    const lift = Math.max(0, Math.min(1, ((h.rotor ?? 1) - 0.7) / 0.25));
+    if (landed && !collective && forward) collective = 0.35 * Math.abs(forward);
 
-    let yawInput = 0;
-    if (this.keys.left) yawInput = this.keys.left;
-    if (this.keys.right) yawInput = -this.keys.right;
+    // The rotor pulls it along as it tilts, against the drag of the air that holds it at its top speed
+    const limit = forward < 0 ? F.speed * F.reverse : F.speed;
+    const pull = forward * F.acceleration * lift * (landed ? 0.2 : 1);
+    const before = h.speed;
+    h.speed += pull * dt;
+    h.speed *= Math.exp(-dt * (forward ? F.acceleration / F.speed * Math.abs(before) / limit : F.coast));
+    if (landed) h.speed *= Math.exp(-dt * 6);
+    h.speed = Math.max(-F.speed * F.reverse, Math.min(F.speed, h.speed));
+    const acceleration = dt > 0 ? (h.speed - before) / dt : 0;
 
-    let vertInput = 0;
-    if (this.keys.up) vertInput = this.keys.up;
-    else if (this.keys.down) vertInput = -this.keys.down;
+    h.verticalSpeed += collective * F.lift * lift * dt;
+    if (!collective) h.verticalSpeed *= Math.exp(-dt * F.sink);
+    h.verticalSpeed = Math.max(-F.climb, Math.min(F.climb, h.verticalSpeed));
 
-    if (fwdInput !== 0) {
-      h.speed += fwdInput * 24.0 * dt;
-      h.speed = Math.max(-maxHorizSpeed * 0.6, Math.min(maxHorizSpeed, h.speed));
-    } else {
-      h.speed *= Math.max(0, 1 - dt * 1.8);
-    }
+    // The nose turns at once, but the helicopter flies on the way it was going until the bank pulls it round
+    const fast = Math.min(1, Math.abs(before) / F.speed);
+    const turn = yaw * (F.turn + (F.fastTurn - F.turn) * fast) * lift * (landed ? 0 : 1);
+    h.yawRate = (h.yawRate || 0) + (turn - (h.yawRate || 0)) * Math.min(1, dt * 4.5);
+    const angle = h.yawRate * dt;
+    h.heading += angle;
+    const total = Math.hypot(h.speed, h.slip || 0);
+    const slip = ((h.slip || 0) * Math.cos(angle) - h.speed * Math.sin(angle)) * Math.exp(-dt * (landed ? 6 : F.grip));
+    if (h.slip || angle) h.speed = Math.sign(h.speed) * Math.sqrt(Math.max(0, total * total - slip * slip));
+    h.slip = slip;
 
-    if (vertInput !== 0) {
-      h.verticalSpeed += vertInput * 22.0 * dt;
-      h.verticalSpeed = Math.max(-maxVertSpeed, Math.min(maxVertSpeed, h.verticalSpeed));
-    } else {
-      h.verticalSpeed *= Math.max(0, 1 - dt * 3.5);
-    }
-
-    h.heading += yawInput * 1.45 * dt;
-
-    h.position.x += Math.sin(h.heading) * h.speed * dt;
-    h.position.z += Math.cos(h.heading) * h.speed * dt;
+    const sin = Math.sin(h.heading), cos = Math.cos(h.heading);
+    h.vx = cos * h.slip;
+    h.vz = -sin * h.slip;
+    h.position.x += (sin * h.speed + h.vx) * dt;
+    h.position.z += (cos * h.speed + h.vz) * dt;
     h.position.y += h.verticalSpeed * dt;
 
-    const lowest = 0.25 + (parkGroundHeight(h.position.x, h.position.z) ?? 0);
     if (h.position.y < lowest) {
       this.reportCollision(h, groundCollider, 'ground', h.position.x, lowest, h.position.z, 0, 1, 0, -h.verticalSpeed);
+      h.verticalSpeed = Math.max(0, h.verticalSpeed);
     }
     h.position.y = Math.max(lowest, Math.min(380, h.position.y));
     this.resolveHorizontalCollision(h.position, 4.5, null, h);
 
-    const targetPitch = (h.speed / maxHorizSpeed) * 0.24;
-    const targetRoll = -yawInput * 0.28;
-    h.pitchAngle += (targetPitch - h.pitchAngle) * Math.min(1, dt * 5);
-    h.rollAngle += (targetRoll - h.rollAngle) * Math.min(1, dt * 5);
-
-    h.tiltPivot.rotation.x = h.pitchAngle;
-    h.tiltPivot.rotation.z = h.rollAngle;
-    h.tiltPivot.position.y = Math.sin(elapsed * 2.6) * 0.18;
+    // Nose down to speed up & up to slow down, banked into turns, level near the ground
+    const height = Math.min(1, Math.max(0, h.position.y - lowest) / 4);
+    const pitch = Math.max(-0.3, Math.min(0.36, h.speed / F.speed * 0.13 + acceleration * 0.014)) * height;
+    const roll = -Math.max(-0.62, Math.min(0.62, h.yawRate * (0.06 + Math.abs(h.speed) * 0.02))) * height;
+    h.pitchAngle += (pitch - h.pitchAngle) * Math.min(1, dt * 2.8);
+    h.rollAngle += (roll - h.rollAngle) * Math.min(1, dt * 3.4);
+    // In a hover it is never quite still
+    const hover = height * (1 - fast);
+    this.tiltHelicopter(h, (Math.sin(elapsed * 1.3) + Math.sin(elapsed * 2.17) * 0.5) * 0.06 * hover);
+    h.tiltPivot.rotation.x += (Math.sin(elapsed * 0.9) + Math.sin(elapsed * 1.63)) * 0.006 * hover;
+    h.tiltPivot.rotation.z += (Math.sin(elapsed * 1.1) + Math.sin(elapsed * 1.87)) * 0.006 * hover;
+    if (h.rotorHead) {
+      const k = Math.min(1, dt * 6);
+      h.rotorHead.rotation.x += (forward * 0.05 * lift - h.rotorHead.rotation.x) * k;
+      h.rotorHead.rotation.z += (-yaw * 0.035 * lift - h.rotorHead.rotation.z) * k;
+    }
   }
 }
 

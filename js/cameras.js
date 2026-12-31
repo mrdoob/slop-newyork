@@ -22,6 +22,8 @@ const CAMERA_PRESETS = [
 // over the taxi's top speed)
 const SPEED_FOV = 0.35;
 const SPEED_FOV_MAX = 14;
+const NEAR = 0.35;
+const COCKPIT_NEAR = 0.14; // the helicopter has an inside, close to the pilot's eyes
 
 class CameraSystem {
   constructor(domElement, controllerManager) {
@@ -31,7 +33,7 @@ class CameraSystem {
     this.camera = new THREE.PerspectiveCamera(
       56,
       window.innerWidth / window.innerHeight,
-      0.35,
+      NEAR,
       60000 // at 1:1 the boroughs & harbor run out ~20-40 km to the fogged horizon (reversed float depth keeps precision)
     );
 
@@ -191,8 +193,11 @@ class CameraSystem {
     const preset = this.getActivePreset();
     const speedFov = this.activePresetId === 'chase' || this.activePresetId === 'action'
       ? Math.min(SPEED_FOV_MAX, this.smoothedSpeed * SPEED_FOV) : 0;
-    if (Math.abs(this.camera.fov - (preset.fov + speedFov)) > 0.02) {
+    const cockpit = this.activePresetId === 'pov' && entity.cockpit;
+    const near = cockpit ? COCKPIT_NEAR : NEAR;
+    if (Math.abs(this.camera.fov - (preset.fov + speedFov)) > 0.02 || this.camera.near !== near) {
       this.camera.fov = preset.fov + speedFov;
+      this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
 
@@ -222,8 +227,8 @@ class CameraSystem {
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.95 : (entity.type === 'helicopter' ? 4.2 : 0.95);
-        const backDist = entity.type === 'car' ? 4.4 : (entity.type === 'helicopter' ? 8.5 : 2.8);
+        const sideOffset = entity.type === 'car' ? 2.95 : (entity.type === 'helicopter' ? 5.6 : 0.95);
+        const backDist = entity.type === 'car' ? 4.4 : (entity.type === 'helicopter' ? 12 : 2.8);
         const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
 
         desiredPos.set(
@@ -251,6 +256,15 @@ class CameraSystem {
         } else if (entity.type === 'helicopter') {
           fwdOffset = 1.65;
           eyeY = 1.65;
+        }
+        if (cockpit) {
+          // The pilot's eyes, which pitch & bank with the helicopter
+          cockpit.updateWorldMatrix(true, false);
+          desiredPos.setFromMatrixPosition(cockpit.matrixWorld);
+          const pitch = 0.07 + this.orbitPitchOffset, level = Math.cos(pitch);
+          desiredLook.set(Math.sin(this.orbitYawOffset) * level, -Math.sin(pitch), Math.cos(this.orbitYawOffset) * level)
+            .multiplyScalar(40).applyMatrix4(cockpit.matrixWorld);
+          break;
         }
 
         desiredPos.set(
@@ -371,7 +385,9 @@ class CameraSystem {
     }
 
     this.camera.position.copy(this.currentPos);
+    if (cockpit) this.camera.up.set(0, 1, 0).transformDirection(cockpit.matrixWorld);
     this.camera.lookAt(this.currentLookAt);
+    if (cockpit) this.camera.up.set(0, 1, 0);
   }
 }
 
