@@ -3,7 +3,7 @@ const test = require('node:test');
 
 let bearingOf, turnTo, formatDistance;
 test.before(async () => {
-  ({ bearingOf, turnTo, formatDistance } = await import('../js/compass.js'));
+  ({ bearingOf, turnTo, formatDistance } = await import('../tools/local-fetch.mjs').then(() => import('../js/compass.js')));
 });
 
 test('bearings are true: the grid runs 29 degrees east of north', () => {

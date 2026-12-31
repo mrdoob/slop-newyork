@@ -2,62 +2,21 @@
 // NYC OTI Building Footprints: https://data.cityofnewyork.us/resource/5zhs-2jue.json
 // Snapshot SHA-256: 796136eb448bce005604b88062ab95c21a4cefeb34b53eba2ad47e3ab41b5853
 // 37,353 buildings. Coordinates: 0.5 m; roof heights: 1 m; construction years: decades (0 unknown).
-const response = await fetch(new URL('./building-geodata.bin.gz', import.meta.url));
-if (!response.ok) throw new Error(`Building data request failed: ${response.status}`);
-// Servers that send .gz files as Content-Encoding: gzip hand over bytes the browser has already inflated
-const body = new Uint8Array(await response.arrayBuffer());
-const data = body[0] === 0x1f && body[1] === 0x8b
-  ? new Uint8Array(await new Response(new Response(body).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
-  : body;
-const invalidData = () => new Error('Invalid building data.');
-if (data.length < 12) throw invalidData();
-const header = new DataView(data.buffer);
-const xStart = 12 + header.getUint32(4, true), zStart = xStart + header.getUint32(8, true);
-if (header.getUint32(0, true) !== 0x3142594e || zStart > data.length) throw invalidData();
+import { load } from './city-data.js';
 
-// NYB1 stores separate metadata, X and Z streams; signed coordinate deltas use zigzag varints.
-function stream(start, end) {
-  let cursor = start;
-  return {
-    uint() {
-      let value = 0, shift = 0, byte;
-      do {
-        if (cursor >= end || shift >= 28) throw invalidData();
-        byte = data[cursor++];
-        value |= (byte & 127) << shift;
-        shift += 7;
-      } while (byte & 128);
-      return value;
-    },
-    done: () => cursor === end
-  };
-}
-const metadata = stream(12, xStart), xs = stream(xStart, zStart), zs = stream(zStart, data.length);
-const uint = () => metadata.uint();
-const delta = stream => { const value = stream.uint(); return (value >>> 1) ^ -(value & 1); };
-const count = uint();
-if (count > (xStart - 12) / 5) throw invalidData();
-let x = 0, z = 0;
-
-export const REAL_BUILDINGS = Array.from({ length: count }, () => {
-  const height = uint(), decade = uint(), polygons = [];
+export const REAL_BUILDINGS = (await load('./building-geodata.bin')).map(([height, decade, parts]) => {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (let n = uint(); n > 0; n--) {
-    const rings = [];
-    for (let n = uint(); n > 0; n--) {
-      const ring = [];
-      for (let n = uint(); n > 0; n--) {
-        x += delta(xs); z += delta(zs);
-        const point = { x: x * 0.5, z: z * 0.5 };
-        minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
-        minZ = Math.min(minZ, point.z); maxZ = Math.max(maxZ, point.z);
-        ring.push(point);
-      }
-      rings.push(ring);
-    }
-    polygons.push({ outer: rings[0], holes: rings.slice(1) });
-  }
+  const polygons = parts.map((rings) => {
+    const [outer, ...holes] = rings.map((ring) => ring.map((p) => {
+      const point = { x: p[0] * 0.5, z: p[1] * 0.5 };
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minZ = Math.min(minZ, point.z);
+      maxZ = Math.max(maxZ, point.z);
+      return point;
+    }));
+    return { outer, holes };
+  });
   return { height, year: decade ? (decade + 159) * 10 : 0, polygons,
     minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
 });
-if (!metadata.done() || !xs.done() || !zs.done()) throw invalidData();

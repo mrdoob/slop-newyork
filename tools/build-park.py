@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate js/park-geodata.bin.gz (read by js/park-geodata.js): Central Park's terrain, paths, bridges, rocks, trees and furniture.
+"""Generate js/park-geodata.bin (read by js/park-geodata.js): Central Park's terrain, paths, bridges, rocks, trees and furniture.
 
 pip install numpy scipy shapely pyarrow rasterio
 python3 tools/build-park.py [--cache /tmp/park-data]
@@ -13,12 +13,10 @@ smooth surface through the elevation of the park's edge, level across each lake,
 """
 
 import argparse
-import gzip
 import json
 import math
 import os
 from pathlib import Path
-import struct
 
 import numpy as np
 import rasterio
@@ -32,7 +30,8 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 
-from overture import ROOT, Frame, fetch, node
+from overture import RELEASE, ROOT, Frame, fetch, node
+from pack import write_data
 
 THEMES = {
     'land': 'base/type=land', 'land_use': 'base/type=land_use', 'water': 'base/type=water',
@@ -61,6 +60,7 @@ def ring_polygon(flat):
 
 
 GEO_PARK = node("""
+await import('./tools/local-fetch.mjs');
 const { GEO } = await import('./js/nyc-geodata.js');
 process.stdout.write(JSON.stringify(GEO.centralPark));
 """)
@@ -485,18 +485,14 @@ data = {
                 for p in points([r]) if PARK.contains(p)]
 }
 
-text = json.dumps(data, separators=(',', ':'), ensure_ascii=False).encode()
-vertices = np.column_stack([np.round(xz[:, 0] * 10), np.round(xz[:, 1] * 10), np.round(height * 50)]).astype('<i4')
-deltas = np.diff(vertices, axis=0, prepend=0).astype('<i4')
-index = triangles.ravel().astype('<i4')
-high = np.maximum.accumulate(np.r_[-1, index])[:-1]
-code = (high + 1 - index).astype('<i4')  # 0: the next new vertex
-split = lambda a: a.astype('<i4').view('u1').reshape(-1, 4).T.tobytes()  # byte planes compress far better
-binary = (struct.pack('<4I', 0x314B5250, len(text), len(vertices), len(triangles)) + text
-          + b''.join(split(deltas[:, i].copy()) for i in range(3)) + split(code))
-asset = gzip.compress(binary, 9, mtime=0)
-(ROOT / 'js/park-geodata.bin.gz').write_bytes(asset)
-print(len(vertices), 'vertices', len(triangles), 'triangles', len(asset) // 1024, 'KB; text', len(text) // 1024, 'KB')
+vertices = np.column_stack([np.round(xz[:, 0] * 10), np.round(xz[:, 1] * 10), np.round(height * 50)]).astype(int)
+size = write_data(ROOT / 'js/park-geodata.js', 'park', {
+    'survey': data, 'vertices': vertices.tolist(), 'triangles': triangles.tolist(),
+    'grid': {'x': q(X0), 'z': q(Z0), 'cell': q(CELL), 'columns': NX, 'rows': NZ}
+}, ["Reads Central Park's survey, park-geodata.bin, which tools/build-park.py generates.",
+    'Terrain: USGS 3DEP 1 m lidar (public domain), as height over the streets around the park. Paths, bridges, rocks, trees',
+    f'& furniture: © OpenStreetMap contributors (ODbL), through Overture Maps {RELEASE.rsplit(".", 1)[0]}.'])
+print(len(vertices), 'vertices', len(triangles), 'triangles', size // 1024, 'KB')
 print(len(lines), 'ways', len(passages), 'passages', len(data['decks']), 'decks', len(trees), 'trees')
 for p in passages:
     print('passage', p['name'], [round(v) for v in p['g'].centroid.coords[0]], 'len', round(p['g'].length, 1), 'w', p['w'],
