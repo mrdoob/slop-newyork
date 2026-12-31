@@ -1,7 +1,7 @@
 // Shared procedural audio and continuously running, mono vehicle voices. Spatial placement and overall mixing
 // belong to the caller; every source and processing node created by a voice is released by dispose().
 
-import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers, bicycleBuffers, HUB_TEETH } from './audio-vehicles.js';
+import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers, helicopterBuffers, bicycleBuffers, HUB_TEETH } from './audio-vehicles.js';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const smoothstep = (value) => { const x = clamp(value, 0, 1); return x * x * (3 - 2 * x); };
@@ -48,62 +48,6 @@ function mechanicalBuffer(context, cylinders, diesel, seed) {
     }
   }
   return normalizeLoop(buffer, diesel ? 0.22 : 0.18, 0.85);
-}
-
-function rotorBuffers(context) {
-  const rate = context.sampleRate;
-  const revolutions = 16, blades = 4, revolutionsPerSecond = 5.2;
-  const length = Math.round(rate * revolutions / revolutionsPerSecond);
-  const rotor = context.createBuffer(1, length, rate);
-  const envelope = context.createBuffer(1, length, rate);
-  const data = rotor.getChannelData(0), modulation = envelope.getChannelData(0);
-  const random = randomSequence(0x726f746f);
-  const strengths = [1, 0.73, 0.96, 0.76];
-  const interval = length / (revolutions * blades);
-  for (let blade = 0; blade < revolutions * blades; blade++) {
-    let index = Math.round((blade + (random() - 0.5) * 0.012) * interval);
-    index = (index + length) % length;
-    const strength = strengths[blade % blades] * (0.94 + random() * 0.12);
-    let turbulence = 0;
-    for (let i = 0; i < rate * 0.085; i++) {
-      const t = i / rate;
-      turbulence += (random() * 2 - 1 - turbulence) * 0.24;
-      const attack = 1 - Math.exp(-t / 0.0003);
-      const pressure = (1 - t / 0.0032) * Math.exp(-t / 0.0032);
-      const body = Math.sin(t * 2 * Math.PI * 52) * Math.exp(-t / 0.021) * 0.32;
-      // A compact pressure pulse and low body give each blade weight; most wash is a separate modulated layer.
-      const slapTime = t - 0.005;
-      const slap = slapTime > 0 ? (1 - slapTime / 0.0008) * Math.exp(-slapTime / 0.0008) * 0.24 : 0;
-      const wash = attack * Math.exp(-t / 0.016);
-      data[index] += strength * (pressure * attack + body + slap + turbulence * wash * 0.42);
-      modulation[index] += strength * wash;
-      if (++index === length) index = 0;
-    }
-  }
-  let peak = 0;
-  for (let i = 0; i < length; i++) peak = Math.max(peak, modulation[i]);
-  for (let i = 0; i < length; i++) modulation[i] /= peak;
-  return { rotor: normalizeLoop(rotor, 0.29), envelope };
-}
-
-function turbineBuffer(context) {
-  const rate = context.sampleRate;
-  const buffer = context.createBuffer(1, Math.round(rate * 2), rate);
-  const data = buffer.getChannelData(0), random = randomSequence(0x74757262);
-  let lowNoise = 0;
-  for (let i = 0; i < data.length; i++) {
-    const t = i / rate;
-    const white = random() * 2 - 1;
-    lowNoise += (white - lowNoise) * 0.18;
-    // Two close turbine tones beat gently above the gearbox. Integer cycles and periodic phase modulation
-    // wrap continuously; baking them once avoids a stack of oscillators for every helicopter voice.
-    const flutter = Math.sin(2 * Math.PI * 23 * t) * 0.12;
-    data[i] = Math.sin(2 * Math.PI * 1580 * t + flutter) * 0.30
-      + Math.sin(2 * Math.PI * 1593 * t - flutter) * 0.24
-      + Math.sin(2 * Math.PI * 3160 * t + flutter * 2) * 0.12
-      + Math.sin(2 * Math.PI * 790 * t) * 0.08 + (white - lowNoise) * 0.25;
-  }
-  return normalizeLoop(buffer, 0.22, 0.8);
 }
 
 function roadBuffer(context) {
@@ -171,7 +115,6 @@ export function createSynthResources(context) {
     }
   }
 
-  const helicopter = rotorBuffers(context);
   return {
     noise,
     impulse,
@@ -183,9 +126,7 @@ export function createSynthResources(context) {
       v8: engineCruise(context, 'v8', CRUISE_RPM, 0.9, 1.8, 0x6e797064)
     },
     mechanical: { taxi: mechanicalBuffer(context, 8, false, 0x74617869), bus: mechanicalBuffer(context, 6, true, 0x64696573) },
-    rotor: helicopter.rotor,
-    rotorEnvelope: helicopter.envelope,
-    turbine: turbineBuffer(context),
+    helicopter: helicopterBuffers(context),
     bicycle: bicycleBuffers(context),
     road: roadBuffer(context),
     tires: tireBuffers(context),
@@ -414,49 +355,55 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
       }
     };
   } else if (kind === 'helicopter') {
-    const rotor = loop(resources.rotor);
-    const rotorFilter = filter('lowpass', 1500, 0.5);
-    const rotorGain = gain();
-    rotor.connect(rotorFilter).connect(rotorGain).connect(mix);
-    const air = loop();
-    const washFilter = filter('lowpass', 1400, 0.5);
-    const washGain = gain();
-    air.connect(washFilter).connect(washGain).connect(mix);
-    const bladeEnvelope = loop(resources.rotorEnvelope);
-    const bladeDepth = gain();
-    bladeEnvelope.connect(bladeDepth).connect(washGain.gain);
-    const turbine = loop(resources.turbine);
-    const turbineFilter = filter('bandpass', 2400, 0.55);
-    const turbineGain = gain();
-    turbine.connect(turbineFilter).connect(turbineGain).connect(mix);
-    const rotorRate = smoothParameter(rotor.playbackRate, 0.30, 0.0004, true);
-    const envelopeRate = smoothParameter(bladeEnvelope.playbackRate, 0.30, 0.0004, true);
-    const rotorLevel = smoothParameter(rotorGain.gain, 0.22);
-    const rotorCutoff = smoothParameter(rotorFilter.frequency, 0.22, 1);
-    const washLevel = smoothParameter(washGain.gain, 0.22);
-    const bladeLevel = smoothParameter(bladeDepth.gain, 0.22);
-    const washCutoff = smoothParameter(washFilter.frequency, 0.25, 1);
-    const turbineFrequency = smoothParameter(turbineFilter.frequency, 0.25, 1);
-    const turbineLevel = smoothParameter(turbineGain.gain, 0.22);
-    const turbineRate = smoothParameter(turbine.playbackRate, 0.4, 0.0005, true);
-    const noiseRate = smoothParameter(air.playbackRate, 0.15, 0.001);
-    render = (speed, load, doppler, now, verticalSpeed) => {
-      const flight = Math.min(1, speed / 40);
-      const descent = clamp(-verticalSpeed / 10, 0, 1) * Math.min(1, speed / 10) * (1 - flight * 0.6);
-      // A governed rotor changes speed very little: collective/forward flight primarily strengthen the blade slap
-      // and turbulent wash. The pressure loop and its noise envelope share the same phase and playback rate.
-      const rate = (0.994 + variation * 0.012 - load * 0.012 + flight * 0.004) * doppler;
+    const { helicopter } = resources;
+    // The cabin's walls: nothing outside, but the pilot hears it all through them
+    const wall = filter('lowpass', 16000, 0.5);
+    wall.connect(mix);
+    const channels = (buffer, count) => {
+      const source = loop(buffer), split = own(context.createChannelSplitter(count));
+      source.connect(split);
+      return [smoothParameter(source.playbackRate, 0.12, 0.0004, true), split];
+    };
+    const layer = (from, channel, target = wall) => {
+      const level = gain();
+      from.connect(level, channel).connect(target);
+      return smoothParameter(level.gain, 0.2);
+    };
+    const [rotorRate, rotor] = channels(helicopter.rotor, 3);
+    const beatFilter = filter('lowpass', 500, 0.6), slapFilter = filter('lowpass', 3000, 0.5);
+    rotor.connect(beatFilter, 0);
+    rotor.connect(slapFilter, 1);
+    const beatLevel = layer(beatFilter, 0), slapLevel = layer(slapFilter, 0), washLevel = layer(rotor, 2);
+    const fan = loop(helicopter.fan), fanLevel = layer(fan, 0);
+    const fanRate = smoothParameter(fan.playbackRate, 0.12, 0.0004, true);
+    const [turbineRate, turbine] = channels(helicopter.turbine, 2);
+    const whineLevel = layer(turbine, 0), roarLevel = layer(turbine, 1);
+    const beatCutoff = smoothParameter(beatFilter.frequency, 0.2, 1);
+    const slapCutoff = smoothParameter(slapFilter.frequency, 0.2, 1);
+    const wallCutoff = smoothParameter(wall.frequency, 0.08, 1);
+    render = (speed, load, doppler, now, verticalSpeed, { rotor: turning = 1, bank = 0, inside = false }) => {
+      const flight = Math.min(1, speed / 45);
+      // Its own wake is in the rotor's way in a shallow descent and in turns, less so at speed or straight down
+      const descent = clamp(-verticalSpeed / 7, 0, 1) * smoothstep(speed / 14) * (1 - flight * 0.3);
+      const slapping = Math.min(1, descent * 0.9 + smoothstep(bank / 0.5) * (0.25 + flight * 0.5) + flight * flight * 0.18);
+      const power = Math.pow(turning, 2.4);
+      // The governor holds the rotors' speed: it sags a little when the pilot pulls power, and that is all
+      const rate = Math.max(0.02, turning * (1.004 - load * 0.014 + (variation - 0.5) * 0.006) * doppler);
       rotorRate(rate, now);
-      envelopeRate(rate, now);
-      rotorLevel(0.32 + load * 0.18 + descent * 0.12 + flight * 0.025, now);
-      rotorCutoff((1150 + load * 700 + descent * 1800) * doppler, now);
-      washLevel(0.022 + load * 0.025, now);
-      bladeLevel(0.18 + load * 0.25 + descent * 0.25, now);
-      washCutoff((800 + load * 650 + flight * 900) * doppler, now);
-      turbineFrequency((2000 + load * 900) * doppler, now);
-      turbineLevel(0.055 + load * 0.055, now);
-      turbineRate((0.92 + load * 0.16) * doppler, now);
-      noiseRate(doppler, now);
+      beatLevel(power * (0.33 + load * 0.2 + flight * 0.1 + descent * 0.06), now);
+      beatCutoff((420 + load * 380 + flight * 260 + slapping * 500) * doppler, now);
+      slapLevel(power * slapping * 1.25, now);
+      slapCutoff((1500 + slapping * 2600) * doppler, now);
+      washLevel(power * (0.24 + load * 0.24 + slapping * 0.1), now);
+      // The tail rotor works against the torque of the main one, and the fin takes over as it speeds up
+      fanRate(rate, now);
+      fanLevel(power * (0.13 + load * 0.15 + smoothstep(bank / 0.4) * 0.05) * (1 - flight * 0.45), now);
+      // The turbine is up to speed long before the rotor
+      const gas = Math.min(1, Math.sqrt(turning) * 1.25);
+      turbineRate(Math.max(0.05, gas * (0.93 + load * 0.09)) * doppler, now);
+      whineLevel(gas * gas * (0.05 + load * 0.035) * (inside ? 1.9 : 1), now);
+      roarLevel(gas * gas * (0.1 + load * 0.16), now);
+      wallCutoff(inside ? 780 : 16000, now);
     };
   } else if (kind === 'cyclist') {
     const layer = (buffer, target = mix, offset) => {

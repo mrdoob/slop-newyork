@@ -1972,8 +1972,51 @@ class PersonRig {
       this.writeFoot(i, ankle, _qa.copy(_qRoot).multiply(qX(_q, footPitch)), 0);
     }
   }
-}
 
+  /**
+   * Sitting in a vehicle: `root` (Object3D) is its frame. The top of the seat under the hips, where each hand & foot rests
+   * (left, right) and how far the head is turned are given in the frame's space (metres, +Z forward).
+   */
+  sit(root, { seat, hands, feet, footPitch = 0, lookYaw = 0, lookPitch = 0.06, recline = 0.16 }) {
+    const s = this.s;
+    this.gait = 0;
+    this.run = 0;
+    root.updateWorldMatrix(true, false);
+    root.matrixWorld.decompose(_rootPos, _qRoot, _v);
+    const toWorld = (local) => local.applyQuaternion(_qRoot).add(_rootPos);
+
+    qX(_qPelvis, -recline).premultiply(_qRoot);
+    toWorld(_pelvis.set(seat.x, seat.y + 0.1 * s, seat.z));
+    this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
+    _qChest.copy(_qPelvis).multiply(qX(_q, recline * 0.55));
+    this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
+    _qa.copy(_qRoot).multiply(qY(_q, lookYaw)).multiply(qX(_q, lookPitch));
+    this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v);
+    this.writeBone(BONE.HEAD, _qa, _v);
+    this.headPosition = (this.headPosition || new THREE.Vector3()).copy(_v);
+    this.headQuaternion = (this.headQuaternion || new THREE.Quaternion()).copy(_qa);
+
+    _fwd.set(0, 0, 1).applyQuaternion(_qRoot);
+    this.yaw = Math.atan2(_fwd.x, _fwd.z);
+    for (let i = 0; i < 2; i++) {
+      const side = SIDES[i];
+      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
+      toWorld(_target.copy(hands[i]));
+      _pole.set(side * 0.35, -1, -0.5).applyQuaternion(_qRoot);
+      this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _fwd, side * ARM_BIND_ABDUCTION);
+      this.jointFrom(LIMB.forearm[i], LIMB.hand[i], _q2, _knee, _ra);
+      this.writeBone(LIMB.hand[i], _q2.multiply(qY(_q, -side * 1.3)).multiply(qX(_q, 0.25)), _ra);
+
+      toWorld(_target.copy(feet[i]));
+      this.jointFrom(BONE.PELVIS, LIMB.thigh[i], _qPelvis, _pelvis, _hip);
+      // The knees point up: with the thighs level, forwards alone would leave them to turn over
+      _pole.set(0, 1, 0.25).applyQuaternion(_qRoot);
+      _front.copy(_pole);
+      const ankle = this.limb(LIMB.thigh[i], LIMB.shin[i], _hip, _target, THIGH * s, SHIN * s, _pole, _front, 0, 0.012);
+      this.writeFoot(i, ankle, _qa.copy(_qRoot).multiply(qX(_q, footPitch)), 0);
+    }
+  }
+}
 
 // The bind pose's bone frames as fromRagdoll() makes them (inverted, to take them out of the frames it finds), and the
 // pelvis joint from the hips' midpoint
