@@ -823,6 +823,8 @@ function buildStreetDetails(scene, renderer, colliders = []) {
     mailboxInst.setMatrixAt(i, dummy.matrix);
   });
   mailboxInst.instanceMatrix.needsUpdate = true;
+  for (const [x, z] of hydrantPositions) addFootprint(x, z, 0.4, 0.4, true);
+  for (const [x, z] of mailboxPositions) addFootprint(x, z, 0.65, 0.65, true);
   group.add(mailboxInst);
 
   // =========================================================================
@@ -866,6 +868,14 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   group.add(treeField.group);
   sidewalkTreePositions = sidewalkTreePositions.filter((t) => treeField.sites.has(t));
   console.info(`[streetDetails] ${treeField.stats.trees} trees (${sidewalkTreePositions.length} street trees)`);
+
+  // People keep off the tree pits, and clear of the trunks standing in the pavement of the parks
+  for (const { x, z, pitRot = 0, pitS = 1 } of sidewalkTreePositions) {
+    const hx = 0.85 * pitS, hz = 1.3, cs = Math.cos(pitRot), sn = Math.sin(pitRot);
+    const ex = Math.abs(cs) * hx + Math.abs(sn) * hz, ez = Math.abs(sn) * hx + Math.abs(cs) * hz;
+    footprints.push({ minX: x - ex, maxX: x + ex, minZ: z - ez, maxZ: z + ez, obb: { cx: x, cz: z, hx, hz, cs, sn }, pedestrianOnly: true });
+  }
+  for (const { x, z } of parkTreeSites || []) addFootprint(x, z, 0.8, 0.8, true);
 
   const grateMat = createTreeGrateMaterial();
   const pitCurbMat = new THREE.MeshStandardNodeMaterial({ color: 0x484642, roughness: 0.88 });
