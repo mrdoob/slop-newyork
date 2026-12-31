@@ -3,7 +3,7 @@
 // & furniture: © OpenStreetMap contributors (ODbL), through Overture Maps 2026-12-16.
 import { load } from './city-data.js';
 
-const { survey, points: vertices, index } = await load(new URL('./park-geodata.bin', import.meta.url));
+const { survey, points: vertices, index } = await load('./park-geodata.bin');
 const positions = new Float32Array(vertices.length);
 for (let i = 0; i < vertices.length; i += 3) {
   positions[i] = vertices[i] * 0.1;

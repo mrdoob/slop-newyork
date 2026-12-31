@@ -43,10 +43,10 @@ async function initApp() {
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
   container.appendChild(renderer.domElement);
 
-  await renderer.init();
   // WebGPU only: on the WebGL2 fallback the city runs at a fraction of the frame rate and its people, whose poses are
-  // read from a storage buffer, are not drawn
-  if (!renderer.backend.isWebGPUBackend) {
+  // read from a storage buffer, are not drawn. (tools/build-site.mjs leaves the fallback out: init() fails instead.)
+  const ready = await renderer.init().then(() => renderer.backend.isWebGPUBackend, (error) => console.error(error));
+  if (!ready) {
     renderer.dispose();
     renderer.domElement.remove();
     loading.fail('Slop New York needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.');

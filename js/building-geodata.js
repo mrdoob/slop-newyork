@@ -4,7 +4,7 @@
 // 37,353 buildings. Coordinates: 0.5 m; roof heights: 1 m; construction years: decades (0 unknown).
 import { load } from './city-data.js';
 
-export const REAL_BUILDINGS = (await load(new URL('./building-geodata.bin', import.meta.url))).map(([height, decade, parts]) => {
+export const REAL_BUILDINGS = (await load('./building-geodata.bin')).map(([height, decade, parts]) => {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   const polygons = parts.map((rings) => {
     const [outer, ...holes] = rings.map((ring) => ring.map((p) => {

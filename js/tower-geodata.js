@@ -15,7 +15,7 @@ function ring(flat) {
  * { from, to, overhang, polygon: { outer, holes } }, and roofs those that aren't flat { shape, from, rise, direction, across,
  * color, outer }, a skillion roof falls towards `direction`, in degrees from x towards z
  */
-export const TOWERS = (await load(new URL('./tower-geodata.bin', import.meta.url))).map(([x, z, material, slabs, roofs]) => ({
+export const TOWERS = (await load('./tower-geodata.bin')).map(([x, z, material, slabs, roofs]) => ({
   x: x / 10, z: z / 10, material: MATERIALS[material],
   slabs: slabs.map(([from, to, overhang, outer, ...holes]) => ({ from: from / 10, to: to / 10, overhang: !!overhang,
     polygon: { outer: ring(outer), holes: holes.map(ring) } })),

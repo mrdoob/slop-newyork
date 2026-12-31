@@ -4,4 +4,4 @@
 // 70,680 unique living tree locations, quantized to 0.5 m.
 import { load } from './city-data.js';
 
-export const REAL_TREES = Float32Array.from(await load(new URL('./tree-geodata.bin', import.meta.url)), (v) => v * 0.5);
+export const REAL_TREES = Float32Array.from(await load('./tree-geodata.bin'), (v) => v * 0.5);

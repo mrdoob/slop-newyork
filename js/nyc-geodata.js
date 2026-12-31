@@ -6,4 +6,4 @@
 // Central Park features, piers, landmark footprints & the New Jersey shore © OpenStreetMap contributors (ODbL).
 import { load } from './city-data.js';
 
-export const GEO = await load(new URL('./nyc-geodata.bin', import.meta.url));
+export const GEO = await load('./nyc-geodata.bin');
