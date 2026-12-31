@@ -83,15 +83,20 @@ const BODY_SPECS = {
     archFlare: 0.022, // extra half-width over the wheels
     tuck: 0.07, // sill tucked in from the widest point
     halfWidth: [[2.36, 0.9], [1.4, 0.918], [0, 0.926], [-1.4, 0.922], [-2.46, 0.908]],
-    sill: [[2.36, 0.265], [1.2, 0.245], [-1.2, 0.245], [-2.46, 0.285]],
+    sill: [[2.36, 0.23], [1.2, 0.215], [-1.2, 0.215], [-2.46, 0.27]],
     shoulder: [[2.36, 0.68], [1.81, 0.76], [1.4, 0.772], [0, 0.782], [-1.4, 0.795], [-2.46, 0.77]],
     edge: [[2.2, 0.81], [1.58, 0.865], [0.82, 0.948], [0.3, 0.97], [-0.4, 0.985], [-1.2, 1.0], [-1.62, 0.995], [-1.98, 0.968], [-2.27, 0.94]],
     crown: [[2.22, 0.04], [0.95, 0.035], [0.68, 0.004], [-1.71, 0.004], [-2.03, 0.018], [-2.46, 0.014]],
     tumble: [[2.36, 0.12], [0.9, 0.1], [-1.64, 0.1], [-2.46, 0.115]],
-    nose: { halfWidth: [0.32, 0.68, 2.8], edge: [0.14, 0.74, 2.6], crown: [0.14, 0.012, 2], sill: [0.16, 0.31, 2], shoulder: [0.22, 0.62, 2.6] },
-    tail: { halfWidth: [0.3, 0.72, 2.8], edge: [0.1, 0.91, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.36, 2], shoulder: [0.22, 0.7, 2.6] },
-    noseRake: { length: 0.55, y: [[0.25, 0.045], [0.36, 0], [0.54, 0], [0.68, 0.03], [0.78, 0.1], [0.86, 0.14]], plan: 0.085 },
-    tailRake: { length: 0.42, y: [[0.27, 0.075], [0.44, 0], [0.56, 0], [0.62, 0.012], [0.76, 0.015], [0.94, 0.03]], plan: 0.065 },
+    nose: { halfWidth: [0.36, 0.66, 2.6], edge: [0.14, 0.74, 2.6], crown: [0.14, 0.012, 2], sill: [0.16, 0.26, 2], shoulder: [0.22, 0.62, 2.6] },
+    tail: { halfWidth: [0.3, 0.72, 2.8], edge: [0.1, 0.91, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.32, 2], shoulder: [0.22, 0.7, 2.6] },
+    // The nose leans back from the bumper to the hood; behind, the bumper stands out under the trunk lid like a shelf and
+    // the lid ends in a lip
+    noseRake: { length: 0.6, y: [[0.24, 0.07], [0.3, 0.035], [0.36, 0.012], [0.5, 0], [0.56, 0.004], [0.6, 0.02], [0.68, 0.045], [0.72, 0.075], [0.75, 0.12]], plan: 0.13 },
+    tailRake: { length: 0.42, y: [[0.27, 0.075], [0.36, 0.03], [0.44, 0.006], [0.5, 0], [0.56, 0], [0.585, 0.02], [0.61, 0.055], [0.68, 0.064], [0.82, 0.054], [0.88, 0.03], [0.91, 0.018], [0.94, 0.03]], plan: 0.09 },
+    // Heights (between the sill, the shoulder & the top edge at each tip) where the sections have points of their own, so that
+    // the mesh follows the rakes: as many in front as behind, see sectionRows()
+    rows: { nose: { low: [0.29, 0.35, 0.44, 0.52, 0.58], up: [0.67, 0.715] }, tail: { low: [0.37, 0.45, 0.558, 0.586, 0.612], up: [0.81, 0.875] } },
     cabin: {
       cowl: 0.82,
       roofFront: -0.02,
@@ -109,31 +114,48 @@ const BODY_SPECS = {
     },
     doors: [0.79, -0.36, -0.98], // door shut lines
     handles: [-0.2, -0.86],
-    // Fascias, painted by createLoftedCarMaterial (fasciaFront / fasciaRear). Lamps are quads given by their inner &
-    // outer ends [u, bottom y, top y], u being |x| across the face that carries on round the corner along the side, so
-    // lamps wrap into the fenders & quarter panels. Outlines are [|x|, y] polygons, counter-clockwise.
-    // Mid-size sedan of the 2010s: rounded-rectangle lamps with a level top, a chrome-framed barred grille between
-    // them, a small lower intake & fog lamps
+    // Fascias, painted by createLoftedCarMaterial (fasciaFront / fasciaRear). Outlines are convex [|x|, y] polygons,
+    // counter-clockwise; a lamp's |x| carries on round the corner along the side (see lampFrame), so lamps wrap into the
+    // fenders & quarter panels.
+    // Mid-size sedan: slim swept-back lamps either side of a slim grille, a wide lower grille with the plate over it,
+    // black pockets with fog lamps at the bumper's corners
     front: {
-      lamp: { inner: [0.42, 0.64, 0.755], outer: [0.98, 0.66, 0.765], round: 0.03, drl: 'none', projectors: [0.28] },
-      hood: 0.792, // hood shut line across the face
-      grille: { outline: [[0, 0.6], [0.4, 0.6], [0.41, 0.74], [0, 0.74]], round: 0.03, mesh: 'bars', frame: 0.018 },
-      intake: { outline: [[0, 0.36], [0.42, 0.36], [0.46, 0.5], [0, 0.5]], round: 0.04 },
-      fogs: [0.7, 0.42, 0.045, 0.03] // fog lamp pods: |x|, y, half-width, half-height
+      lamp: {
+        outline: [[0.4, 0.612], [0.72, 0.6], [1.0, 0.652], [1.03, 0.722], [0.42, 0.682]],
+        round: 0.02,
+        projectors: [[0.545, 0.645, 0.03, 0.017], [0.635, 0.648, 0.03, 0.018], [0.725, 0.654, 0.03, 0.019]], // [|x|, y, half-width, half-height]: square LED modules, or round ones when both are equal
+        drl: { inset: 0.01, half: 0.0032, to: 0.3 } // running light: a line this far inside the outline's lower part
+      },
+      hood: 0.736, // hood shut line across the face
+      grilles: [
+        { outline: [[0, 0.598], [0.36, 0.606], [0.385, 0.672], [0, 0.694]], round: 0.015, depth: 0.03, slats: 0.021, frame: 0.008 },
+        { outline: [[0, 0.285], [0.6, 0.285], [0.5, 0.485], [0, 0.485]], round: 0.03, depth: 0.05, frame: 0.007, blackFrame: true }
+      ],
+      badge: [0.65, 0.037], // y, radius
+      vents: { outline: [[0.655, 0.345], [0.79, 0.36], [0.835, 0.475], [0.72, 0.455]], round: 0.015, fog: [0.74, 0.405, 0.036, 0.011] },
+      valance: 0.277, // black splitter below
+      seam: 0.594 // where the bumper meets the fender, from the lamp to the wheel arch
     },
-    // Level lamps wrapping round the corners onto the trunk lid (whose shut line runs through them), an emblem between
-    // them, the plate in a recess on the lid, reflectors at the bumper's corners, a black valance with exhausts
+    // Lamps wrapping round the corners onto the trunk lid (whose shut line runs through them), the plate in a recess on
+    // the lid under a chrome strip, reflectors in the bumper, a black diffuser with exhausts
     rear: {
-      lamp: { inner: [0.44, 0.79, 0.885], outer: [1.0, 0.782, 0.892], round: 0.028, led: 'c' },
-      lid: [0.62, 0.555], // trunk lid half-width & bottom edge (shut lines)
-      emblem: [0.84, 0.042, 0.03], // centre badge: y, half-width, half-height
-      badges: [[-0.45, 0.7, 0.085, 0.013, 0]], // chrome lettering: x, y, half-width, half-height, word (BADGE_WORDS)
-      crease: 0.525, // a crease across the bumper
-      reflector: [0.76, 0.47, 0.05, 0.011], // |x|, y, half-width, half-height
-      diffuser: 0.43,
-      exhaust: [0.5, 0.396]
+      lamp: {
+        outline: [[0.45, 0.768], [0.7, 0.735], [1.04, 0.75], [1.07, 0.872], [0.45, 0.862]],
+        round: 0.02,
+        led: { inset: 0.018, half: 0.0055 }, // light guide: a loop this far inside the outline
+        reverse: [0.47, 0.585, 0.75, 0.805] // clear section: |x| from, to, y from, to
+      },
+      lid: [0.62, 0.612], // trunk lid half-width & bottom edge (shut lines)
+      pocket: { outline: [[0, 0.63], [0.2, 0.63], [0.24, 0.795], [0, 0.795]], round: 0.02 }, // the plate's recess
+      garnish: [0.29, 0.8, 0.819], // chrome strip above it: half-width, bottom, top
+      badge: [0.86, 0.036],
+      badges: [[-0.42, 0.69, 0.085, 0.013, 0]], // chrome lettering: x, y, half-width, half-height, word (BADGE_WORDS)
+      reflector: [0.7, 0.475, 0.065, 0.011], // |x|, y, half-width, half-height
+      diffuser: { outline: [[0, 0.25], [0.68, 0.25], [0.6, 0.43], [0, 0.43]], round: 0.03 },
+      exhaust: [0.47, 0.375, 0.055, 0.024],
+      seam: 0.6
     },
-    plates: [0.46, 0.665], // front / rear plate centre heights
+    plates: [0.503, 0.71], // front / rear plate centre heights
     chrome: true, // chrome strip along the side windows' sills
     cladding: 0, // height of the unpainted lower body cladding (SUVs)
     sign: false,
@@ -154,20 +176,21 @@ const BODY_SPECS = {
     tuck: 0.065,
     halfWidth: [[2.32, 0.935], [1.45, 0.964], [0, 0.97], [-1.45, 0.966], [-2.35, 0.945]],
     sill: [[2.32, 0.38], [1.2, 0.335], [-1.2, 0.335], [-2.35, 0.415]],
-    shoulder: [[2.32, 0.81], [1.75, 0.885], [1.45, 0.9], [0, 0.925], [-1.45, 0.955], [-2.35, 0.94]],
-    edge: [[2.16, 0.985], [1.65, 1.068], [1.1, 1.098], [0.82, 1.105], [0, 1.125], [-0.95, 1.15], [-1.55, 1.185], [-1.9, 1.2], [-2.2, 1.195], [-2.35, 1.17]],
+    shoulder: [[2.32, 0.84], [1.75, 0.895], [1.45, 0.9], [0, 0.925], [-1.45, 0.955], [-2.35, 0.94]],
+    edge: [[2.16, 1.045], [1.65, 1.098], [1.1, 1.112], [0.82, 1.115], [0, 1.125], [-0.95, 1.15], [-1.55, 1.185], [-1.9, 1.2], [-2.2, 1.195], [-2.35, 1.17]],
     crown: [[2.16, 0.048], [0.95, 0.042], [0.68, 0.004], [-2.35, 0.004]],
     tumble: [[2.32, 0.125], [0.9, 0.105], [-1.6, 0.11], [-2.35, 0.125]],
-    nose: { halfWidth: [0.34, 0.72, 2.8], edge: [0.14, 0.91, 2.6], crown: [0.14, 0.015, 2], sill: [0.16, 0.43, 2], shoulder: [0.22, 0.7, 2.6] },
-    tail: { halfWidth: [0.28, 0.76, 2.8], edge: [0.06, 1.15, 3], crown: [0.06, 0.004, 2], sill: [0.16, 0.46, 2], shoulder: [0.2, 0.86, 2.6] },
-    noseRake: { length: 0.62, y: [[0.35, 0.085], [0.5, 0], [0.76, 0.012], [0.92, 0.075], [1.04, 0.145]], plan: 0.075 },
-    tailRake: { length: 0.42, y: [[0.38, 0.085], [0.54, 0], [0.66, 0], [0.76, 0.02], [1.02, 0.028], [1.19, 0.035]], plan: 0.045 },
+    nose: { halfWidth: [0.36, 0.7, 2.7], edge: [0.14, 0.965, 2.6], crown: [0.14, 0.015, 2], sill: [0.16, 0.41, 2], shoulder: [0.22, 0.73, 2.6] },
+    tail: { halfWidth: [0.28, 0.77, 2.8], edge: [0.06, 1.15, 3], crown: [0.06, 0.004, 2], sill: [0.16, 0.45, 2], shoulder: [0.2, 0.86, 2.6] },
+    noseRake: { length: 0.62, y: [[0.35, 0.11], [0.42, 0.05], [0.5, 0.012], [0.6, 0], [0.67, 0.004], [0.72, 0.022], [0.86, 0.04], [0.93, 0.065], [0.985, 0.12]], plan: 0.115 },
+    tailRake: { length: 0.42, y: [[0.4, 0.08], [0.48, 0.03], [0.55, 0.006], [0.62, 0], [0.7, 0], [0.725, 0.02], [0.75, 0.055], [0.9, 0.062], [1.05, 0.058], [1.15, 0.07], [1.19, 0.085]], plan: 0.075 },
+    rows: { nose: { low: [0.45, 0.5, 0.59, 0.66, 0.7], up: [0.85, 0.925] }, tail: { low: [0.5, 0.58, 0.698, 0.726, 0.752], up: [0.97, 1.08] } },
     cabin: {
       cowl: 0.82,
       roofFront: -0.22,
-      roofRear: -1.7,
-      deck: -2.2,
-      roofY: [[-0.22, 1.71], [-0.85, 1.735], [-1.7, 1.67]],
+      roofRear: -1.93,
+      deck: -2.21,
+      roofY: [[-0.22, 1.71], [-0.85, 1.735], [-1.93, 1.665]],
       rail: [0.665, 0.635],
       inset: 0.035,
       bulge: 0.014,
@@ -175,30 +198,50 @@ const BODY_SPECS = {
       roofCrown: 0.032,
       roofRound: 4,
       pillars: [-0.38, -1.2],
-      glassEnd: -1.9
+      glassEnd: -1.99
     },
     doors: [0.78, -0.38, -1.04],
     handles: [-0.2, -0.92],
-    // Compact / mid-size SUV: angular lamps with an L-shaped running light either side of a wide hexagonal grille
-    // with horizontal bars; fog pods, a lower intake & a silver skid plate in the black lower bumper
+    // Compact / mid-size SUV: slim lamps either side of a tall chrome-framed honeycomb grille; pockets with fog lamps, a
+    // lower grille & a silver skid plate in the black lower bumper
     front: {
-      lamp: { inner: [0.42, 0.852, 0.918], outer: [1.06, 0.838, 0.968], round: 0.016, drl: 'l', projectors: [0.36, 0.56] },
-      hood: 0.968,
-      grille: { outline: [[0, 0.625], [0.5, 0.625], [0.575, 0.705], [0.41, 0.905], [0, 0.905]], round: 0.03, mesh: 'bars', frame: 0.022 },
-      intake: { outline: [[0, 0.47], [0.5, 0.47], [0.53, 0.585], [0, 0.585]], round: 0.025 },
-      fogs: [0.74, 0.545, 0.075, 0.045],
-      skid: [[0, 0.37], [0.36, 0.37], [0.42, 0.455], [0, 0.455]]
+      lamp: {
+        outline: [[0.46, 0.838], [0.76, 0.825], [1.04, 0.88], [1.07, 0.96], [0.46, 0.918]],
+        round: 0.018,
+        projectors: [[0.6, 0.878, 0.036, 0.021], [0.71, 0.883, 0.036, 0.022]],
+        drl: { inset: 0.011, half: 0.0038, to: 0.4 }
+      },
+      hood: 0.958,
+      grilles: [
+        { outline: [[0, 0.695], [0.4, 0.695], [0.435, 0.8], [0.405, 0.932], [0, 0.932]], round: 0.03, depth: 0.045, frame: 0.013 },
+        { outline: [[0, 0.462], [0.5, 0.462], [0.53, 0.525], [0.49, 0.588], [0, 0.588]], round: 0.02, depth: 0.05, slats: 0.03 }
+      ],
+      badge: [0.822, 0.054],
+      vents: { outline: [[0.64, 0.49], [0.79, 0.5], [0.835, 0.64], [0.7, 0.612]], round: 0.018, fog: [0.735, 0.555, 0.04, 0.016] },
+      skid: [[0, 0.385], [0.38, 0.385], [0.44, 0.445], [0, 0.445]],
+      seam: 0.818
     },
-    // Level lamps from the liftgate round the D-pillar corners, outlined by an LED loop; an emblem between them
+    // Boomerang lamps from the liftgate round the D-pillar corners; the lower bumper black with a skid plate
     rear: {
-      lamp: { inner: [0.5, 0.972, 1.064], outer: [1.12, 0.962, 1.074], round: 0.024, led: 'outline' },
-      lid: [0.6, 0.66], // liftgate half-width & bottom edge
-      emblem: [1.0, 0.05, 0.036],
-      badges: [[-0.42, 0.9, 0.075, 0.013, 1]],
-      reflector: [0.84, 0.6, 0.012, 0.045],
-      skid: [[0, 0.38], [0.38, 0.38], [0.44, 0.47], [0, 0.47]]
+      lamp: {
+        outline: [[0.5, 1.012], [0.74, 0.895], [1.05, 0.895], [1.08, 1.07], [0.5, 1.085]],
+        round: 0.02,
+        led: { inset: 0.02, half: 0.006 },
+        reverse: [0.6, 0.72, 0.9, 0.99]
+      },
+      lid: [0.66, 0.75], // liftgate half-width & bottom edge
+      pocket: { outline: [[0, 0.785], [0.2, 0.785], [0.24, 0.955], [0, 0.955]], round: 0.02 },
+      garnish: [0.31, 0.962, 0.984],
+      badge: [1.05, 0.042],
+      badges: [[-0.4, 0.85, 0.075, 0.013, 1]],
+      reflector: [0.72, 0.56, 0.07, 0.012],
+      diffuser: { outline: [[0, 0.35], [1.2, 0.35], [1.2, 0.6], [0, 0.6]], round: 0.01 },
+      skid: [[0, 0.45], [0.36, 0.45], [0.42, 0.53], [0, 0.53]],
+      exhaust: [0.56, 0.5, 0.05, 0.022],
+      seam: 0.74
     },
-    plates: [0.528, 0.82],
+    spoiler: 0.15, // roof spoiler over the backlight: how far it reaches past the roof, with the high brake light in it
+    plates: [0.605, 0.865],
     chrome: false,
     cladding: 0.46,
     sign: false,
@@ -250,14 +293,14 @@ BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
   doors: [0.88, -0.38, -1.13],
   handles: [-0.22, -0.98],
   front: {
-    lamp: { inner: [0.473, 0.668, 0.772], outer: [1.064, 0.668, 0.772], round: 0.016, drl: 'none', projectors: [0.4, 0.7], bowls: true, turn: 'inner' },
+    lamp: { inner: [0.473, 0.668, 0.772], outer: [1.064, 0.668, 0.772], round: 0.016, bowls: [0.4, 0.7] },
     hood: 0.786,
     grille: { outline: [[0, 0.6], [0.398, 0.6], [0.435, 0.635], [0.435, 0.758], [0.398, 0.782], [0, 0.782]], round: 0.03, frame: 0.016, blackFrame: true, emblem: [0.07, 0.03] },
     intake: { outline: [[0, 0.35], [0.645, 0.35], [0.677, 0.42], [0, 0.42]], round: 0.025 },
     crease: 0.57
   },
   rear: {
-    lamp: { inner: [0.602, 0.694, 0.905], outer: [1.075, 0.694, 0.915], slant: 0.17, round: 0.012, led: 'ribs', turn: 'amber' },
+    lamp: { inner: [0.602, 0.694, 0.905], outer: [1.075, 0.694, 0.915], slant: 0.17, round: 0.012, ribs: true },
     lid: [0.785, 0.694],
     applique: [[0, 0.697], [0.592, 0.697], [0.727, 0.85], [0, 0.85]], // dark panel between the lamps (outline)
     reverse: [[0.185, 0.706], [0.271, 0.706], [0.333, 0.842], [0.185, 0.842]], // reverse lamps either side of the plate
@@ -266,10 +309,11 @@ BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
     beacon: [0.3, 0.888, 0.03], // the amber trouble light: x, y, radius
     badges: [[-0.4, 0.886, 0.085, 0.012, 0]],
     crease: [0.6, 0.44],
-    diffuser: 0.392, // the shadowed lip under the bumper, the exhausts poking out of it
+    valance: 0.392, // the shadowed lip under the bumper, the exhausts poking out of it
     exhaust: [0.71, 0.39, 0.034, 0.02]
   },
   plates: [0.485, 0.772],
+  rows: null,
   sign: true,
   chmsl: 'shelf', // the high brake light sits on the parcel shelf, at the foot of the backlight
   interior: { seats: [-0.5, -1.36] }
@@ -296,8 +340,10 @@ BODY_SPECS.pickup = {
   tumble: [[2.74, 0.1], [1.14, 0.085], [-0.96, 0.085], [-2.94, 0.09]],
   nose: { halfWidth: [0.28, 0.82, 3.2], edge: [0.12, 1.22, 3.2], crown: [0.12, 0.015, 2], sill: [0.18, 0.55, 2.2], shoulder: [0.18, 1.04, 2.8] },
   tail: { halfWidth: [0.22, 0.86, 3.2], edge: [0.06, 1.28, 3], crown: [0.06, 0.004, 2], sill: [0.18, 0.56, 2.2], shoulder: [0.16, 1.1, 2.8] },
-  noseRake: { length: 0.34, y: [[0.5, 0.045], [0.62, 0], [1.18, 0], [1.26, 0.018], [1.34, 0.045]], plan: 0.038 },
-  tailRake: { length: 0.3, y: [[0.52, 0.055], [0.64, 0], [0.8, 0], [0.9, 0.018], [1.3, 0.022]], plan: 0.03 },
+  // Both bumpers stand out from the upright grille & tailgate
+  noseRake: { length: 0.34, y: [[0.5, 0.06], [0.58, 0.012], [0.64, 0], [0.785, 0], [0.808, 0.03], [0.83, 0.062], [1.1, 0.066], [1.18, 0.075], [1.24, 0.1], [1.3, 0.13]], plan: 0.055 },
+  tailRake: { length: 0.3, y: [[0.5, 0.07], [0.58, 0.01], [0.64, 0], [0.77, 0], [0.792, 0.035], [0.815, 0.095], [1.15, 0.095], [1.2, 0.085], [1.26, 0.075], [1.3, 0.085]], plan: 0.03 },
+  rows: { nose: { low: [0.62, 0.785, 0.808, 0.832, 0.94], up: [1.12, 1.18] }, tail: { low: [0.62, 0.77, 0.792, 0.816, 0.95], up: [1.17, 1.235] } },
   cabin: {
     cowl: 1.14,
     roofFront: 0.34,
@@ -315,25 +361,42 @@ BODY_SPECS.pickup = {
   },
   doors: [1.06, 0.1, -0.78],
   handles: [0.26, -0.58],
-  // Full-size pickup: a tall grille with two bars between C-clamp lamps; a separate bumper with fog lamps & tow hooks
+  // Full-size pickup: a tall framed grille with two bars between C-clamp lamps; a separate bumper with a slot, fog lamps
+  // & tow hooks
   front: {
-    lamp: { inner: [0.585, 0.995, 1.19], outer: [1.02, 1.01, 1.18], round: 0.02, drl: 'clamp', projectors: [0.42, 0.62] },
-    hood: 1.215,
-    grille: { outline: [[0, 0.81], [0.56, 0.81], [0.57, 1.2], [0, 1.2]], round: 0.03, mesh: 'honeycomb', frame: 0.03, bars: [0.94, 1.07] },
-    bumper: [0.55, 0.795], // separate bumper: bottom, top
-    fogs: [0.76, 0.665, 0.04, 0.032],
-    hooks: [0.52, 0.585],
-    lip: 0.56 // black air dam below the bumper
+    lamp: {
+      outline: [[0.605, 0.93], [0.95, 0.94], [0.97, 1.165], [0.605, 1.19]],
+      round: 0.02,
+      projectors: [[0.73, 1.105, 0.062, 0.03], [0.73, 1.015, 0.062, 0.03]],
+      drl: { inset: 0.013, half: 0.007, to: 0.75, clamp: true } // (a clamp: along the top as well)
+    },
+    hood: 1.208,
+    grilles: [
+      { outline: [[0, 0.848], [0.565, 0.848], [0.575, 1.0], [0.575, 1.182], [0, 1.182]], round: 0.03, depth: 0.05, frame: 0.024, bars: [[0.965, 0.021], [1.07, 0.021]] },
+      { outline: [[0, 0.572], [0.4, 0.572], [0.43, 0.64], [0, 0.64]], round: 0.015, depth: 0.05 }
+    ],
+    badge: [1.017, 0.062],
+    bumper: [0.55, 0.803], // separate bumper: bottom, top
+    fogs: [0.66, 0.68, 0.055, 0.04], // fog lamp pods: |x|, y, half-width, half-height
+    hooks: [0.52, 0.605],
+    valance: 0.56 // black air dam below the bumper
   },
-  // Tall lamps on the bed's corner posts either side of the tailgate; the plate in the step bumper
+  // Tall lamps on the bed's corner posts either side of the pressed tailgate; the plate in the step bumper
   rear: {
-    lamp: { inner: [0.815, 0.86, 1.24], outer: [0.95, 0.86, 1.24], round: 0.012, led: 'stack' },
-    lid: [0.795, 0.79], // tailgate half-width & bottom edge
-    handle: 1.225,
-    lettering: [1.04, 0.42, 0.045], // stamped name across the tailgate: y, half-width, half-height
-    bumper: [0.5, 0.785]
+    lamp: {
+      outline: [[0.8, 0.86], [0.94, 0.86], [0.95, 1.245], [0.8, 1.245]],
+      round: 0.014,
+      led: { inset: 0.016, half: 0.006 },
+      reverse: [0.7, 1.1, 0.985, 1.055]
+    },
+    lid: [0.782, 0.835], // tailgate half-width & bottom edge
+    panel: [0.64, 0.895, 1.14], // its pressed panel: half-width, bottom, top
+    handle: 1.195,
+    badges: [[-0.42, 1.01, 0.1, 0.017, 0]],
+    bumper: [0.5, 0.803],
+    pocket: { outline: [[0, 0.575], [0.2, 0.575], [0.235, 0.765], [0, 0.765]], round: 0.02, dark: true }
   },
-  plates: [0.672, 0.64],
+  plates: [0.722, 0.668],
   mirrorScale: [1.28, 1.32, 1.12],
   chrome: true,
   cladding: 0.55,
@@ -367,7 +430,8 @@ BODY_SPECS.van = {
   tumble: [[2.8, 0.1], [2.0, 0.06], [1.3, 0.015], [-3.08, 0.015]],
   nose: { halfWidth: [0.38, 0.74, 2.6], edge: [0.16, 0.95, 2.4], crown: [0.16, 0.01, 2], sill: [0.18, 0.4, 2], shoulder: [0.24, 0.62, 2.4] },
   tail: { halfWidth: [0.09, 0.93, 3.2], edge: [0.03, 1.2, 3], crown: [0.03, 0, 2], sill: [0.08, 0.5, 2], shoulder: [0.08, 0.9, 3] },
-  noseRake: { length: 0.55, y: [[0.32, 0.06], [0.45, 0], [0.7, 0], [0.85, 0.05], [1.0, 0.12]], plan: 0.09 },
+  noseRake: { length: 0.55, y: [[0.36, 0.08], [0.45, 0.012], [0.52, 0], [0.6, 0], [0.63, 0.018], [0.67, 0.035], [0.8, 0.06], [0.9, 0.1], [1.0, 0.16]], plan: 0.12 },
+  rows: { nose: { low: [0.44, 0.5, 0.55, 0.605], up: [0.665, 0.8] }, tail: { low: [0.56, 0.64, 0.72, 0.8], up: [1.0, 1.1] } },
   cabin: {
     cowl: 1.75,
     roofFront: 1.22,
@@ -392,30 +456,47 @@ BODY_SPECS.van = {
   },
   doors: [1.32, 0.42, 0.33, -0.97], // front door, sliding door
   handles: [0.55, 0.22],
-  // Delivery van: big rounded lamps running back along the fenders level with the grille's top, their running lights
-  // along the bottom; a three-slat grille, a black bumper with fog lamps
+  // Delivery van: big lamps sweeping up along the fenders, a tall grille with three bars, a black bumper with a slot &
+  // fog lamps
   front: {
-    lamp: { inner: [0.48, 0.79, 0.9], outer: [1.1, 0.81, 0.92], round: 0.04, drl: 'under', projectors: [0.3] },
-    hood: 0.93,
-    grille: { outline: [[0, 0.555], [0.4, 0.555], [0.435, 0.85], [0, 0.85]], round: 0.04, mesh: 'honeycomb', frame: 0.022, bars: [0.635, 0.712, 0.789] },
-    fogs: [0.72, 0.47, 0.06, 0.035]
+    lamp: {
+      outline: [[0.475, 0.685], [0.78, 0.7], [1.06, 0.79], [1.1, 0.93], [0.72, 0.878], [0.495, 0.815]],
+      round: 0.025,
+      projectors: [[0.65, 0.777, 0.044, 0.044]],
+      drl: { inset: 0.012, half: 0.004, to: 0.35 }
+    },
+    hood: 0.925,
+    grilles: [
+      { outline: [[0, 0.65], [0.405, 0.65], [0.44, 0.78], [0.39, 0.868], [0, 0.868]], round: 0.025, depth: 0.05, frame: 0.012, bars: [[0.695, 0.014], [0.76, 0.014], [0.825, 0.014]] },
+      { outline: [[0, 0.412], [0.46, 0.412], [0.49, 0.47], [0, 0.47]], round: 0.015, depth: 0.05, slats: 0.03 }
+    ],
+    badge: [0.76, 0.055],
+    fogs: [0.68, 0.5, 0.06, 0.035]
   },
   // Tall lamps on the rear corners (tail & stop, amber turn, white reverse) beside the barn doors
   rear: {
-    lamp: { inner: [0.84, 0.62, 1.18], outer: [1.0, 0.62, 1.18], round: 0.01, led: 'stack', turn: 'amber' },
-    lid: [0.8, 0.62] // barn doors' half-width & bottom edge (spec.barnDoors)
+    lamp: {
+      outline: [[0.84, 0.64], [1.0, 0.64], [1.0, 1.19], [0.84, 1.19]],
+      round: 0.012,
+      led: { inset: 0.014, half: 0.005 },
+      reverse: [0.8, 1.1, 0.64, 0.765],
+      amber: [0.8, 1.1, 0.775, 0.9]
+    },
+    lid: [0.8, 0.62], // barn doors' half-width & bottom edge (spec.barnDoors)
+    panel: [0.7, 0.93, 1.16],
+    pocket: { outline: [[0, 0.68], [0.18, 0.68], [0.2, 0.865], [0, 0.865]], round: 0.015 }
   },
-  plates: [0.47, 0.78],
+  plates: [0.555, 0.765],
   chrome: false,
   cladding: 0.56,
   mirrorScale: [1.3, 2.6, 1.1],
   sign: false,
   rails: false,
   rearWiper: false,
-  // Painted van details (optional fields): no light bar between the tail lamps, rear barn doors (half-width, top) and
-  // a curb-side (-x) sliding door (front z, rear z, top) running up the cargo side
-  tailStrip: false,
+  // Painted van details (optional fields): rear barn doors (half-width, top) with dark windows (their inner & outer edge,
+  // bottom, top) and a curb-side (-x) sliding door (front z, rear z, top) running up the cargo side
   barnDoors: [0.8, 2.34],
+  barnWindows: [0.1, 0.68, 1.46, 2.06],
   slidingDoor: [0.33, -0.97, 2.28],
   // A bulkhead closes the cab off from the cargo box
   interior: { seats: [0.62], bulkhead: 0.47 }
@@ -440,8 +521,9 @@ BODY_SPECS.minivan = {
   tumble: [[2.5, 0.12], [1.5, 0.1], [-1.5, 0.1], [-2.67, 0.12]],
   nose: { halfWidth: [0.36, 0.7, 2.7], edge: [0.16, 0.86, 2.5], crown: [0.16, 0.012, 2], sill: [0.18, 0.36, 2], shoulder: [0.24, 0.62, 2.5] },
   tail: { halfWidth: [0.26, 0.8, 2.8], edge: [0.07, 1.06, 3], crown: [0.07, 0.004, 2], sill: [0.16, 0.44, 2], shoulder: [0.2, 0.84, 2.6] },
-  noseRake: { length: 0.6, y: [[0.3, 0.08], [0.45, 0], [0.62, 0], [0.75, 0.04], [0.9, 0.11]], plan: 0.08 },
-  tailRake: { length: 0.42, y: [[0.38, 0.08], [0.52, 0], [0.7, 0], [0.85, 0.02], [1.1, 0.05]], plan: 0.05 },
+  noseRake: { length: 0.6, y: [[0.3, 0.1], [0.38, 0.04], [0.46, 0.008], [0.54, 0], [0.59, 0.006], [0.65, 0.028], [0.76, 0.052], [0.84, 0.09], [0.9, 0.14]], plan: 0.12 },
+  tailRake: { length: 0.42, y: [[0.38, 0.075], [0.46, 0.03], [0.54, 0.005], [0.6, 0], [0.66, 0], [0.685, 0.02], [0.71, 0.055], [0.85, 0.062], [1.0, 0.058], [1.08, 0.07], [1.13, 0.085]], plan: 0.08 },
+  rows: { nose: { low: [0.4, 0.46, 0.54, 0.585], up: [0.7, 0.79] }, tail: { low: [0.53, 0.658, 0.686, 0.712], up: [0.92, 1.0] } },
   cabin: {
     cowl: 1.55,
     roofFront: 0.42,
@@ -459,25 +541,43 @@ BODY_SPECS.minivan = {
   },
   doors: [1.05, 0.28, -0.98], // front door, sliding door
   handles: [0.42, 0.15],
-  // Minivan: rounded wraparound lamps with a level top & their running lights along the bottom, a rounded lower
-  // grille with slats, round fog lamps
+  // Minivan: swept lamps joined by a slim grille over a wide lower one, pockets with fog lamps
   front: {
-    lamp: { inner: [0.42, 0.75, 0.83], outer: [1.08, 0.765, 0.832], round: 0.035, drl: 'under', projectors: [0.36] },
-    hood: 0.84,
-    grille: { outline: [[0, 0.4], [0.4, 0.4], [0.47, 0.62], [0, 0.62]], round: 0.07, mesh: 'bars', frame: 0.014 },
-    fogs: [0.7, 0.47, 0.05, 0.035],
-    lip: 0.345 // black splitter below
+    lamp: {
+      outline: [[0.43, 0.712], [0.74, 0.7], [1.04, 0.757], [1.08, 0.835], [0.45, 0.785]],
+      round: 0.02,
+      projectors: [[0.57, 0.746, 0.034, 0.019], [0.675, 0.75, 0.034, 0.02]],
+      drl: { inset: 0.011, half: 0.0036, to: 0.35 }
+    },
+    hood: 0.848,
+    grilles: [
+      { outline: [[0, 0.697], [0.385, 0.71], [0.41, 0.775], [0, 0.798]], round: 0.015, depth: 0.03, slats: 0.024, frame: 0.008 },
+      { outline: [[0, 0.392], [0.54, 0.392], [0.6, 0.48], [0.49, 0.615], [0, 0.615]], round: 0.03, depth: 0.05, frame: 0.007, blackFrame: true }
+    ],
+    badge: [0.747, 0.045],
+    vents: { outline: [[0.69, 0.44], [0.8, 0.45], [0.845, 0.565], [0.745, 0.55]], round: 0.015, fog: [0.768, 0.5, 0.034, 0.012] },
+    valance: 0.382, // black splitter below
+    seam: 0.694
   },
-  // Level lamp bands round the D-pillars onto the liftgate, an emblem between them
+  // Lamps round the D-pillars onto the liftgate, an emblem between them
   rear: {
-    lamp: { inner: [0.4, 0.978, 1.046], outer: [1.15, 0.968, 1.062], round: 0.022, led: 'c' },
-    lid: [0.64, 0.72],
-    emblem: [1.01, 0.045, 0.032],
-    reflector: [0.78, 0.5, 0.012, 0.045],
-    crease: 0.6,
-    diffuser: 0.45
+    lamp: {
+      outline: [[0.47, 0.955], [0.76, 0.872], [1.08, 0.872], [1.11, 1.04], [0.47, 1.025]],
+      round: 0.02,
+      led: { inset: 0.02, half: 0.006 },
+      reverse: [0.6, 0.72, 0.87, 0.95]
+    },
+    lid: [0.66, 0.712],
+    pocket: { outline: [[0, 0.742], [0.2, 0.742], [0.24, 0.915], [0, 0.915]], round: 0.02 },
+    garnish: [0.3, 0.922, 0.942],
+    badge: [0.99, 0.038],
+    badges: [[-0.4, 0.805, 0.085, 0.013, 0]],
+    reflector: [0.72, 0.56, 0.07, 0.011],
+    diffuser: { outline: [[0, 0.35], [0.72, 0.35], [0.64, 0.52], [0, 0.52]], round: 0.03 },
+    seam: 0.7
   },
-  plates: [0.49, 0.84],
+  spoiler: 0.13,
+  plates: [0.505, 0.824],
   chrome: false,
   cladding: 0,
   sign: false,
@@ -496,6 +596,14 @@ function lampSummary(lamp, tipHalfWidth) {
 }
 
 for (const spec of Object.values(BODY_SPECS)) {
+  for (const lamp of [spec.front.lamp, spec.rear.lamp]) {
+    if (!lamp.outline) continue;
+    // the box round its outline
+    const us = lamp.outline.map((pt) => pt[0]);
+    const ys = lamp.outline.map((pt) => pt[1]);
+    lamp.inner = [Math.min(...us), Math.min(...ys), Math.max(...ys)];
+    lamp.outer = [Math.max(...us), lamp.inner[1], lamp.inner[2]];
+  }
   // Kept for code that places lamp flares & headlight spots: lamp centres (front, rear) on the faces
   spec.headlight = lampSummary(spec.front.lamp, spec.nose.halfWidth[1]);
   spec.taillight = lampSummary(spec.rear.lamp, spec.tail.halfWidth[1]);
@@ -662,6 +770,27 @@ function carLayout(spec) {
 const BODY_LOWER_ROUND = 2.8;
 const BODY_UPPER_ROUND = 3.2;
 
+// Where the section at z samples its two corners (fractions of their quarter turns, as in bodyHalfProfile): at the nose &
+// tail tips so that the points lie at the heights in spec.rows, in between going evenly from one to the other
+function sectionRows(spec, z) {
+  if (!spec._rows) {
+    const n1 = spec.lowerRound || BODY_LOWER_ROUND;
+    const n2 = spec.upperRound || BODY_UPPER_ROUND;
+    const at = ({ low, up }, tip) => {
+      const { yB, yS, yE } = bodyProfile(spec)(tip);
+      return {
+        low: [0, ...low.map((y) => (Math.acos(Math.pow((yS - y) / (yS - yB), n1 / 2)) * 2) / Math.PI), 1],
+        up: [...up.map((y) => (Math.asin(Math.pow((y - yS) / (yE - yS), n2 / 2)) * 2) / Math.PI), 1]
+      };
+    };
+    spec._rows = { nose: at(spec.rows.nose, spec.zFront), tail: at(spec.rows.tail, spec.zRear) };
+  }
+  const { nose, tail } = spec._rows;
+  const t = Math.min(1, Math.max(0, (z - spec.zRear - 0.6) / (spec.zFront - spec.zRear - 1.2)));
+  const between = (key) => tail[key].map((a, i) => lerp(a, nose[key][i], t));
+  return { low: between('low'), up: between('up') };
+}
+
 // Right half of a body cross-section: superelliptic lower corner (sill -> widest point), superelliptic upper corner
 // (widest point -> top edge) and a parabolic crown. Specs may sharpen the corners (lowerRound / upperRound) and sample
 // the upper corner more densely (upperSamples).
@@ -669,8 +798,9 @@ function bodyHalfProfile(s, detail, spec = {}) {
   const n1 = spec.lowerRound || BODY_LOWER_ROUND;
   const n2 = spec.upperRound || BODY_UPPER_ROUND;
   const right = [];
-  const low = detail ? [0, 0.32, 0.64, 1] : [0, 1];
-  const up = detail ? spec.upperSamples || [0.38, 0.72, 1] : [1];
+  const rows = detail && spec.rows ? sectionRows(spec, s.z) : null;
+  const low = rows ? rows.low : detail ? [0, 0.32, 0.64, 1] : [0, 1];
+  const up = rows ? rows.up : detail ? spec.upperSamples || [0.38, 0.72, 1] : [1];
   const top = detail ? [0.66, 0.33] : [0.5];
   for (const a of low) {
     const th = (a * Math.PI) / 2;
@@ -828,7 +958,7 @@ function buildBodyLoft(spec, detail = 1) {
   if (!rake) return new LoftGeometry(sections, { capStart: true, capEnd: true });
   const loft = new LoftGeometry(sections, { closed: false });
   const under = new LoftGeometry(sections.map((sec) => [sec[sec.length - 1], sec[0]]), { closed: false });
-  const cols = detail ? 4 : 1;
+  const cols = !detail ? 1 : spec.rows ? 10 : 4;
   const ring = sections[0].length;
   const row = cols + 1;
   const nRight = (ring - 1) / 2;
@@ -1145,6 +1275,30 @@ function buildRoofRails(spec) {
   return list;
 }
 
+// Roof spoiler over the backlight of SUVs & minivans: a wedge carrying the roof's line on past its rear edge
+function buildSpoiler(spec) {
+  const L = carLayout(spec);
+  const { roofRear, rail } = spec.cabin;
+  const halfWidth = rail[1] * 0.97;
+  const c = L.cabin(roofRear);
+  const front = L.cabin(roofRear + 0.12);
+  const sections = [-1, -0.9, -0.5, 0, 0.5, 0.9, 1].map((k) => {
+    const x = k * halfWidth;
+    const z = roofRear - spec.spoiler + x * x * 0.12;
+    const y0 = L.cabinTop(front, x);
+    const y1 = L.cabinTop(c, x) - 0.022;
+    return [
+      new THREE.Vector3(x, y0 + 0.003, roofRear + 0.12),
+      new THREE.Vector3(x, lerp(y0, y1, 0.55) + 0.014, roofRear),
+      new THREE.Vector3(x, y1, z + 0.008),
+      new THREE.Vector3(x, y1 - 0.007, z),
+      new THREE.Vector3(x, y1 - 0.036, z + 0.012),
+      new THREE.Vector3(x, y1 - 0.055, roofRear - 0.02)
+    ].reverse();
+  });
+  return [part(new LoftGeometry(sections, { capStart: true, capEnd: true }), CAR_PARTS.BODY)];
+}
+
 // NYC cab roof topper, as the Crown Victoria cabs carried it: a long sign along the roof on a rail, tapering towards its
 // rounded top, an ad on either side and the cab's medallion number lit on either end (taxiTopperTexture)
 const TOPPER = { length: 1.06, base: 0.12, top: 0.08, height: 0.33, lift: 0.05 };
@@ -1214,6 +1368,7 @@ function buildCarGeometry(spec, includeWheels = true) {
   }
   if (spec.rails) parts.push(...buildRoofRails(spec));
   if (spec.bedCover) parts.push(...buildBedCover(spec));
+  if (spec.spoiler) parts.push(...buildSpoiler(spec));
   if (spec.sign) parts.push(...buildTaxiSign(spec));
   return mergeGeometries(parts);
 }
@@ -2042,11 +2197,12 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   };
 
   // ---- Fascia lamps (masks shared by the fascia's colour and emissive) ----------------------------------------------
-  // A lamp (spec.front.lamp / spec.rear.lamp) is a quad in the unwrapped coordinate u: |x| across the face plus how far
-  // the surface lies behind the fascia's centreline (its tip line, straight over the lamp's heights, set back by the
-  // rake's plan-view rounding), so a lamp carries on round the corner along the fender or quarter panel. Returns the
-  // signed distance & footprint across its outline, where along it a point is (t: 0 inner .. 1 outer end) and across it
-  // (v: 0 bottom .. 1 top edge), and the distances to its four edges.
+  // A lamp (spec.front.lamp / spec.rear.lamp) is a polygon (lamp.outline), or on the taxi a quad (its inner & outer ends
+  // [u, bottom y, top y]), in the unwrapped coordinate u: |x| across the face plus how far the surface lies behind the
+  // fascia's centreline (its tip line, straight over the lamp's heights, set back by the rake's plan-view rounding), so a
+  // lamp carries on round the corner along the fender or quarter panel. Returns the signed distance & footprint across its
+  // outline, where along it a point is (t: 0 inner .. 1 outer end) and across it (v: 0 bottom .. 1 top edge), and for a
+  // polygon the outline again as seen `depth` metres behind the lens (behind(depth, parallax)).
   const lampFrame = (lamp, front) => {
     const [u0, b0, t0] = lamp.inner;
     const [u1, b1, t1] = lamp.outer;
@@ -2059,6 +2215,21 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const behind = (front ? tipZ.sub(p.z) : p.z.sub(tipZ)).sub(ax.mul(ax).mul(plan));
     const u = ax.add(max(behind, 0.0));
     const fu = fwX.add(fwZ);
+    const facing = smoothstep(0.8, 0.6, abs(n.y)); // not on the hood or the underside
+    if (lamp.outline) {
+      const planes = polygonPlanes(lamp.outline, lamp.outline.map(() => 0));
+      const at = (x, y) => polygonEdge(x, y, planes, lamp.round, fu, fwY);
+      return {
+        ...at(u, p.y), u, fu, facing,
+        t: clamp(u.sub(u0).div(u1 - u0), 0.0, 1.0),
+        v: clamp(p.y.sub(b0).div(t0 - b0), 0.0, 1.0),
+        behind: (depth, parallax) => {
+          const x = u.add(parallax.x.mul(depth)).toVar();
+          const y = p.y.add(parallax.y.mul(depth)).toVar();
+          return { ...at(x, y), x, y };
+        }
+      };
+    }
     // lamp.slant: the inner edge leans outwards by this much from the bottom to the top (a lamp narrowing upwards)
     const slant = lamp.slant || 0;
     const uIn = slant ? float(u0).add(clamp(p.y.sub(b0).div(t0 - b0), 0.0, 1.0).mul(slant)) : float(u0);
@@ -2072,100 +2243,130 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const du = max(dIn, dOut);
     const dv = max(dBot, dTop);
     return {
-      u, t, fu, dIn, dOut, dBot, dTop,
+      u, t, fu, facing,
       v: p.y.sub(bot).div(top.sub(bot)),
       d: smax(du, dv, lamp.round),
-      w: mix(fwY, fu, step(dv, du)),
-      facing: smoothstep(0.8, 0.6, abs(n.y)) // not on the hood or the underside
+      w: mix(fwY, fu, step(dv, du))
     };
   };
-  const LED_INSET = 0.0085;
-  const LAMP_DEPTH = 0.03; // of the projectors behind the lens
-  // Headlamp: a housing round a clear lens with projector buckets, the running-light signature (an LED line inside the
-  // top edge, turning down the inner end for 'hook' & 'clamp', the outer end for 'l'; 'clamp' also closes along the
-  // bottom of its inner part; 'under' runs along the bottom edge instead, 'none' has none) and the amber turn signal &
-  // side marker round the corner
-  const headLampMasks = (parallax) => {
+  const LAMP_DEPTH = 0.03; // of the reflectors behind the lens
+  // The taxi's headlamp: a housing round a clear lens over wide chrome reflector bowls, amber turn signals at its inner
+  // end & round the corner
+  const bowlLampMasks = (parallax) => {
     const lamp = spec.front.lamp;
     const L = lampFrame(lamp, true);
     const housing = cov(L.d, L.w).mul(L.facing);
     const lens = cov(L.d.add(0.005), L.w).mul(housing);
-    const ledW = lamp.drl === 'clamp' ? 0.0075 : 0.0055;
-    let drl = lamp.drl === 'none' ? float(0.0)
-      : lamp.drl === 'under' ? band(L.dBot.add(LED_INSET), ledW, fwY).mul(smoothstep(0.02, 0.06, L.t))
-      : band(L.dTop.add(LED_INSET), ledW, fwY).mul(smoothstep(0.02, 0.06, L.t));
-    if (lamp.drl === 'hook' || lamp.drl === 'clamp') drl = max(drl, band(L.dIn.add(LED_INSET), ledW, L.fu).mul(step(0.2, L.v)));
-    if (lamp.drl === 'clamp') drl = max(drl, band(L.dBot.add(LED_INSET), ledW, fwY).mul(step(L.t, 0.38)));
-    if (lamp.drl === 'l') drl = max(drl, band(L.dOut.add(0.035), ledW, L.fu).mul(step(0.25, L.v)));
     let bucket = float(0.0);
     let projLens = float(0.0);
     let radial = float(1.0);
-    let near = float(1.0); // to the nearest projector, in units of the lamp's height
+    let near = float(1.0); // to the nearest bulb, in units of the lamp's height
     const [u0, b0, t0] = lamp.inner;
     const [u1, b1, t1] = lamp.outer;
     const fr = L.fu.add(fwY).mul(0.5);
-    for (const tk of lamp.projectors) {
+    for (const tk of lamp.bowls) {
       const bk = lerp(b0, b1, tk);
       const hk = lerp(t0, t1, tk) - bk;
-      // projectors: a small lens in a bucket; reflector lamps (bowls): a wide chrome parabola round the bulb
-      const dist = length(vec2(L.u.add(parallax.x.mul(LAMP_DEPTH)).sub(lerp(u0, u1, tk)).mul(lamp.bowls ? 0.6 : 1.0), p.y.add(parallax.y.mul(LAMP_DEPTH)).sub(bk + hk * (lamp.bowls ? 0.5 : 0.42))));
-      const rk = lamp.bowls ? hk * 0.46 : Math.min(hk * 0.36, 0.034);
+      const dist = length(vec2(L.u.add(parallax.x.mul(LAMP_DEPTH)).sub(lerp(u0, u1, tk)).mul(0.6), p.y.add(parallax.y.mul(LAMP_DEPTH)).sub(bk + hk * 0.5)));
+      const rk = hk * 0.46;
       bucket = max(bucket, cov(dist.sub(rk), fr));
-      projLens = max(projLens, cov(dist.sub(rk * (lamp.bowls ? 0.8 : 0.6)), fr));
-      if (lamp.bowls) radial = min(radial, dist.div(rk));
+      projLens = max(projLens, cov(dist.sub(rk * 0.8), fr));
+      radial = min(radial, dist.div(rk));
       near = min(near, dist.div(hk));
     }
-    // amber at the outer end round the corner, or (turn: 'inner') at the inner end with a side marker round the corner
-    const turn = (lamp.turn === 'inner' ? max(smoothstep(0.2, 0.17, L.t), smoothstep(0.93, 0.95, L.t)) : smoothstep(0.86, 0.9, L.t)).mul(lens);
-    return { d: L.d, housing, lens, near, v: L.v, drl: drl.mul(lens).mul(float(1.0).sub(turn)), bucket: bucket.mul(lens), projLens: projLens.mul(lens), radial, turn };
+    const turn = max(smoothstep(0.2, 0.17, L.t), smoothstep(0.93, 0.95, L.t)).mul(lens);
+    return { d: L.d, housing, lens, near, v: L.v, drl: float(0.0), bucket: bucket.mul(lens), projLens: projLens.mul(lens), radial, turn };
   };
-  // Tail lamp: a red lens in a dark housing with its LED signature ('c': lines inside the top & bottom edges joined at
-  // the outer end, 'outline': a loop inside the outline, 'stack': bars across the tail section), the white reverse lamp
-  // (the inner end, or the bottom of a stack) and the turn signal (red, or amber in a stack with turn: 'amber')
-  const tailLampMasks = () => {
+  // A projector headlamp: under the clear lens a dark box LAMP_BOX deep with glass projectors in chrome bezels, stepped
+  // reflectors beside them, the running light along the bottom (lamp.drl: `inset` from the outline, `half` as wide, up to
+  // `to` of the lamp's height; clamp: along the top too) and an amber side marker at its outer end. `inside` is the
+  // colour of what is seen through the lens.
+  const LAMP_BOX = 0.055;
+  const projectorLampMasks = (parallax) => {
+    const lamp = spec.front.lamp;
+    const { drl: line, projectors } = lamp;
+    const L = lampFrame(lamp, true);
+    const housing = cov(L.d, L.w).mul(L.facing);
+    const lens = cov(L.d.add(0.004), L.w).mul(housing).toVar();
+    const back = L.behind(LAMP_BOX, parallax);
+    const mid = L.behind(0.022, parallax);
+    // The box: satin black, its back wall stepped into reflector ribs that catch the sky, its floor lit from above
+    const rib = mix(float(0.5), fract(back.y.mul(70.0)), fadeFine(fwY.mul(1.4)));
+    const wall = smoothstep(-0.002, 0.004, back.d);
+    const floor = wall.mul(step(back.y, p.y)).mul(smoothstep(0.0, 0.012, p.y.sub(back.y)));
+    const chromed = mix(float(1.0), float(0.25), isBlackout);
+    const inside = mix(mix(color(0x0b0d10), color(0x59626b), rib.mul(rib).mul(chromed)), mix(color(0x08090b), color(0x3a4047), floor), wall).toVar();
+    let glassMask = float(0.0);
+    let near = float(1.0);
+    const fr = L.fu.add(fwY).mul(0.5);
+    for (const [px, py, hw, hh] of projectors) {
+      const q = vec2(mid.x.sub(px).div(hw), mid.y.sub(py).div(hh)).toVar();
+      const q2 = q.mul(q);
+      const dist = (hw === hh ? length(q) : sqrt(length(q2))).toVar(); // (a rounded box)
+      const w = fr.div(hh);
+      // in a dark bezel with a bright lip a lens: dark, the sky mirrored across its top, a gleam of the reflector below
+      const rim = cov(abs(dist.sub(1.12)).sub(0.07), w).mul(smoothstep(-1.2, 0.9, q.y)).mul(chromed);
+      const ball = cov(dist.sub(1.0), w);
+      const sky = smoothstep(0.1, 0.9, q.y.add(q.x.mul(0.15)));
+      const gleam = smoothstep(-0.2, -0.75, q.y).mul(0.35);
+      inside.assign(mix(inside, color(0x101317), cov(dist.sub(1.3), w)));
+      inside.assign(mix(inside, color(0xaab4bd), rim));
+      inside.assign(mix(inside, mix(color(0x0e1319), color(0x8fa3b5), max(sky.mul(0.8), gleam)), ball));
+      glassMask = max(glassMask, ball);
+      near = min(near, dist.mul(0.5));
+    }
+    const yMid = lerp(lamp.inner[1], lamp.inner[2], line.to);
+    const guide = band(mid.d.add(line.inset), line.half, mid.w);
+    const low = line.clamp ? one.sub(smoothstep(0.55, 0.6, L.t).mul(step(mid.y, yMid))).mul(smoothstep(0.72, 0.68, L.t)) : cov(mid.y.sub(yMid), fwY).mul(smoothstep(0.97, 0.93, L.t));
+    const drl = guide.mul(low).mul(lens);
+    inside.assign(mix(inside, color(0xf2f6fa), drl));
+    const turn = smoothstep(0.86, 0.89, L.t).mul(lens).mul(wall.mul(0.5).oneMinus());
+    inside.assign(mix(inside, mix(color(0x8a3f08), color(0xe08a2a), rib), turn));
+    return { d: L.d, housing, lens, near, t: L.t, v: L.v, drl, projLens: glassMask.mul(lens), turn, inside };
+  };
+  const headLampMasks = spec.front.lamp.outline ? projectorLampMasks : bowlLampMasks;
+  // The taxi's tail lamp: a red lens stepped into horizontal optics (each step's lower edge catches the light) over an
+  // amber turn signal along the bottom; the reverse lamps are elsewhere (rear.reverse)
+  const ribbedLampMasks = () => {
     const lamp = spec.rear.lamp;
     const L = lampFrame(lamp, false);
     const housing = cov(L.d, L.w).mul(L.facing);
     const lens = cov(L.d.add(0.004), L.w).mul(housing);
-    let led;
-    let reverse;
-    let turn;
-    let ribs = float(0.0);
-    if (lamp.led === 'stack') {
-      reverse = smoothstep(0.235, 0.215, L.v);
-      turn = smoothstep(0.215, 0.235, L.v).mul(smoothstep(0.47, 0.45, L.v));
-      const h = (lamp.inner[2] - lamp.inner[1]);
-      led = float(0.0);
-      for (const vk of [0.58, 0.7, 0.82]) led = max(led, band(L.v.sub(vk).mul(h), 0.006, fwY));
-    } else if (lamp.led === 'ribs') {
-      // bulb lamps: the red lens stepped into horizontal optics (each step's lower edge catches the light) over an
-      // amber turn signal along the bottom; the reverse lamps are elsewhere (rear.reverse)
-      const h = (lamp.inner[2] - lamp.inner[1] + lamp.outer[2] - lamp.outer[1]) / 2;
-      // (the amber section sits inside a red border, and stops short of the corner)
-      reverse = float(0.0);
-      turn = smoothstep(0.21, 0.19, L.v).mul(smoothstep(0.025, 0.045, L.v)).mul(smoothstep(0.02, 0.04, L.t)).mul(smoothstep(0.8, 0.77, L.t));
-      led = float(0.0);
-      const optic = fract(L.v.sub(0.22).mul(3.5 / 0.78)); // three and a half steps, ~5 cm each
-      ribs = mix(float(0.5), smoothstep(0.1, 0.95, optic), fadeMed(fwY.mul(h * 10.0))).mul(smoothstep(0.2, 0.24, L.v));
-    } else {
-      reverse = smoothstep(0.13, 0.11, L.t);
-      turn = smoothstep(0.11, 0.13, L.t).mul(smoothstep(0.36, 0.34, L.t)).mul(step(L.v, 0.5));
-      if (lamp.led === 'outline') {
-        led = band(L.d.add(LED_INSET), 0.0045, L.w);
-      } else {
-        led = max(max(band(L.dTop.add(LED_INSET), 0.0042, fwY), band(L.dBot.add(LED_INSET), 0.0042, fwY)), band(L.dOut.add(LED_INSET), 0.0045, L.fu));
-      }
-    }
-    const amber = lamp.turn === 'amber' ? turn : float(0.0);
-    return {
-      d: L.d, housing, lens, v: L.v, t: L.t, u: L.u, fu: L.fu, facing: L.facing,
-      led: led.mul(lens).mul(float(1.0).sub(max(reverse, amber))),
-      reverse: reverse.mul(lens),
-      turn: turn.mul(lens),
-      amber: amber.mul(lens),
-      ribs
-    };
+    const h = (lamp.inner[2] - lamp.inner[1] + lamp.outer[2] - lamp.outer[1]) / 2;
+    // (the amber section sits inside a red border, and stops short of the corner)
+    const amber = smoothstep(0.21, 0.19, L.v).mul(smoothstep(0.025, 0.045, L.v)).mul(smoothstep(0.02, 0.04, L.t)).mul(smoothstep(0.8, 0.77, L.t)).mul(lens);
+    const optic = fract(L.v.sub(0.22).mul(3.5 / 0.78)); // three and a half steps, ~5 cm each
+    const ribs = mix(float(0.5), smoothstep(0.1, 0.95, optic), fadeMed(fwY.mul(h * 10.0))).mul(smoothstep(0.2, 0.24, L.v));
+    return { ...L, housing, lens, led: float(0.0), reverse: float(0.0), turn: amber, amber, ribs };
   };
+  // An LED tail lamp: under the ruby lens a box with a light guide running round it (lamp.led: `inset` from the outline,
+  // `half` as wide) over fine vertical optics; a clear section for the reverse lamp and maybe an amber one ([u from, to,
+  // y from, to]), otherwise the red optics inside the loop flash as the turn signal
+  const ledLampMasks = (parallax) => {
+    const lamp = spec.rear.lamp;
+    const L = lampFrame(lamp, false);
+    const housing = cov(L.d, L.w).mul(L.facing);
+    const lens = cov(L.d.add(0.004), L.w).mul(housing).toVar();
+    const back = L.behind(0.03, parallax);
+    const mid = L.behind(0.012, parallax);
+    const section = (r) => (r ? cov(max(max(float(r[0]).sub(mid.x), mid.x.sub(r[1])), max(float(r[2]).sub(mid.y), mid.y.sub(r[3]))), max(L.fu, fwY)).mul(lens) : float(0.0));
+    const reverse = section(lamp.reverse).toVar();
+    const amber = section(lamp.amber).toVar();
+    const clear = max(reverse, amber);
+    const led = band(mid.d.add(lamp.led.inset), lamp.led.half, mid.w).mul(lens).mul(one.sub(clear)).toVar();
+    const optics = mix(float(0.5), wave(back.x.mul(85.0)), fadeFine(L.fu.mul(1.5)));
+    const wall = smoothstep(-0.002, 0.005, back.d);
+    const floor = wall.mul(step(back.y, p.y));
+    const within = smoothstep(-lamp.led.inset - 0.004, -lamp.led.inset - 0.014, mid.d);
+    const inside = mix(mix(color(0x4a060c), color(0x9c0d18), optics.mul(within)), mix(color(0x2a0407), color(0x8a0c14), floor), wall).toVar();
+    inside.assign(mix(inside, color(0xb8202b), led));
+    const clearOptics = mix(float(0.75), wave(back.y.mul(60.0)).mul(0.5).add(0.5), fadeFine(fwY));
+    inside.assign(mix(inside, color(0xc9d0d6).mul(clearOptics), reverse));
+    inside.assign(mix(inside, color(0xc8620e).mul(clearOptics), amber));
+    const turn = lamp.amber ? amber : within.mul(lens).mul(one.sub(clear)).mul(0.35); // (a large area: dimmer than an amber section)
+    return { ...L, housing, lens, led, reverse, turn, amber, ribs: optics, inside };
+  };
+  const tailLampMasks = spec.rear.lamp.outline ? ledLampMasks : ribbedLampMasks;
   // Reverse lamps on the trunk lid either side of the plate (rear.reverse: the right one's outline): their outline's
   // distance & footprint
   const lidReverse = () => outline(spec.rear.reverse, 0.006);
@@ -2192,7 +2393,10 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const inEnd = cov(abs(p.x).sub(ew / 2), fwX).mul(cov(abs(p.y.sub(ec)).sub(eh / 2), fwY)).mul(end);
     return { y0, panel: max(inSide, inEnd), end: inEnd, col: texture(taxiTopperTexture(), mix(endUV, sideUV, step(end, side))).bias(cityUniforms.uMipBias).rgb };
   })() : null;
-  const chmslMask = (rearGlass) => spec.barnDoors
+  // The high brake light: over the barn doors, along the backlight (its foot on the taxi), or in the spoiler's edge
+  const spoilerLight = () => rrect(vec2(p.x, p.y.sub(rr.y + cab.roofEdge + cab.roofCrown - 0.042)), vec2(0.19, 0.011), 0.005, fwXY)
+    .mul(smoothstep(-0.15, -0.45, n.z));
+  const chmslMask = (rearGlass) => spec.spoiler ? float(0.0) : spec.barnDoors
     ? rrect(vec2(p.x, p.y.sub(spec.barnDoors[1] + 0.055)), vec2(0.16, 0.015), 0.005, fwXY)
         .mul(smoothstep(-0.15, -0.45, n.z))
         .mul(smoothstep(rearZone + 0.05, rearZone - 0.05, p.z))
@@ -2231,13 +2435,86 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const margins = points.map(([x0], i) => (x0 === 0 && points[(i + 1) % points.length][0] === 0 ? -10 : 0));
     return polygonEdge(ax, p.y, polygonPlanes(points, margins), round, fwX, fwY);
   };
+  // (the taxi's grille & intake)
   const honeycomb = () => {
     const wave = smoothstep(-0.1, 0.35, sin(p.x.add(p.y).mul(110.0)).mul(sin(p.x.sub(p.y).mul(110.0))));
     return mix(float(0.68), wave.mul(0.38).add(0.52), fadeFine(max(fwX, fwY)));
   };
   const slats = (freq) => mix(float(0.72), smoothstep(0.3, 0.6, fract(p.y.mul(freq))).mul(0.4).add(0.5), fadeFine(fwY));
+  // An opening `depth` deep with a grille in its mouth: the walls, floor & darkness behind it move against its outline
+  // with the view ray (parallax: how far a point 1 m behind the surface is displaced). Its grille is horizontal slats
+  // (G.slats: their spacing) or a honeycomb; a frame runs round it and bars across it ([y, half-height])
+  const HEX = [0.034, 0.02]; // a cell's width & half its row spacing
+  const opening = (on, G, facing, parallax) => {
+    const margins = G.outline.map(([x0], i) => (x0 === 0 && G.outline[(i + 1) % G.outline.length][0] === 0 ? -10 : 0));
+    const planes = polygonPlanes(G.outline, margins);
+    const e = polygonEdge(ax, p.y, planes, G.round, fwX, fwY);
+    const inside = cov(e.d, e.w).mul(facing).toVar();
+    const by = p.y.add(parallax.y.mul(G.depth)).toVar();
+    const back = polygonEdge(ax.add(parallax.x.mul(G.depth)), by, planes, G.round, fwX, fwY);
+    const wall = smoothstep(-0.004, 0.004, back.d);
+    // looking down, the wall in sight below the back is the floor, which the sky lights
+    const col = mix(color(0x030405), mix(color(0x090a0c), color(0x2a2d31), step(by, p.y)), wall).toVar();
+    const gy = p.y.add(parallax.y.mul(0.008));
+    let solid;
+    let round; // -1 .. 1 across a slat, to shade it as a rod
+    if (G.slats) {
+      const k = fract(gy.sub(G.outline[0][1]).div(G.slats));
+      const w = clamp(fwY.div(G.slats), 0.001, 1.0);
+      solid = band(k.sub(0.5), 0.27, w);
+      round = clamp(k.sub(0.5).div(0.27), -1.0, 1.0);
+    } else {
+      const cell = vec2(p.x.div(HEX[0]), gy.div(HEX[1]));
+      const a = fract(cell).sub(0.5);
+      const b = fract(cell.add(0.5)).sub(0.5);
+      const g = select(dot(a, a).lessThan(dot(b, b)), a, b).toVar();
+      const w = clamp(fwFace.div(HEX[1]), 0.02, 1.0);
+      const hole = cov(max(abs(g.x).add(abs(g.y).mul(0.55)), abs(g.y).mul(1.15)).sub(0.36), w);
+      solid = mix(one.sub(hole), float(0.45), smoothstep(0.3, 0.8, w));
+      round = clamp(g.y.mul(-3.0), -1.0, 1.0);
+    }
+    const crisp = fadeFine(fwY);
+    const slat = mix(color(0x15171a), color(0x33373c), round.mul(0.5).add(0.5).mul(crisp));
+    col.assign(mix(col, slat, solid));
+    // the opening's upper lip shades it
+    col.mulAssign(mix(float(0.45), one, smoothstep(0.0, -0.035, e.d)));
+    lay(on, inside, col, [mix(float(0.75), float(0.32), solid), solid.mul(COAT)]);
+    if (G.slats) on.slope.y.assign(mix(on.slope.y, round.mul(-0.55).mul(solid).mul(crisp), inside));
+    for (const [yb, half] of G.bars || []) bar(on, p.y.sub(yb), half, inside, trimColor(), trimFinish());
+    if (G.frame) {
+      const rim = max(cov(e.d.sub(G.frame), e.w).mul(facing).sub(inside), 0.0);
+      lay(on, rim, G.blackFrame ? color(0x111316) : trimColor(), G.blackFrame ? FINISH.gloss : trimFinish());
+      on.height.addAssign(smoothstep(G.frame, 0.0, abs(e.d.sub(G.frame * 0.5)).mul(2.0)).mul(facing).mul(fadeRelief(G.frame)).mul(G.frame * 0.3));
+    }
+    return inside;
+  };
+  // A bar with a rounded section, `d` off its middle line (its slope is analytic: too thin for screen derivatives)
+  const bar = (on, d, half, mask, col, finish) => {
+    const m = band(d, half, fwY).mul(mask).toVar();
+    lay(on, m, col, finish);
+    on.slope.y.assign(mix(on.slope.y, clamp(d.div(half), -1.0, 1.0).mul(-0.6).mul(min(float(half * 2).div(max(fwY, 1e-5)), 1.0)), m));
+  };
+  // A round badge: a chrome ring & a made-up mark (two bars that taper outwards) on black
+  const roundBadge = (on, [y, r], facing) => {
+    const q = vec2(p.x, p.y.sub(y)).div(r).toVar();
+    const w = fwX.add(fwY).mul(0.5).div(r);
+    const dist = length(q).toVar();
+    const disc = cov(dist.sub(1.0), w).mul(facing);
+    const mark = max(cov(dist.sub(0.8), w).oneMinus(), cov(abs(abs(q.y).sub(0.22)).sub(float(0.16).sub(abs(q.x).mul(0.13))), w).mul(cov(dist.sub(0.72), w)));
+    lay(on, disc, mix(color(0x15171a), chrome(), mark), [mix(float(FINISH.gloss[0]), float(FINISH.chrome[0]), mark), mark]);
+    // (the ring is domed)
+    on.slope.y.assign(mix(on.slope.y, q.y.mul(-0.35), disc));
+    on.slope.x.assign(mix(on.slope.x, q.x.mul(-0.35), disc));
+  };
+  // Where the bumper cover meets the fender or quarter panel: a gap from the lamp back to the wheel arch
+  // (behind, it also runs across the tail under the lid)
+  const bumperSeam = (on, y, frame, across = float(0.0)) => {
+    const line = band(p.y.sub(y), 0.0025, fwY).mul(max(isSide.mul(smoothstep(0.75, 0.9, frame.t)), across)).mul(one.sub(frame.housing)).mul(step(archR + 0.03, wheelDist));
+    shade(on, line.mul(0.6));
+  };
+  const plateHalf = spec.sign ? 0.057 : 0.076; // (US plates are 12 x 6 inches)
   const plateOn = (on, plateCol, y, recessed, facing) => {
-    const edge = rrectEdge(vec2(p.x, p.y.sub(y)), vec2(0.155, 0.057), 0.008, fwXY);
+    const edge = rrectEdge(vec2(p.x, p.y.sub(y)), vec2(0.155, plateHalf), 0.008, fwXY);
     lay(on, cov(edge.d.sub(recessed ? 0.02 : 0.012), edge.w).mul(facing), color(0x1e2227));
     lay(on, cov(edge.d, edge.w).mul(facing), plateCol, FINISH.plate);
   };
@@ -2260,7 +2537,8 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       sink(on, abs(p.y.sub((bb + bt) / 2)).sub((bt - bb) / 2), -0.016, 0.07, corner);
       bCol.assign(bCol.mul(one.sub(band(p.y.sub(bt), 0.004, fwY).mul(corner).mul(0.55))));
     }
-    // Lower intake (between the fog pods) and the skid plate below it
+    if (F.valance) lay(on, cov(p.y.sub(F.valance), fwY).mul(smoothstep(0.85, 0.6, n.y)), color(0x121418));
+    // (the taxi's) lower intake
     if (F.intake) {
       const e = outline(F.intake.outline, F.intake.round);
       lay(on, cov(e.d, e.w).mul(face), color(0x0f1216).mul(slats(34.0)));
@@ -2270,39 +2548,37 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const e = outline(F.skid, 0.02);
       lay(on, cov(e.d, e.w).mul(face), color(0x8e959c), FINISH.satin);
     }
-    // The grille: an outline filled with mesh or slats, a frame round it, bars across, a badge
-    {
+    // The taxi's grille: an outline filled with mesh, a frame round it, an oval badge: a chrome ring round a dark field
+    if (F.grille) {
       const G = F.grille;
       const e = outline(G.outline, G.round);
       const inside = cov(e.d, e.w).mul(face);
-      const fill = G.mesh === 'bars' ? slats(26.0) : honeycomb();
-      lay(on, inside, color(0x0e1114).mul(fill), [0.4, 0.0]);
+      lay(on, inside, color(0x0e1114).mul(honeycomb()), [0.4, 0.0]);
       sink(on, e.d, 0.025, 0.022, face);
-      if (G.frame) {
-        lay(on, max(cov(e.d.sub(G.frame), e.w).mul(face).sub(inside), 0.0), G.blackFrame ? color(0x111316) : trim, G.blackFrame ? FINISH.gloss : trimmed);
-        // its bright section is round
-        on.height.addAssign(smoothstep(G.frame, 0.0, abs(e.d.sub(G.frame * 0.5)).mul(2.0)).mul(face).mul(fadeRelief(G.frame)).mul(G.frame * 0.3));
-      }
-      if (G.bars) {
-        let bars = float(0.0);
-        for (const yb of G.bars) bars = max(bars, band(p.y.sub(yb), 0.016, fwY));
-        lay(on, bars.mul(inside), trim, trimmed);
-        for (const yb of G.bars) on.height.addAssign(smoothstep(0.02, 0.0, abs(p.y.sub(yb))).mul(inside).mul(fadeRelief(0.03)).mul(0.012));
-      }
+      lay(on, max(cov(e.d.sub(G.frame), e.w).mul(face).sub(inside), 0.0), color(0x111316), FINISH.gloss);
+      // its bright section is round
+      on.height.addAssign(smoothstep(G.frame, 0.0, abs(e.d.sub(G.frame * 0.5)).mul(2.0)).mul(face).mul(fadeRelief(G.frame)).mul(G.frame * 0.3));
       const top = G.outline[G.outline.length - 1][1];
       const bottom = G.outline[0][1];
-      const badgeY = G.bars ? (G.bars[0] + G.bars[1]) / 2 : top - (top - bottom) * 0.28;
-      if (G.emblem) {
-        // an oval: a chrome ring round a dark field
-        const [ew, eh] = G.emblem;
-        const r = length(vec2(p.x.div(ew), p.y.sub(badgeY).div(eh)));
-        const rw = fwX.div(ew).add(fwY.div(eh)).mul(0.5);
-        lay(on, cov(r.sub(1.0), rw).mul(inside), chrome(), FINISH.chrome);
-        lay(on, cov(r.sub(0.78), rw).mul(inside), color(0x1a1d21), FINISH.gloss);
-      } else {
-        const badge = rrect(vec2(p.x, p.y.sub(badgeY)), vec2(0.034, 0.016), 0.012, fwXY).mul(inside);
-        lay(on, badge, chrome(), FINISH.chrome);
-      }
+      const [ew, eh] = G.emblem;
+      const r = length(vec2(p.x.div(ew), p.y.sub(top - (top - bottom) * 0.28).div(eh)));
+      const rw = fwX.div(ew).add(fwY.div(eh)).mul(0.5);
+      lay(on, cov(r.sub(1.0), rw).mul(inside), chrome(), FINISH.chrome);
+      lay(on, cov(r.sub(0.78), rw).mul(inside), color(0x1a1d21), FINISH.gloss);
+    }
+    for (const G of F.grilles || []) opening(on, G, face, parallax);
+    if (F.badge) roundBadge(on, F.badge, face);
+    // Black pockets at the bumper's corners, each with a bar of fog LEDs
+    if (F.vents) {
+      const e = outline(F.vents.outline, F.vents.round);
+      const inside = cov(e.d, e.w).mul(face);
+      lay(on, inside, mix(color(0x0a0b0d), color(0x1b1e22), smoothstep(-0.03, 0.0, e.d)), [0.35, COAT]);
+      sink(on, e.d, 0.012, 0.018, face);
+      const [fx, fy, fw, fh] = F.vents.fog;
+      const lampD = rrectEdge(vec2(ax.sub(fx), p.y.sub(fy)), vec2(fw, fh), fh * 0.9, fwXY);
+      lay(on, cov(lampD.d.sub(0.004), lampD.w).mul(inside), color(0x4a5057), FINISH.satin);
+      const cells = mix(float(0.7), wave(ax.sub(fx).mul(1.5 / fw)).mul(0.6).add(0.4), fadeFine(fwX));
+      lay(on, cov(lampD.d, lampD.w).mul(inside), color(0xc3ccd4).mul(cells), FINISH.gloss);
     }
     // Fog lamp pods, tow hooks, the black lip below
     if (F.fogs) {
@@ -2317,47 +2593,42 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const [hx, hy] = F.hooks;
       lay(on, rrect(vec2(ax.sub(hx), p.y.sub(hy)), vec2(0.03, 0.024), 0.01, fwXY).mul(face), color(0xa8161c));
     }
-    if (F.lip) lay(on, cov(p.y.sub(F.lip), fwY).mul(smoothstep(0.85, 0.6, n.y)), color(0x121418));
     // A crease along the top of the bumper
     if (F.crease) {
       bCol.assign(bCol.mul(one.add(band(p.y.sub(F.crease - 0.006), 0.003, fwY).mul(0.12)).sub(band(p.y.sub(F.crease), 0.004, fwY).mul(0.22)).mul(face).add(one.sub(face))));
     }
     // Headlamps
     const H = headLampMasks(parallax);
-    const { housing, lens, v, drl, bucket, projLens, radial, turn } = H;
-    // Behind the clear lens, silver reflectors catching the sky (darker towards the bottom), or a smoked housing on
-    // blacked-out trims; each projector sits in a chrome bezel round a dark bucket, each reflector bowl is bright
-    // chrome round its bulb's cap, dimming in rings out to its rim
-    const interior = mix(mix(color(0x5c6670), color(0xc9d1d9), v), mix(color(0x0e1115), color(0x2c333b), v.mul(v)), isBlackout);
-    let lampCol;
-    if (spec.front.lamp.bowls) {
-      // the bowls brighten towards their bulbs, each capped by a small grey shield
+    const { housing, lens, v, bucket, projLens, radial, turn } = H;
+    lay(on, housing, color(0x121519), FINISH.gloss);
+    if (H.inside) {
+      lay(on, lens, H.inside, [0.08, COAT]);
+      if (F.seam) bumperSeam(on, F.seam, H);
+    } else {
+      // Behind the clear lens, silver reflectors catching the sky (darker towards the bottom), with bowls that brighten
+      // towards their bulbs, each capped by a small grey shield
+      const interior = mix(mix(color(0x5c6670), color(0xc9d1d9), v), mix(color(0x0e1115), color(0x2c333b), v.mul(v)), isBlackout);
       const bowl = mix(color(0xf2f6fa), interior, smoothstep(0.0, 1.1, radial));
       const cap = smoothstep(0.16, 0.12, radial).mul(0.6);
-      lampCol = mix(mix(interior, bowl, bucket), color(0xa8b0b8), cap.mul(bucket));
-    } else {
-      const bezel = mix(color(0x9aa4ae), color(0x14171b), smoothstep(0.55, 0.85, bucket));
-      lampCol = mix(mix(mix(interior, bezel, min(bucket.mul(1.6), 1.0)), color(0xeef4ff), projLens), color(0xffffff), drl);
+      const lampCol = mix(mix(interior, bowl, bucket), color(0xa8b0b8), cap.mul(bucket));
+      // the clear lens over the reflectors: they share a pixel, which mirrors the street as both
+      lay(on, lens, mix(lampCol, color(0xc4782a), turn), [0.12, one.sub(max(turn, projLens)).mul(0.5).add(COAT)]);
     }
-    lay(on, housing, color(0x121519), FINISH.gloss);
-    // the clear lens over the reflectors: they share a pixel, which mirrors the street as both
-    lay(on, lens, mix(lampCol, color(0xc4782a), turn), [0.12, one.sub(max(turn, projLens)).mul(0.5).add(COAT)]);
     sink(on, H.d, -0.012, 0.03, housing);
     plateOn(on, plateCol, plateF, false, face);
     return H;
   };
 
-  const fasciaRear = (on, plateCol, badgeInk) => {
+  const fasciaRear = (on, plateCol, badgeInk, parallax) => {
     const bCol = on.color;
     const R = spec.rear;
     const back = smoothstep(0.12, 0.38, n.z.negate()).mul(smoothstep(0.85, 0.6, n.y));
     const [lidW, lidBottom] = R.lid;
-    const TL = tailLampMasks();
+    const TL = tailLampMasks(parallax);
     const lidRev = R.reverse ? lidReverse() : null;
     // Shut lines: barn doors, or the trunk lid / liftgate / tailgate outline
-    const pocket = rrectEdge(vec2(p.x, p.y.sub(plateR + 0.01)), vec2(0.24, 0.105), 0.03, fwXY);
-    const hasPocket = !R.bumper && !R.applique;
-    const platePocket = hasPocket ? cov(pocket.d, pocket.w).mul(back) : float(0.0);
+    const pocket = R.pocket ? outline(R.pocket.outline, R.pocket.round) : null;
+    const platePocket = pocket ? cov(pocket.d, pocket.w).mul(back) : float(0.0);
     if (spec.barnDoors) {
       const barnSide = ax.sub(lidW);
       const barnBottom = float(trunkBot).sub(p.y);
@@ -2368,11 +2639,16 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     } else {
       const side = ax.sub(lidW);
       const bottom = float(lidBottom).sub(p.y);
-      const seam = band(max(side, bottom), 0.003, maxEdgeW(bottom, side, fwY, fwX)).mul(back).mul(one.sub(platePocket));
+      const seam = band(max(side, bottom), 0.003, maxEdgeW(bottom, side, fwY, fwX)).mul(back).mul(one.sub(platePocket)).mul(step(p.y, bd.y));
       bCol.assign(bCol.mul(one.sub(seam.mul(0.56))));
     }
-    // The plate's pocket on a trunk lid or liftgate
-    if (hasPocket) sink(on, pocket.d, 0.02, 0.03, back);
+    // A pressed panel across a tailgate or the barn doors
+    if (R.panel) {
+      const [hw, y0, y1] = R.panel;
+      const e = rrectEdge(vec2(p.x, p.y.sub((y0 + y1) / 2)), vec2(hw, (y1 - y0) / 2), 0.05, fwXY);
+      sink(on, e.d, 0.01, 0.03, back);
+    }
+    if (R.seam) bumperSeam(on, R.seam, TL, back.mul(one.sub(platePocket)));
     // A crease across the bumper: shadow under a highlight
     if (R.crease) {
       for (const yc of [].concat(R.crease)) {
@@ -2407,6 +2683,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       lay(on, cov(e.d.sub(0.004), e.w).mul(back), chrome(), FINISH.chrome);
       lay(on, cov(e.d, e.w).mul(back), lensCol, [0.12, 0.4]);
     }
+    if (R.garnish) {
+      const [gw, g0, g1] = R.garnish;
+      bar(on, p.y.sub((g0 + g1) / 2), (g1 - g0) / 2, cov(ax.sub(gw), fwX).mul(back), trimColor(), trimFinish());
+    }
+    if (R.badge) roundBadge(on, R.badge, back);
     // Centre emblem: a chrome oval ring round a dark field; chrome lettering on the lid
     if (R.emblem) {
       const [ey, ew, eh] = R.emblem;
@@ -2428,17 +2709,8 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       lay(on, cov(d.sub(br), fw).mul(back), chrome(), FINISH.chrome);
       lay(on, cov(d.sub(br - 0.004), fw).mul(back), dome, FINISH.gloss);
     }
-    // Tailgate: handle, stamped name; the step bumper below with its rubber step & the plate
+    // Tailgate: handle; the step bumper below with its rubber step & the plate
     if (R.handle) lay(on, rrect(vec2(p.x, p.y.sub(R.handle)), vec2(0.09, 0.017), 0.006, fwXY).mul(back), color(0x14171b));
-    if (R.lettering) {
-      const [ly, lw, lh] = R.lettering;
-      // block letters with their counters, pressed into the panel: shadowed along their tops, lit along their bottoms
-      const cell = abs(fract(p.x.div(lw / 3.5).add(0.5)).sub(0.5));
-      const glyph = smoothstep(0.4, 0.36, cell).mul(float(1.0).sub(smoothstep(0.1, 0.14, cell).mul(0.0).add(smoothstep(0.14, 0.1, cell)).mul(band(p.y.sub(ly), lh * 0.4, fwY))));
-      const letters = band(p.y.sub(ly), lh, fwY).mul(band(p.x, lw, fwX)).mul(mix(float(0.5), glyph, fadeFine(fwX))).mul(back);
-      const relief = band(p.y.sub(ly + lh), 0.004, fwY).mul(band(p.x, lw, fwX)).mul(back);
-      bCol.assign(bCol.mul(one.sub(letters.mul(0.07)).sub(relief.mul(0.16))));
-    }
     if (R.bumper) {
       const [bb, bt] = R.bumper;
       const corner = smoothstep(spec.zRear + 0.42, spec.zRear + 0.36, p.z).mul(smoothstep(0.85, 0.6, n.y));
@@ -2446,16 +2718,30 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       lay(on, bumper, mix(color(0x2e3237), chrome(), hasChrome), [mix(float(0.5), FINISH.chrome[0], hasChrome), hasChrome]);
       sink(on, abs(p.y.sub((bb + bt) / 2)).sub((bt - bb) / 2), -0.016, 0.07, corner);
       bCol.assign(bCol.mul(one.sub(band(p.y.sub(bt), 0.004, fwY).mul(corner).mul(0.55))));
-      const stepPad = band(p.y.sub(bt - 0.02), 0.018, fwY).mul(band(p.x, 0.3, fwX)).mul(corner);
-      lay(on, stepPad, color(0x16181b), FINISH.rubber);
+      // rubber step pads along its top
+      lay(on, band(p.y.sub(bt - 0.008), 0.014, fwY).mul(corner), color(0x16181b), FINISH.rubber);
+    }
+    // The plate's recess, dark in a chrome bumper: its floor lit, its roof in shadow
+    if (pocket) {
+      if (R.pocket.dark) lay(on, platePocket, color(0x1a1c1f));
+      const [yb, yt] = [R.pocket.outline[0][1], R.pocket.outline[2][1]];
+      shade(on, platePocket.mul(smoothstep(yb + 0.02, yt, p.y).mul(0.55).add(0.1)));
+      sink(on, pocket.d, 0.02, 0.022, back);
     }
     // Diffuser & exhausts, skid plate, reflectors
-    if (R.diffuser) lay(on, cov(p.y.sub(R.diffuser), fwY).mul(back), color(0x14171b));
+    if (R.valance) lay(on, cov(p.y.sub(R.valance), fwY).mul(back), color(0x14171b));
+    if (R.diffuser) {
+      // black plastic with fins under the middle
+      const e = outline(R.diffuser.outline, R.diffuser.round);
+      const fins = band(fract(p.x.mul(9.0)).sub(0.5), 0.09, clamp(fwX.mul(9.0), 0.001, 1.0)).mul(cov(ax.sub(0.33), fwX));
+      lay(on, cov(e.d, e.w).mul(back), mix(color(0x121417), color(0x2a2d31), fins), [0.5, COAT]);
+      sink(on, e.d, 0.012, 0.02, back);
+    }
     if (R.exhaust) {
       const [ex, ey, ew = 0.052, eh = 0.018] = R.exhaust;
       const exhaust = rrectEdge(vec2(ax.sub(ex), p.y.sub(ey)), vec2(ew, eh), Math.min(ew, eh) * 0.6, fwXY);
       lay(on, cov(exhaust.d, exhaust.w).mul(back), color(0xa0a4a8), FINISH.satin);
-      lay(on, cov(exhaust.d.add(0.006), exhaust.w).mul(back), color(0x060709));
+      lay(on, cov(exhaust.d.add(0.006), exhaust.w).mul(back), color(0x060709), FINISH.plastic);
     }
     if (R.skid) {
       const e = outline(R.skid, 0.02);
@@ -2465,19 +2751,17 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const [rx, ry, rw, rh] = R.reflector;
       lay(on, rrect(vec2(ax.sub(rx), p.y.sub(ry)), vec2(rw, rh), Math.min(rw, rh) * 0.6, fwXY).mul(back), color(0x8a0c14), FINISH.gloss);
     }
-    // Tail lamps: a glossy red lens over chrome reflectors (brighter through its middle), its LEDs, the white reverse
-    // lamp; the trunk lid's shut line runs through the lamps where they cross onto the lid
-    const { housing, lens, v, led, reverse, amber, ribs } = TL;
-    const ruby = R.lamp.led === 'ribs'
-      ? mix(color(0x5c0810), color(0xc8202f), ribs)
-      : mix(color(0x7a0c15), color(0xb01c27), smoothstep(0.0, 0.5, v).mul(smoothstep(1.0, 0.55, v)).mul(0.7).add(v.mul(0.3)));
-    const amberCol = R.lamp.led === 'ribs' ? mix(color(0xb4500a), color(0xf08a1c), smoothstep(0.0, 0.17, v)) : color(0xd77016);
-    const tailCol = mix(mix(mix(ruby, color(0xff3a44), led), amberCol, amber), color(0xe2e9ef), reverse);
+    // Tail lamps: a glossy red lens over what ledLampMasks finds inside, or over the taxi's ribbed optics; the trunk lid's shut line runs through the lamps where they cross onto the lid
+    const { housing, lens, v, amber, ribs } = TL;
     lay(on, housing, color(0x1a0a0e), FINISH.gloss);
-    lay(on, lens, tailCol, FINISH.gloss);
+    lay(on, lens, TL.inside ?? mix(mix(color(0x5c0810), color(0xc8202f), ribs), mix(color(0xb4500a), color(0xf08a1c), smoothstep(0.0, 0.17, v)), amber), FINISH.gloss);
     sink(on, TL.d, -0.012, 0.03, housing);
-    if (R.lamp.led === 'ribs') on.height.addAssign(ribs.mul(lens).mul(fadeRelief(0.05)).mul(0.003));
+    if (R.lamp.ribs) on.height.addAssign(ribs.mul(lens).mul(fadeRelief(0.05)).mul(0.003));
     if (!spec.barnDoors && !R.bumper && !R.applique) bCol.assign(bCol.mul(one.sub(band(ax.sub(lidW), 0.003, fwX).mul(housing).mul(0.6))));
+    if (spec.spoiler) {
+      TL.chmsl = spoilerLight();
+      lay(on, TL.chmsl, color(0x6a0a0e), FINISH.gloss);
+    }
     plateOn(on, plateCol, plateR, !R.bumper, back);
     return { ...TL, lidRev };
   };
@@ -2493,21 +2777,22 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const headlampGlow = ({ lens, drl, projLens, turn, near }) => {
     // (at night the reflectors round the projectors light up too)
     const halo = smoothstep(1.3, 0.2, near);
-    const beams = projLens.mul(nightHeadlamp.mul(2.6).add(1.2)).add(lens.mul(nightHeadlamp.mul(halo.mul(halo).mul(0.55).add(0.06)).add(0.01)));
+    const beams = projLens.mul(nightHeadlamp.mul(2.6).add(spec.front.lamp.outline ? 0.0 : 1.2)).add(lens.mul(nightHeadlamp.mul(halo.mul(halo).mul(0.55).add(0.06)).add(0.01)));
     const running = drl.mul(nightHeadlamp.mul(0.75).add(1.65));
     const headlamps = color(0xfff8ec).mul(beams.add(running)).mul(one.sub(drl.mul(blink)));
     return headlamps.add(color(0xff9812).mul(max(turn, drl.mul(0.75)).mul(blink).mul(2.4)));
   };
-  const tailLampGlow = ({ lens, led, reverse, turn, amber, lidRev, t, v, ribs }) => {
+  const tailLampGlow = ({ lens, led, reverse, turn, amber, lidRev, t, v, ribs, chmsl }) => {
     const redArea = lens.mul(one.sub(max(reverse, amber)));
     // a bulb behind stepped optics lights them brightest round itself; LEDs draw their line over a dimmer lens
     const bulb = length(vec2(t.sub(0.52).mul(1.5), v.sub(0.58)));
-    const redLens = spec.rear.lamp.led === 'ribs'
+    const redLens = spec.rear.lamp.ribs
       ? redArea.mul(smoothstep(0.75, 0.05, bulb).mul(1.0).add(0.22)).mul(ribs.mul(0.5).add(0.6))
-      : max(redArea.mul(smoothstep(0.75, 0.0, bulb).mul(0.3).add(0.2)), led.mul(1.4));
-    const tail = color(0xff0c16).mul(redLens.mul(brake.mul(2.3).add(nightHeadlamp.mul(0.55)).add(0.24)));
+      : redArea.mul(ribs.mul(0.5).add(0.6)).mul(brake.mul(0.35).add(0.1)).add(led.mul(brake.mul(0.6).add(0.55)));
+    let tail = color(0xff0c16).mul(redLens.mul(brake.mul(2.3).add(nightHeadlamp.mul(0.55)).add(0.24)));
+    if (chmsl) tail = tail.add(color(0xff0c16).mul(chmsl.mul(brake).mul(2.3)));
     // Turn signals: an amber section, or the red lamp's own section brightening
-    const turnCol = spec.rear.lamp.turn === 'amber' ? color(0xff9812) : color(0xff1a10);
+    const turnCol = spec.rear.lamp.amber || spec.rear.lamp.ribs ? color(0xff9812) : color(0xff1a10);
     let rearEmit = tail.add(turnCol.mul(turn.mul(blink).mul(2.4)));
     if (fixed) {
       const lidLamps = lidRev ? cov(lidRev.d, lidRev.w).mul(smoothstep(0.12, 0.38, n.z.negate())) : float(0.0);
@@ -2539,7 +2824,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const plateCenterY = mix(float(plateR), float(plateF), isFrontSide);
     const plateUV = vec2(
       clamp(p.x.div(plateSignX).add(0.5), 0.02, 0.98),
-      clamp(p.y.sub(plateCenterY).div(0.115).add(0.5), 0.06, 0.94).add(plateVariant).div(5.0)
+      clamp(p.y.sub(plateCenterY).div(spec.sign ? 0.115 : 0.153).add(0.5), 0.06, 0.94).add(plateVariant).div(5.0)
     );
     const plateCol = texture(carPlateTexture(), plateUV).bias(cityUniforms.uMipBias).rgb;
     const topperCol = topper ? vec3(topper.col).toVar() : null;
@@ -2662,7 +2947,9 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         const parallax = vec2(ray.x.mul(step(0.0, p.x).mul(2.0).sub(1.0)), ray.y).div(max(abs(ray.z), 0.35));
         emit.assign(headlampGlow(fasciaFront(on, plateCol, parallax)));
       }).ElseIf(p.z.lessThan(rearZone), () => {
-        emit.assign(tailLampGlow(fasciaRear(on, plateCol, badgeInk)));
+        const ray = objectViewRay(rayDerivatives);
+        const parallax = vec2(ray.x.mul(step(0.0, p.x).mul(2.0).sub(1.0)), ray.y).div(max(abs(ray.z), 0.35));
+        emit.assign(tailLampGlow(fasciaRear(on, plateCol, badgeInk, parallax)));
       });
 
       const under = smoothstep(-0.25, -0.55, n.y);
@@ -2724,6 +3011,9 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         const barnSeamW = max(barnOutlineW, barnSplitW).mul(rearWall);
         const barnHinge = rrect(vec2(ax.sub(barnW), abs(p.y.sub(1.78)).sub(0.34)), vec2(0.022, 0.03), 0.005, fwXY).mul(rearWall);
         roofPaint = mix(roofPaint.mul(one.sub(barnSeamW.mul(0.58))), color(0x14171b), barnHinge);
+        const [x0, x1, y0, y1] = spec.barnWindows;
+        const pane = rrectEdge(vec2(ax.sub((x0 + x1) / 2), p.y.sub((y0 + y1) / 2)), vec2((x1 - x0) / 2, (y1 - y0) / 2), 0.05, fwXY);
+        roofPaint = mix(roofPaint, mix(color(0x07080a), color(0x15171a), smoothstep(-0.025, -0.02, pane.d)), cov(pane.d, pane.w).mul(rearWall));
       }
       const wCol = mix(
         mix(mix(mix(roofPaint, color(0x111315), max(seal, beltStrip)), glassCol, glass), color(CHROME), chromeBelt),
