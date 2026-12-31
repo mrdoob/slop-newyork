@@ -16,10 +16,6 @@ class SampleContext {
     // Structured cloning drops the prototype, and with it getChannelData
     return Object.assign(Object.create({ getChannelData: (i) => channels[i] }), { channels, length, sampleRate });
   }
-
-  createPeriodicWave(real, imaginary) {
-    return { real, imaginary };
-  }
 }
 
 self.onmessage = ({ data: sampleRate }) => {
