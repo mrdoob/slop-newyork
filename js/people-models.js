@@ -22,7 +22,7 @@ let model = 0;
  * by the person's right, front and left. bones(x, y, z, u, v) gives [bone, second bone, its share]. `tile`: [name, width,
  * height] in the picture. `lods`: per level how many cells across & down are kept of it, or lists of the columns & rows.
  * `mirror` adds the same on the other side. `half`: only columns up to the middle are made, the rest
- * mirrored. `lined`: it can be seen from behind too. hidden([left, right column], [upper,
+ * mirrored. `lined`: it can be seen from behind too, or its first rows up to that one. hidden([left, right column], [upper,
  * lower row]) says which cells never show
  */
 function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = false, flip = false, closed = true, lined = false, soft = false, hidden }) {
@@ -65,7 +65,7 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
         const a = vs[j - 1] * nu + us[i - 1], b = vs[j - 1] * nu + us[i], c = vs[j] * nu + us[i - 1], d = vs[j] * nu + us[i];
         tri(a, c, b);
         tri(b, c, d);
-        if (lined) { tri(a, b, c); tri(b, d, c); }
+        if (lined === true || (level < 2 && vs[j] <= lined)) { tri(a, b, c); tri(b, d, c); }
       }
     });
   }
@@ -316,12 +316,12 @@ function head(f) {
     return -lerp(p[0], q[0], clamp((z - p[2]) / (q[2] - p[2]), 0, 1));
   }, x0 = side(1.656, 0.01) - 0.004;
   sheet({
-    nu: 25, nv: 8, mirror: true, flip: true, kind: KIND.SKIN, tile: ['ear', 96, 96], lods: [[14, 7], [8, 4], null], bones: neckBones,
+    nu: 25, nv: 8, mirror: true, flip: true, kind: KIND.SKIN, tile: ['ear', 96, 96], lods: [[18, [0, 2, 3, 4, 5, 6, 7]], [8, 4], null], bones: neckBones,
     at: (u, v) => {
       const ring = Math.round(v * 7), a = -u * 2 * PI, up = Math.cos(a), back = -Math.sin(a); // (from the top, backwards)
       const r = [0, 0.3, 0.52, 0.7, 0.84, 0.95, 1, 0.8][ring], lobe = ease(-0.45, -0.95, up);
       const deep = [-0.0035, -0.002, 0.0045, 0.0018, 0.0062, 0.0072, 0.0035, -0.012][ring];
-      const high = r * up * (up > 0 ? 0.029 : 0.031), wide = r * Math.sign(back) * Math.abs(back) ** (up < 0 ? 0.62 : 0.86) * (back > 0 ? 0.0192 - 0.0062 * ease(0.1, -0.9, up) : 0.0122 - 0.003 * ease(-0.3, -0.9, up));
+      const high = r * up * (up > 0 ? 0.029 : 0.031), wide = r * Math.sign(back) * Math.abs(back) ** (up < 0 ? 0.55 : 0.86) * (back > 0 ? 0.0192 - 0.0062 * ease(0.1, -0.9, up) : 0.0122 - 0.003 * ease(-0.3, -0.9, up));
       const flat = lobe * r * 0.0035 * (ring > 1 && ring < 6 ? 1 : 0);
       const off = 0.002 + (wide + 0.0125) * 0.15 + Math.max(0, high) * 0.06, y = (woman ? 1.65 : 1.656) + high + wide * 0.1, z = -0.002 - wide - high * 0.2;
       const out = x0 + (ring === 7 ? -0.004 : (deep - flat) * lerp(0.25, 1, ease(-0.9, 0.1, back)) + off), head = side(y, z);
@@ -542,9 +542,10 @@ const neckline = (top) => (c) => lerp(top[1], top[0], ease(0.3, 0.98, c));
  * half the width of what is seen of the clothes underneath, `sunk` metres in; hang: how much wider the hem is
  */
 function trunkCloth(o, female) {
-  const { top = TOP, hem = 0.93, fit = 0.012, loose = 0.5, opening, sunk = 0.008, flare = 0, folds = 1, puffs = 0, kind = KIND.TOP, tile } = o;
+  const { top = TOP, hem = 0.93, fit = 0.012, loose = 0.5, opening, sunk = 0.008, flare = 0, folds = 1, puffs = 0, kind = KIND.TOP, tile, lining = false } = o;
   const nv = 29, neck = neckline(top);
   sheet({
+    lined: lining ? 3 : false,
     nu: 41, nv, kind, tile, bones: trunkBones,
     lods: [[[0, 3, 6, 9, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 29, 31, 34, 37, 40], [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28]], [[0, 4, 8, 12, 15, 17, 19, 20, 21, 23, 25, 28, 32, 36, 40], [0, 2, 3, 4, 6, 9, 12, 16, 20, 24, 26, 28]], [8, 6]],
     at: (u, v, i, j) => {
@@ -629,7 +630,7 @@ function hand(female) {
   // across the palm (+ forward, where the thumb is), out from it (+ the back of the hand)
   const place = (d, across, out) => alongArm(female, wrist + d * k, 0, 0, 0, (out * c + across * s) * k, (across * c - out * s) * k + 0.002);
   const bones = (x, y, z, u, v) => [BONE.HAND, BONE.FOREARM, 0.4 * ease(0.1, 0, v)];
-  const part = (nu, nv, at, lods, share = false) => sheet({ nu, nv, mirror: true, kind: KIND.SKIN, tile: share ? ['finger', 32, 64] : ['hand', 64, 96], bones: share ? () => [BONE.HAND, BONE.HAND, 0] : bones, lods, at });
+  const part = (nu, nv, at, lods, share = false) => sheet({ nu, nv, mirror: true, soft: !share, kind: KIND.SKIN, tile: share ? ['finger', 32, 64] : ['hand', 64, 96], bones: share ? () => [BONE.HAND, BONE.HAND, 0] : bones, lods, at });
   const end = 0.092;
   part(11, 8, (u, v, i, j) => {
     const a = -PI + u * 2 * PI, last = j === 7, d = last ? end : (v * end * 7) / 6;
@@ -654,12 +655,12 @@ function hand(female) {
 function hips(o, female) {
   const { fit = 0.006, waist = 1.06, kind = KIND.LEGS, tile } = o;
   sheet({
-    nu: 25, nv: 9, kind, tile, lods: [[16, 5], [10, 3], [8, 2]],
+    nu: 25, nv: 9, kind, tile, soft: true, lods: [[16, 5], [10, 3], [8, 2]],
     bones: (x, y) => (y > 1 ? [BONE.PELVIS, BONE.CHEST, ease(1, 1.17, y)] : [BONE.PELVIS, x < 0 ? OTHER_SIDE[BONE.THIGH] : BONE.THIGH, thighShare(x, y)]),
     at: (u, v) => {
       const a = -PI + u * 2 * PI, y = lerp(waist, 0.835, v), under = ease(0.875, 0.835, y);
       const p = trunk(female, Math.max(y, 0.88), a, fit);
-      return [p[0] * (1 - 0.25 * under), y, p[2] * (1 - 0.8 * under)];
+      return [p[0] * (1 - 0.25 * under), y, p[2] * (1 - (p[2] > 0 ? 0.55 : 0.8) * under)];
     }
   });
 }
@@ -691,7 +692,7 @@ function legs({ from = 0.92, to = 0.055, fit = 0.007, wide = 0.06, kind = KIND.L
       // (the seat; under the hips where they are)
       let px = 0.09 + s * (x + out) * (s < 0 ? lerp(1, 0.86, ease(0.8, 0.9, y)) : 1), pz = forward + c * (z + out);
       if (y > 0.81) {
-        const [hx, , hz] = trunk(female, Math.max(y, 0.88), Math.atan2(px, pz), fit - 0.012), k = lerp(1, Math.min(1, Math.hypot(hx, hz) / (Math.hypot(px, pz) || 1)), ease(0.81, 0.87, y));
+        const [hx, , hz] = trunk(female, Math.max(y, 0.88), Math.atan2(px, pz), fit - lerp(0.0015, 0.012, ease(0.875, 0.91, y))), k = lerp(1, Math.min(1, Math.hypot(hx, hz) / (Math.hypot(px, pz) || 1)), ease(0.81, 0.87, y));
         px *= k; pz *= k;
       }
       return [px, y + (kind === KIND.SKIN ? 0 : 0.012 * Math.max(0, c) * ease(0.12, 0.05, y)), pz]; // (over the instep)
@@ -793,7 +794,7 @@ const SHOES = {
   flat: (f) => shoe({ tile: ['flat', 128, 128], toe: 0.008, slim: 0.92, low: 0.03 }, f)
 };
 const top = (name, body, arms, f) => {
-  trunkCloth({ tile: [name, 384, 384], ...body }, f);
+  trunkCloth({ tile: [name, body.opening ? 640 : 384, 384], ...body }, f);
   if (arms) sleeve({ tile: [`${name}Sleeve`, 160, 256], ...arms }, f);
 };
 const bareArms = (f, from) => sleeve({ from, to: 0.56, fit: 0, folds: 0, kind: KIND.SKIN, tile: ['bareArm', 96, 160] }, f);
@@ -809,17 +810,17 @@ const TOPS = {
     neckband(COLLARS.shirt, { top: [1.494, 1.528], fit: 0.013, tile: ['ownCollar', 128, 64], open: 0.1 }, f);
   },
   blouse: (f) => {
-    top('blouse', { hem: 1.0, fit: 0.009, loose: 0.3, top: [1.45, 1.528], opening: vNeck(1.36, 0.05), sunk: 0.004 }, { fit: 0.01, folds: 1.2, cuff: 0.004 }, f);
+    top('blouse', { lining: true, hem: 1.0, fit: 0.009, loose: 0.3, top: [1.45, 1.528], opening: vNeck(1.36, 0.05), sunk: 0.004 }, { fit: 0.01, folds: 1.2, cuff: 0.004 }, f);
     neckband(COLLARS.shirt, { top: [1.45, 1.528], fit: 0.009, tile: ['ownCollar', 128, 64], open: 0.5 }, f);
     chestSkin(f);
   },
   tee: (f) => {
-    top('tee', { hem: f ? 0.95 : 0.9, fit: f ? 0.007 : 0.013, loose: f ? 0.3 : 0.7, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { to: f ? 0.15 : 0.2, fit: 0.01, cuff: 0.008, folds: 0.6 }, f);
+    top('tee', { lining: true, hem: f ? 0.95 : 0.9, fit: f ? 0.007 : 0.013, loose: f ? 0.3 : 0.7, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { to: f ? 0.15 : 0.2, fit: 0.01, cuff: 0.008, folds: 0.6 }, f);
     bareArms(f, 0.08);
     chestSkin(f);
   },
   striped: (f) => { // (long sleeves)
-    top('striped', { hem: f ? 0.94 : 0.9, fit: f ? 0.008 : 0.013, loose: f ? 0.35 : 0.65, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { fit: 0.009, folds: 1.1 }, f);
+    top('striped', { lining: true, hem: f ? 0.94 : 0.9, fit: f ? 0.008 : 0.013, loose: f ? 0.35 : 0.65, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { fit: 0.009, folds: 1.1 }, f);
     chestSkin(f);
   },
   flannel: (f) => { // (worn over the trousers)
@@ -839,7 +840,7 @@ const TOPS = {
     neckband(f ? COLLARS.roll : COLLARS.crew, { top: [1.492, 1.528], fit: 0.016, tile: ['ribbing', 128, 64] }, f);
   },
   jacket: (f) => { // (open, over a tee)
-    top('jacket', { hem: f ? 0.96 : 0.92, fit: 0.024, loose: 0.65, opening: openFront(f ? 0.05 : 0.062), sunk: 0.018, flare: 0.006 }, { fit: 0.014, folds: 1.3 }, f);
+    top('jacket', { lining: true, hem: f ? 0.96 : 0.92, fit: 0.024, loose: 0.65, opening: openFront(f ? 0.05 : 0.062), sunk: 0.018, flare: 0.006 }, { fit: 0.014, folds: 1.3 }, f);
     neckband(COLLARS.shirt, { fit: 0.024, tile: ['ownCollar', 128, 64], open: 0.75 }, f);
     chestSkin(f);
   },
@@ -849,7 +850,7 @@ const TOPS = {
     neckband(f ? COLLARS.roll : COLLARS.crew, { kind: KIND.INNER, fit: 0.002, tile: ['ribbing', 128, 64] }, f);
   },
   dress: (f) => {
-    top('dress', { hem: 1.05, fit: 0.006, loose: 0.1, top: [1.42, 1.505], folds: 0.5 }, { to: 0.09, fit: 0.007, cuff: 0.008, folds: 0.4 }, f);
+    top('dress', { lining: true, hem: 1.05, fit: 0.006, loose: 0.1, top: [1.42, 1.505], folds: 0.5 }, { to: 0.09, fit: 0.007, cuff: 0.008, folds: 0.4 }, f);
     skirt({ kind: KIND.TOP, tile: ['dressSkirt', 384, 192], flare: 0.07, folds: 0.7 }, f);
     bareArms(f, 0.02);
     chestSkin(f);

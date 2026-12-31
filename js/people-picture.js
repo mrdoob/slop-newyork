@@ -229,8 +229,8 @@ function tailored(q, s, { v, low, long = false, tied = true }) {
   dark(q, 0.97 + 0.06 * noise(x * 700, y * 40));
   crumple(q, s, 0.0045, 9);
   if (z > 0) {
-    const under = ease(0.002, -0.0015, ax - at), depth = Math.min(0.02, at - ax);
-    if (under > 0 && y > low) {
+    const under = ease(0.0022, -0.0022, ax - at) * ease(low - 0.002, low + 0.002, y), depth = Math.min(0.02, at - ax);
+    const inside = () => {
       const shade = 0.55 + 0.45 * ease(0, 0.014, depth);
       if (long) cover(q, under, 0.42 * shade, 0.4 * shade, 0.38 * shade); // (a scarf)
       else cover(q, under, WHITE * shade, WHITE * shade, WHITE * shade);
@@ -240,7 +240,9 @@ function tailored(q, s, { v, low, long = false, tied = true }) {
         cover(q, line * under, lerp(0.02, 0.09, stripe) * shade, lerp(0.025, 0.03, stripe) * shade, lerp(0.07, 0.05, stripe) * shade);
         dark(q, 1 - 0.5 * ink(ax - tie, 0.0012) * under - 0.5 * ink(y - 1.462, 0.0012) * line);
       }
-    } else {
+      dark(q, 1 - 0.4 * bell(ax - at, 0.0005, 0.0035)); // (the shade of the edge)
+    };
+    if (under < 1) {
       // lapels, notched
       const wide = 0.062 * ease(low, low + 0.09, y) * ease(1.5, 1.44, y) + 0.016 * ease(low, low + 0.05, y), notch = 1.405 + (ax - at) * 0.35;
       const edge = at + wide * (Math.abs(y - notch) < 0.006 ? 0.55 : 1);
@@ -250,6 +252,7 @@ function tailored(q, s, { v, low, long = false, tied = true }) {
       } else seam(q, x - 0.018 - (long ? 0.03 : 0.05 * ease(1.02, 0.86, y) ** 2), 0.75);
       for (const by of long ? [1.22, 1.08, 0.94] : [1.15, 1.04]) for (const bx of long ? [-0.03, 0.06] : [0.006]) button(q, x - bx, y - by, 0.0085, 0.03);
     }
+    if (under > 0) inside();
     const slant = y - (long ? 0.98 : 1.0) - 0.12 * (ax - 0.11);
     if (ax > 0.075 && ax < 0.148) { q.h += 0.002 * box(ax, slant, 0.075, 0.148, -0.045, 0); dark(q, 1 - 0.6 * ink(slant, 0.0016)); }
     if (!long) dark(q, 1 - 0.6 * ink(y - 1.345 - 0.1 * (x - 0.1), 0.0014) * box(x, 0, 0.07, 0.135, -1, 1));
@@ -310,7 +313,14 @@ const PAINT = {
   bareArm: skin,
   bareLeg: (q, s) => { skin(q, s); tint(q, 0.3 * bell(s.y, 0.5, 0.03) * ease(0, 0.04, s.z), 0.85, 0.7, 0.68); },
   hand: (q, s) => { skin(q, s); tint(q, 0.35 * ease(0.6, 1, s.v), 0.95, 0.75, 0.72); },
-  finger: (q, s) => { skin(q, s); dark(q, 1 - 0.2 * bell(s.v, 0.5, 0.05) - 0.15 * bell(s.v, 0.25, 0.04)); cover(q, box(s.u, s.v, 0.6, 0.9, 0.8, 0.96) * 0.5, 1.25, 1.1, 1.08, 1); },
+  finger: (q, s) => { // (knuckles, a nail, redder tips)
+    skin(q, s);
+    const back = bell(s.u, 0.75, 0.2);
+    tint(q, 0.45 * ease(0.65, 1, s.v) + 0.3 * back * (bell(s.v, 0.5, 0.07) + bell(s.v, 0.06, 0.09)), 0.95, 0.72, 0.68);
+    dark(q, 1 - 0.28 * back * (bell(s.v, 0.47, 0.018) + bell(s.v, 0.53, 0.018)) - 0.2 * bell(s.u, 0.25, 0.2) * (bell(s.v, 0.5, 0.025) + bell(s.v, 0.25, 0.025)));
+    const nail = Math.hypot((s.u - 0.75) / 0.13, (s.v - 0.88) / 0.085);
+    tint(q, 0.5 * bell(nail, 1.05, 0.14), 0.7, 0.5, 0.47); tint(q, ease(1, 0.85, nail), 1.16, 1.06, 1.05); tint(q, ease(1, 0.85, nail) * ease(0.93, 0.95, s.v), 1.1, 1.2, 1.2);
+  },
   ear: (q, s) => {
     skin(q, s);
     // (x: backwards, y: up, r: how far out; 1 at the rim)
@@ -405,12 +415,12 @@ const PAINT = {
   knitSleeve: sleeveOf(0, (q, s, { a }) => { if (s.v > 0.9) { weave(q, s); ribs(q, s.u * 170); } else knitted(q, s, a * 0.05); crumple(q, s, 0.005, 10); }),
   jacket: (q, s) => { // denim, open over a white tee
     const ax = Math.abs(s.x), at = jacketFront(s.y);
-    if (s.z > 0 && ax < at) {
+    const under = s.z > 0 ? ease(0.0022, -0.0022, ax - at) : 0, shirt = () => {
       const shade = 0.42 + 0.58 * ease(0, 0.03, at - ax);
-      crumple(q, s, 0.005, 9);
-      cover(q, 1, WHITE * shade, WHITE * shade * 0.99, WHITE * shade * 0.97);
-      return;
-    }
+      cover(q, under, WHITE * shade, WHITE * shade * 0.99, WHITE * shade * 0.97);
+      dark(q, 1 - 0.35 * bell(ax - at, 0.0005, 0.0035));
+    };
+    if (under === 1) { crumple(q, s, 0.005, 9); shirt(); return; }
     denim(q, s, 0.8); crumple(q, s, 0.006, 12);
     const line = (d) => { seam(q, d, 0.4); stitches(q, d - 0.003, s.x + s.y, 0.42, 0.26, 0.1); };
     line(s.y - (s.z > 0 ? 1.36 : 1.38)); line((s.v - 0.93) * 0.55);
@@ -421,6 +431,7 @@ const PAINT = {
       for (let y = 1.42; y > 0.95; y -= 0.09) button(q, ax - at - 0.011, s.y - y, 0.0065, 0.35);
       button(q, ax - 0.118, s.y - 1.332, 0.005, 0.35);
     }
+    if (under) shirt();
   },
   jacketSleeve: sleeveOf(0.05, (q, s) => { denim(q, s, 0.6); crumple(q, s, 0.007, 12); stitches(q, (1 - s.v) * 0.58 - 0.054, s.u * 0.3, 0.42, 0.26, 0.1); }),
   dress: (q, s) => { flowers(q, s.x, s.y + s.z * 0.5); crumple(q, s, 0.004, 9); seam(q, s.v - 0.02, 0.3); },
