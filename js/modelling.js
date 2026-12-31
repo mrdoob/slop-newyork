@@ -28,15 +28,6 @@ function curve(points) {
 
 /** The lesser of two distances, melting into each other within k */
 const melt = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; };
-/** Takes b out of a, the edge rounded within k */
-const carve = (a, b, k) => -melt(-a, b, k);
-
-/** Distance from (x, y, z) to an ellipsoid around the origin (nearly) */
-function ellipsoid(x, y, z, rx, ry, rz) {
-  const ax = x / rx, ay = y / ry, az = z / rz, k = sqrt(ax * ax + ay * ay + az * az);
-  const bx = ax / rx, by = ay / ry, bz = az / rz, g = sqrt(bx * bx + by * by + bz * bz);
-  return g > 1e-9 ? (k * (k - 1)) / g : -min(rx, ry, rz);
-}
 
 /** Distance to a stick from a to b with round ends, ra thick at one & rb at the other */
 function stick(x, y, z, ax, ay, az, bx, by, bz, ra, rb) {
@@ -46,4 +37,4 @@ function stick(x, y, z, ax, ay, az, bx, by, bz, ra, rb) {
   return sqrt(dx * dx + dy * dy + dz * dz) - ra - (rb - ra) * t;
 }
 
-export { PI, clamp, lerp, ease, curve, melt, carve, ellipsoid, stick };
+export { PI, clamp, lerp, ease, curve, melt, stick };

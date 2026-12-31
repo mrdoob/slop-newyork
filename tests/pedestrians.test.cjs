@@ -231,7 +231,7 @@ class IndirectStorageBufferAttribute extends BufferAttribute {
 // The real models & motion
 const script = (name, imports) => loadModule(readFileSync(join(__dirname, `../js/${name}.js`), 'utf8'), { imports });
 const modelling = script('modelling');
-const peopleModels = script('people-models', { './modelling.js': modelling });
+const peopleModels = script('people-models', { './modelling.js': modelling, './people-heads.js': script('people-heads') });
 const peoplePicture = script('people-picture', { './modelling.js': modelling, './people-models.js': peopleModels });
 const sculpted = peopleModels.sculptPeople();
 const PEOPLE = peoplePicture.packPeople(sculpted);
