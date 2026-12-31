@@ -2,7 +2,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { loadModule } = require('./module.cjs');
 
-const load = (file, imports = {}) => loadModule(readFileSync(join(__dirname, '../../js', file), 'utf8'), { imports });
+const load = (file, imports = {}) => loadModule(readFileSync(join(__dirname, '../../js', file), 'utf8'), { imports, globals: { performance } });
 const random = load('random.js');
 const steering = load('pedestrian-steering.js');
 

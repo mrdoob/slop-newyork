@@ -16,7 +16,8 @@ const PED_BASE = 340;
 const PED_RADIUS = 320;
 const NEAR_RADIUS = 350;
 const PED_SPAWN_DISTANCE = 150;
-const JUMP_RADIUS = 200;
+const JUMP_RADIUS = 160;
+const LAYOUT_TIME = 1; // ms a frame for the ways of the blocks further on
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
 // How busy the sidewalks are around (x, z), relative to an ordinary midtown block (5th Ave is x = 0, 42nd St z = 0,
@@ -177,6 +178,13 @@ function createPedestrianSystem(network, { player, map, plazas = [], mayCross, w
     gridNext[p.index] = gridHead[c];
     gridHead[c] = p.index;
   }
+  function gridRemove(p) {
+    const cx = Math.floor((p.x - gridX0) / GRID), cz = Math.floor((p.z - gridZ0) / GRID);
+    if (cx < 0 || cz < 0 || cx >= GRID_N || cz >= GRID_N) return;
+    const c = cz * GRID_N + cx;
+    if (gridHead[c] === p.index) gridHead[c] = gridNext[p.index];
+    else for (let k = gridHead[c]; k >= 0; k = gridNext[k]) if (gridNext[k] === p.index) gridNext[k] = gridNext[p.index];
+  }
   function rebuildGrid() {
     gridX0 = focusX - GRID_N * GRID * 0.5;
     gridZ0 = focusZ - GRID_N * GRID * 0.5;
@@ -257,13 +265,15 @@ function createPedestrianSystem(network, { player, map, plazas = [], mayCross, w
     pedTarget = Math.round(PED_BASE * clamp(totalWeight / Math.max(length, 1) / 1.06, 0.65, NUM_PEDS / PED_BASE));
   }
 
-  // Lay out the ways of the blocks around ahead of time, one a frame, or all those up to `radius` m away
+  // Lays out the ways of the blocks around ahead of time, a little every frame, and all those up to `radius` m away
   function layOut(radius = 0) {
-    for (;;) {
-      const place = unbuilt.pop();
-      if (!place) return;
-      routes.around(place.block);
-      if (place.minX > focusX + radius || place.maxX < focusX - radius || place.minZ > focusZ + radius || place.maxZ < focusZ - radius) return;
+    const until = performance.now() + LAYOUT_TIME;
+    while (unbuilt.length) {
+      const place = unbuilt[unbuilt.length - 1];
+      const near = place.minX < focusX + radius && place.maxX > focusX - radius && place.minZ < focusZ + radius && place.maxZ > focusZ - radius;
+      if (!routes.layOut(place.block, near ? Infinity : until)) return;
+      unbuilt.pop();
+      if (performance.now() > until && !near) return;
     }
   }
 
@@ -311,6 +321,7 @@ function createPedestrianSystem(network, { player, map, plazas = [], mayCross, w
     party.members.forEach((q, i) => { q.place = i; });
   }
   function takeAway(p) {
+    gridRemove(p);
     leaveParty(p);
     p.placed = false;
     p.rig.placed = false;
@@ -390,9 +401,7 @@ function createPedestrianSystem(network, { player, map, plazas = [], mayCross, w
         // some stand about already
         if (Math.random() < 0.12 * Math.min(2, busy)) party.stopAt = clock;
       } else {
-        const still = Math.random() < 0.6;
-        if (still) stopAround(party, at.x, at.z, true);
-        else stroll(party, p);
+        if (Math.random() > 0.6 || !stopAround(party, at.x, at.z, true)) stroll(party, p);
       }
       return true;
     }

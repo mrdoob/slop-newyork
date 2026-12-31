@@ -52,28 +52,32 @@ function createWalkMap(obstacles, plazas = [], blocks = BLOCKS, shoreAt = getIsl
   for (const o of obstacles) if (!o.trafficOnly) addObstacle(o);
 
   const draft = new Uint8Array(SIZE * SIZE);
-  const crossings = [];
+  const crossings = Array.from({ length: SIZE }, () => []); // where the outlines cross each row of it
   let x0 = 0, z0 = 0; // the middle of the draft's first cell
 
   // Sets the cells whose middles lie inside the rings (even-odd)
   function fill(rings, value) {
-    let minZ = Infinity, maxZ = -Infinity;
-    for (const p of rings[0]) { minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
-    const last = Math.min(SIZE - 1, Math.floor((maxZ - z0) / CELL));
-    for (let j = Math.max(0, Math.ceil((minZ - z0) / CELL)); j <= last; j++) {
-      const z = z0 + j * CELL;
-      crossings.length = 0;
-      for (const ring of rings) {
-        for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
-          const a = ring[k], b = ring[i];
-          if ((a.z > z) !== (b.z > z)) crossings.push(a.x + ((b.x - a.x) * (z - a.z)) / (b.z - a.z));
-        }
+    let first = SIZE, last = -1; // rows with anything in them
+    for (const ring of rings) {
+      for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+        const a = ring[k], b = ring[i], down = a.z < b.z, top = down ? a.z : b.z, bottom = down ? b.z : a.z;
+        const j0 = Math.max(0, Math.ceil((top - z0) / CELL)), j1 = Math.min(SIZE - 1, Math.ceil((bottom - z0) / CELL) - 1);
+        if (j0 > j1) continue;
+        const slope = (b.x - a.x) / (b.z - a.z);
+        for (let j = j0; j <= j1; j++) crossings[j].push(a.x + (z0 + j * CELL - a.z) * slope);
+        if (j0 < first) first = j0;
+        if (j1 > last) last = j1;
       }
-      crossings.sort((a, b) => a - b);
-      for (let c = 0; c + 1 < crossings.length; c += 2) {
-        const i0 = Math.max(0, Math.ceil((crossings[c] - x0) / CELL)), i1 = Math.min(SIZE - 1, Math.floor((crossings[c + 1] - x0) / CELL));
+    }
+    for (let j = first; j <= last; j++) {
+      const row = crossings[j];
+      if (row.length > 2) row.sort((a, b) => a - b);
+      else if (row[0] > row[1]) row.reverse();
+      for (let c = 0; c + 1 < row.length; c += 2) {
+        const i0 = Math.max(0, Math.ceil((row[c] - x0) / CELL)), i1 = Math.min(SIZE - 1, Math.floor((row[c + 1] - x0) / CELL));
         if (i1 >= i0) draft.fill(value, j * SIZE + i0, j * SIZE + i1 + 1);
       }
+      row.length = 0;
     }
   }
 
@@ -81,6 +85,7 @@ function createWalkMap(obstacles, plazas = [], blocks = BLOCKS, shoreAt = getIsl
   function clearSides(ring) {
     for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
       const a = ring[k], b = ring[i], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1;
+      if (Math.max(a.z, b.z) + BODY < z0 || Math.min(a.z, b.z) - BODY > z0 + SPAN + pad * 2) continue;
       const j0 = Math.max(0, Math.ceil((Math.min(a.z, b.z) - BODY - z0) / CELL)), j1 = Math.min(SIZE - 1, Math.floor((Math.max(a.z, b.z) + BODY - z0) / CELL));
       const i0 = Math.max(0, Math.ceil((Math.min(a.x, b.x) - BODY - x0) / CELL)), i1 = Math.min(SIZE - 1, Math.floor((Math.max(a.x, b.x) + BODY - x0) / CELL));
       for (let j = j0; j <= j1; j++) {
@@ -106,7 +111,7 @@ function createWalkMap(obstacles, plazas = [], blocks = BLOCKS, shoreAt = getIsl
     draft.fill(0);
     for (const ring of entry.surfaces) fill([ring], 1);
     // no curb between a plaza and the sidewalk it adjoins: close the slivers left between their outlines
-    for (let o = SIZE * 2; o < SIZE * (SIZE - 2); o++) {
+    if (entry.surfaces.length > 1) for (let o = SIZE * 2; o < SIZE * (SIZE - 2); o++) {
       if (!draft[o] && (((draft[o - 1] || draft[o - 2]) && (draft[o + 1] || draft[o + 2])) || ((draft[o - SIZE] || draft[o - 2 * SIZE]) && (draft[o + SIZE] || draft[o + 2 * SIZE])))) draft[o] = 2;
     }
     // off the curbs
