@@ -184,7 +184,7 @@ class CityAudioSystem {
     this.collisionSystems = [simulation.controllerManager, simulation.trafficSystem];
     this.onCollision = (impact) => this.crash(impact);
     for (const system of this.collisionSystems) system.setCollisionListener?.(this.onCollision);
-    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, cadence: 0, braking: 0, soft: false, blocked: false, acceleration: 0 };
+    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, cadence: 0, braking: 0, soft: false, blocked: false, acceleration: 0, rotor: 1, bank: 0, inside: false };
     this.ambienceParams = { speed: 0, altitude: 0, night: 0, traffic: 0, enclosure: 0, park: 0, water: 0 };
     this.nextFarHorn = 0;
     this.footPosition = { x: 0, y: 0, z: 0, seed: 0 };
@@ -397,6 +397,11 @@ class CityAudioSystem {
       params.seed = source.seed;
       params.blocked = source.blocked;
       params.acceleration = source.acceleration;
+      if (source.kind === 'helicopter') {
+        params.rotor = source.rotor;
+        params.bank = source.bank;
+        params.inside = source.player && distance < 3; // The cockpit camera is that close to the mast
+      }
       params.doppler = clamp(343 / (343 + radial), 0.85, 1.18);
       slot.voice.update(params, now);
       if (source.player) this.driveTime = now;
