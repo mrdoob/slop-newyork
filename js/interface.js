@@ -50,7 +50,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   const controlHints = {
     person: [['W S', 'Walk'], ['A D', 'Turn'], ['Space', 'Jump']],
     car: [['W S', 'Drive'], ['A D', 'Steer'], ['Space', 'Handbrake'], ['B', 'Horn']],
-    cyclist: [['W S', 'Pedal'], ['A D', 'Turn'], ['Space', 'Brake']],
+    cyclist: [['W S', 'Pedal & brake'], ['A D', 'Steer'], ['Space', 'Skid'], ['B', 'Bell']],
     helicopter: [['W S', 'Pitch'], ['A D', 'Turn'], ['E', 'Up'], ['Q', 'Down']]
   };
   const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['M', 'Map'], ['Esc', 'Menu']];
