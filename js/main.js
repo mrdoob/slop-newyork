@@ -42,7 +42,7 @@ async function initApp() {
   });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.lighting = new VehicleLighting(256, 32, 28, 48);
+  renderer.lighting = new VehicleLighting(320, 32, 28, 48);
   container.appendChild(renderer.domElement);
 
   await renderer.init();

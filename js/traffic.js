@@ -645,7 +645,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
   trafficLightsGroup.name = 'TrafficClusteredLights';
   group.add(trafficLightsGroup);
 
-  const vehicleLights = new VehicleLights(trafficLightsGroup, 40, 14);
+  const vehicleLights = new VehicleLights(trafficLightsGroup, 40);
 
   const policeLightPool = [];
   for (let i = 0; i < POLICE_LIGHT_POOL_SIZE; i++) {
@@ -2707,7 +2707,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}, glare = null) {
   hwyLightsGroup.name = 'HighwayClusteredLights';
   group.add(hwyLightsGroup);
 
-  const hwyLights = new VehicleLights(hwyLightsGroup, 14, 0);
+  const hwyLights = new VehicleLights(hwyLightsGroup, 14);
   const hwyLitCars = [];
   let hwyLitCount = 0;
 

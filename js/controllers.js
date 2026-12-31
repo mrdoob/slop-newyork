@@ -657,7 +657,7 @@ class ThirdPersonControllerManager {
     carShadow.renderOrder = 998;
     root.add(carShadow);
 
-    const lights = new VehicleLights(chassisPivot, 1, 1);
+    const lights = new VehicleLights(chassisPivot, 1);
 
     this.scene.add(root);
 

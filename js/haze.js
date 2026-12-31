@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { lowBeam } from './vehicle-lights.js';
+import { LOW_BEAM, lowBeam } from './vehicle-lights.js';
 import {
   Fn, If, Loop, Continue, float, int, ivec2, vec2, vec3, vec4, uniform, uniformArray, array, texture, textureSize, screenCoordinate, screenUV,
   getViewPosition, isBackgroundDepth, smoothstep, mix, max, min, exp, atan, tan, rtt
@@ -35,7 +35,7 @@ function pickLamps(lights, eye, forward, count, picked = []) {
     const dx = e[12] - eye.x, dy = e[13] - eye.y, dz = e[14] - eye.z;
     const ahead = dx * forward.x + dy * forward.y + dz * forward.z;
     if (ahead < -light.distance) continue; // it lights nothing in front of the camera
-    light.userData.hazeRank = light.intensity * (light.isLowBeam ? LOW_BEAM_SHARE : 1) / (dx * dx + dy * dy + dz * dz + 100);
+    light.userData.hazeRank = light.intensity * (light.isLowBeam ? 2 * LOW_BEAM_SHARE : 1) / (dx * dx + dy * dy + dz * dz + 100);
     picked.push(light);
   }
   picked.sort((a, b) => b.userData.hazeRank - a.userData.hazeRank);
@@ -121,7 +121,9 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
         const out = eye.add(direction.mul(along.add(t))).sub(place.xyz).div(d).toConst(); // the way the light goes
         const aim = beam.xyz.div(decay).toConst();
         const cone = float(0).toVar();
-        If(beam.w.lessThan(-4), () => { cone.assign(lowBeam(out, aim, vec3(0, 1, 0))); }).Else(() => {
+        If(beam.w.lessThan(-4), () => { // dimmer close by, as on what it lights, and too soft to show the few pixels of this pass
+          cone.assign(lowBeam(out, aim, vec3(0, 1, 0), 6).mul(d2.div(d2.add(LOW_BEAM.softness))));
+        }).Else(() => {
           cone.assign(smoothstep(beam.w, color.w, out.dot(aim)));
         });
         const window = d.div(place.w).pow(4).oneMinus().clamp().pow2();
@@ -171,20 +173,32 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
   function update() {
     camera.getWorldDirection(forward);
     pickLamps(lights, camera.position, forward, LAMPS, picked);
-    lampCount.value = picked.length;
-    picked.forEach((lamp, i) => {
+    let count = 0;
+    // `aside`: how far to the right of the light the lamp is
+    const put = (lamp, aside, share) => {
+      const i = count++;
       position.setFromMatrixPosition(lamp.matrixWorld);
-      places.array[i].set(position.x, position.y, position.z, lamp.distance);
-      const strength = lamp.intensity * lamp.userData.hazeFade;
+      const strength = lamp.intensity * share * lamp.userData.hazeFade;
       if (lamp.isSpotLight) {
         target.setFromMatrixPosition(lamp.target.matrixWorld).sub(position).setLength(lamp.decay);
         beams.array[i].set(target.x, target.y, target.z, lamp.isLowBeam ? -5 : Math.cos(lamp.angle));
         colors.array[i].set(lamp.color.r * strength, lamp.color.g * strength, lamp.color.b * strength, Math.cos(lamp.angle * (1 - lamp.penumbra)));
+        if (aside) position.addScaledVector(target.set(-target.z, 0, target.x).normalize(), aside);
       } else {
         beams.array[i].set(0, -lamp.decay, 0, -3); // a cone all around
         colors.array[i].set(lamp.color.r * strength, lamp.color.g * strength, lamp.color.b * strength, -2);
       }
-    });
+      places.array[i].set(position.x, position.y, position.z, lamp.distance);
+    };
+    // A low beam stands for two headlamps. Those of the closest cars get a place each, while there are any left.
+    let left = LAMPS - picked.length;
+    for (const lamp of picked) {
+      if (lamp.isLowBeam && left > 0) {
+        left--;
+        for (const side of [-1, 1]) put(lamp, side * lamp.halfWidth, 1);
+      } else put(lamp, 0, lamp.isLowBeam ? 2 : 1);
+    }
+    lampCount.value = count;
   }
 
   return { node, passes: [light, smooth], update };

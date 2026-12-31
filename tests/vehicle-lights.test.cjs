@@ -74,24 +74,23 @@ test('a low beam is cut off above the horizon, reaches further on the kerb side 
   assert.ok(road(3) / road(25) < 60, `${road(3) / road(25)}`); // it would be 580 times as much if the lamp shone evenly
 });
 
-test('the nearest vehicles get a light for each headlamp, the others one as strong as both', () => {
-  const lights = new VehicleLights(group(), 3, 1);
+test('each vehicle gets a beam for its pair of headlamps and a light at each tail lamp', () => {
+  const lights = new VehicleLights(group(), 2);
   const lamps = [0, 0, 0];
   lights.begin();
-  lights.add(sedan, identity, 1, { lamps });
   lights.add(sedan, identity, 0.5, { lamps });
   assert.equal(lights.full, false);
   lights.end();
-  const [left, right, both, off] = lights.beams;
-  close(left.position.x, -sedan.headlight[0]);
-  close(right.position.x, sedan.headlight[0]);
-  close(right.position.y, sedan.headlight[1]);
-  assert.ok(right.position.z > sedan.zFront);
-  close(both.position.x, 0);
-  assert.equal(left.intensity + right.intensity, 2 * LOW_BEAM.intensity);
-  assert.equal(both.intensity, LOW_BEAM.intensity);
+  const [beam, off] = lights.beams;
+  close(beam.position.x, 0);
+  close(beam.halfWidth, sedan.headlight[0]);
+  close(beam.position.y, sedan.headlight[1]);
+  assert.ok(beam.position.z > sedan.zFront);
+  assert.equal(beam.intensity, 0.5 * LOW_BEAM.intensity);
   assert.equal(off.intensity, 0);
-  assert.equal(lights.tails[2].intensity, 0);
+  assert.deepEqual([...lights.tails].map((t) => t.intensity > 0), [true, true, false, false]);
+  close(lights.tails[0].position.x, -sedan.taillight[0]);
+  close(lights.tails[1].position.x, sedan.taillight[0]);
   lights.add(sedan, identity, 1, { lamps });
   assert.equal(lights.full, true);
   lights.add(sedan, identity, 1, { lamps }); // no room: ignored
@@ -100,7 +99,7 @@ test('the nearest vehicles get a light for each headlamp, the others one as stro
 test('lamps follow the yaw and slope of the body and reuse starts afresh', () => {
   const pitch = -Math.atan(0.1), s = Math.sin(pitch), c = Math.cos(pitch);
   const matrix = { elements: [0, 0, -1, 0, s, c, 0, 0, c, -s, 0, 0, 30, 7.6, -10, 1] };
-  const lights = new VehicleLights(group(), 1, 0);
+  const lights = new VehicleLights(group(), 1);
   const place = (m) => { lights.begin(); lights.add(sedan, m, 1, { lamps: [0, 0, 0] }); lights.end(); return lights.beams[0]; };
   for (let i = 0; i < 2; i++) {
     const beam = place(matrix);
@@ -112,21 +111,21 @@ test('lamps follow the yaw and slope of the body and reuse starts afresh', () =>
   close(beam.target.position.y, beam.position.y);
 });
 
-test('brakes make the light behind a car stronger, and turn signals move it to their side and towards amber', () => {
-  const lights = new VehicleLights(group(), 1, 0);
-  const tail = (lamps) => {
+test('brakes make the light behind a car stronger, and a turn signal turns that on its side amber', () => {
+  const lights = new VehicleLights(group(), 1);
+  const tails = (lamps) => {
     lights.begin();
     lights.add(sedan, null, 1, { lamps });
-    const { position, color, intensity } = lights.tails[0];
-    return { x: position.x, z: position.z, green: color.g / color.r, intensity };
+    return lights.tails.map(({ position, color, intensity }) => ({ z: position.z, green: color.g / color.r, intensity }));
   };
-  const driving = tail([0, 0, 0]), braking = tail([1, 0, 0]), left = tail([0, 1, 0]), right = tail([0, 0, 1]), hazards = tail([0, 1, 1]);
+  const driving = tails([0, 0, 0])[0], braking = tails([1, 0, 0]), left = tails([0, 1, 0]);
   assert.ok(driving.z < sedan.zRear);
-  assert.ok(braking.intensity > 3 * driving.intensity);
-  close(braking.green, driving.green);
-  assert.ok(left.x > 0.2 && right.x < -0.2);
-  close(hazards.x, 0);
-  assert.ok(left.green > 5 * driving.green);
+  for (const tail of braking) {
+    assert.ok(tail.intensity > 3 * driving.intensity);
+    close(tail.green, driving.green);
+  }
+  close(left[0].green, driving.green); // the right one, at -x
+  assert.ok(left[1].green > 5 * driving.green);
 });
 
 test('the lamps light the city from dusk on only', () => {
