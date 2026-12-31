@@ -2,19 +2,21 @@ import * as THREE from 'three/webgpu';
 import { sculptPeople } from './people-models.js';
 import { WIDTH, packPeople } from './people-picture.js';
 
-// Everybody's bodies & clothes, made on load: the models, sculpted here, and the picture they wear, painted meanwhile by
-// workers
+// Everybody's bodies & clothes, made on load: the models, sculpted here, and the picture they wear, which workers paint
+// while the rest of the game loads
 
 const PAINTERS = 3;
 
-function paint({ tiles, height }) {
-  const data = new Uint8Array(WIDTH * height * 4), byName = new Map(tiles.map((t) => [t.name, t]));
-  const texture = new THREE.DataTexture(data, WIDTH, height);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = 4;
+const PEOPLE = packPeople(sculptPeople());
+const PEOPLE_TEXTURE = new THREE.DataTexture(new Uint8Array(WIDTH * PEOPLE.height * 4), WIDTH, PEOPLE.height);
+PEOPLE_TEXTURE.colorSpace = THREE.SRGBColorSpace;
+PEOPLE_TEXTURE.minFilter = THREE.LinearMipmapLinearFilter;
+PEOPLE_TEXTURE.magFilter = THREE.LinearFilter;
+PEOPLE_TEXTURE.generateMipmaps = true;
+PEOPLE_TEXTURE.anisotropy = 4;
+
+function paint(texture, tiles) {
+  const { data } = texture.image, byName = new Map(tiles.map((t) => [t.name, t]));
   let left = tiles.length;
   return new Promise((resolve, reject) => {
     for (let index = 0; index < PAINTERS; index++) {
@@ -25,14 +27,15 @@ function paint({ tiles, height }) {
         for (let j = 0; j < t.h; j++) data.set(part.subarray(j * t.w * 4, (j + 1) * t.w * 4), ((t.y + j) * WIDTH + t.x) * 4);
         if (--left) return;
         texture.needsUpdate = true;
-        resolve(texture);
+        resolve();
       };
       worker.postMessage({ index, count: PAINTERS });
     }
   });
 }
 
-const PEOPLE = packPeople(sculptPeople());
-const PEOPLE_TEXTURE = await paint(PEOPLE);
+/** Settles once the picture is there */
+const peoplePainted = paint(PEOPLE_TEXTURE, PEOPLE.tiles);
+peoplePainted.catch(() => {}); // (whoever waits for it finds out)
 
-export { PEOPLE, PEOPLE_TEXTURE };
+export { PEOPLE, PEOPLE_TEXTURE, peoplePainted };

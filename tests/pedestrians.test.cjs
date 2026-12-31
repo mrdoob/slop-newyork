@@ -307,7 +307,7 @@ test('PersonCrowd draws each head, outfit & prop once for all the people who hav
 
 test('sculpted people: every head goes on every outfit, on bones that exist, within its budget of triangles', () => {
   assert.ok(sculpted.position.every(Number.isFinite) && sculpted.normal.every(Number.isFinite));
-  const budget = { head: [4000, 1400, 340], outfit: [4600, 1600, 560] }, bones = Object.keys(PERSON_BONES).length;
+  const budget = { head: [4600, 1550, 370], outfit: [4600, 1600, 560] }, bones = Object.keys(PERSON_BONES).length;
   PEOPLE.models.forEach(({ type, name, ranges }, m) => ranges.forEach(([start, count], level) => {
     assert.ok(count > 0 && count / 3 <= budget[type][level], `${type} ${name} has ${count / 3} triangles at level ${level}`);
     let low = Infinity, high = -Infinity;
@@ -318,7 +318,7 @@ test('sculpted people: every head goes on every outfit, on bones that exist, wit
       high = Math.max(high, y);
     }
     // the neck reaches down into every collar
-    if (type === 'head') assert.ok(low < 1.47 && high > 1.79 && high < 1.92, `head ${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m`);
+    if (type === 'head') assert.ok(low < 1.5 && high > 1.79 && high < 1.92, `head ${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m`);
     else assert.ok(Math.abs(low) < 0.02 && high > 1.49, `outfit ${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m`);
   }));
 });

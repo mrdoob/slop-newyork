@@ -257,7 +257,7 @@ function createPersonMaterial(pose, order) {
   const dye = Fn(() => {
     const own = unpackColor(pose.element(base.add(APPEARANCE).add(kind.min(KIND.PLAIN).shiftRight(2))).element(kind.bitAnd(3)));
     const isPhone = kind.equal(KIND.PHONE), isCup = kind.equal(KIND.CUP);
-    const rough = select(kind.equal(KIND.HAIR), 1, select(kind.equal(KIND.SKIN), 0.64, select(kind.equal(KIND.SHOE).or(isPhone), 0.42, 0.86)));
+    const rough = select(kind.equal(KIND.HAIR), 1, select(kind.equal(KIND.SKIN), 0.7, select(kind.equal(KIND.SHOE).or(isPhone), 0.42, 0.86)));
     return vec4(select(isPhone, vec3(0.012), select(isCup, vec3(0.7, 0.67, 0.6), own)).mul(DYE_RANGE), rough);
   })();
   const vDye = varying(vertexStage(dye), 'vPersonDye').setInterpolation('flat');

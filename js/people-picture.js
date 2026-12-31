@@ -1,5 +1,7 @@
 import { PI, clamp, lerp, ease, curve } from './modelling.js';
-import { EYE_X, EYE_Y, vNeck, openFront, faceHeight } from './people-models.js';
+import {
+  EYE_X, EYE_Y, NOSE_Y, MOUTH_Y, MOUTH_X, HEAD_NU, HEAD_NV, vNeck, openFront, faceHeight, faceAt, headField, faceRelief, eyeOpening, lipEdges
+} from './people-models.js';
 
 // Paints the picture everybody wears: skin, hair, cloth & leather, pixel by pixel out of noise and curves. Each part is
 // painted on the surface it goes on, so that sizes are metres. Colours are what a person's dye is multiplied by (alpha 1)
@@ -31,90 +33,135 @@ const dark = (q, k) => { q.r *= k; q.g *= k; q.b *= k; };
 const cover = (q, k, r, g, b, m = 0) => { q.r = lerp(q.r, r, k); q.g = lerp(q.g, g, k); q.b = lerp(q.b, b, k); q.m = lerp(q.m, m, k); };
 
 // ---- Skin ----
-function face(q, s, { beard = 0, stubble = 0, age = 0, made = 0, woman = 0 }) {
+/**
+ * How open the surroundings of a face are, 0 to 1, by the same u & v as its picture: what is close by in front of a
+ * point keeps light from it
+ */
+function faceShade(f) {
+  const field = headField(f), nu = 40, nv = 96, half = (HEAD_NU - 1) / 2, open = new Float32Array(nu * nv), e = 0.0006;
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const [x, y, z] = faceAt(field, f, (i / (nu - 1)) * half, (j / (nv - 1)) * (HEAD_NV - 1)), d = field(x, y, z);
+    let nx = field(x + e, y, z) - d, ny = field(x, y + e, z) - d, nz = field(x, y, z + e) - d;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    let shut = 0;
+    for (const [h, k] of [[0.003, 0.3], [0.007, 0.34], [0.016, 0.34], [0.034, 0.3]]) shut += k * clamp((h - field(x + nx * h, y + ny * h, z + nz * h) + d) / h, 0, 1);
+    open[j * nu + i] = 1 - Math.min(0.9, shut);
+  }
+  return (u, v) => {
+    const x = Math.min(u, 1 - u) * 2 * (nu - 1), y = v * (nv - 1), i = Math.min(nu - 2, Math.floor(x)), j = Math.min(nv - 2, Math.floor(y)), o = j * nu + i;
+    return lerp(lerp(open[o], open[o + 1], x - i), lerp(open[o + nu], open[o + nu + 1], x - i), y - j);
+  };
+}
+
+function face(q, s) {
+  const { f } = s, { beard = 0, stubble = 0, age = 0, made = 0, woman = 0, freckles = 0, iris: hue = [0.05, 0.025, 0.012] } = f;
   const x = Math.abs(s.x), y = faceHeight(s.v), a = Math.abs(s.u - 0.5) * 2; // (a: 0 at the front, 1 at the back)
   const front = ease(0.03, 0.055, s.z);
-  dark(q, 0.95 + 0.09 * fbm(s.x * 90, y * 90) + 0.05 * (grain(s.i, s.j) - 0.5) * (1 - 0.6 * made));
-  tint(q, 0.5 * front * (bell(x, 0.044, 0.02) * bell(y, 1.652, 0.018) + 0.7 * bell(x, 0, 0.014) * bell(y, 1.641, 0.011)), 1.06, 0.82, 0.78);
-  // shade in the sockets, beside the nose, under it, the lip & the jaw
-  const ex = x - EYE_X, ey = y - EYE_Y, my = y - 1.6075, curl = (x / 0.0255) ** 2;
-  tint(q, front * (0.4 * bell(ex, -0.003, 0.021) * bell(ey, 0.0045, 0.012) + 0.1 * bell(ex, -0.002, 0.016) * bell(ey, -0.0105, 0.006)), 0.62, 0.5, 0.5);
-  tint(q, front * (0.35 * bell(x, 0.019, 0.006) * bell(y, 1.638, 0.012) + 0.25 * bell(x, 0, 0.014) * bell(y, 1.6265, 0.004) + 0.3 * bell(x, 0, 0.018) * bell(y, 1.5905, 0.005)), 0.6, 0.46, 0.44);
-  dark(q, 1 - 0.42 * ease(1.577, 1.563, y) * ease(1.5, 1.55, y) * ease(0.95, 0.4, a) - 0.12 * ease(1.56, 1.5, y));
-  const smile = 0.017 + 0.55 * (1.638 - y);
-  tint(q, front * (0.18 + 0.35 * age) * ink(x - smile, 0.0012 + 0.0016 * (1 - age)) * box(x, y, 0.017, 0.036, 1.603, 1.636), 0.6, 0.5, 0.5);
-  if (age) {
-    q.h -= 0.0009 * age * front * (ink(((y + 0.04 * x * x * 30) * 95 + noise(s.x * 60, 3)) % 1 / 95 - 0.005, 0.0004) * box(x, y, -1, 0.04, 1.712, 1.742));
-    q.h -= 0.0008 * age * bell(x, 0.0525, 0.005) * bell(y, 1.68, 0.012) * (0.5 + 0.5 * Math.sin(y * 1500 + x * 900));
-    tint(q, 0.35 * age * bell(ex, 0, 0.015) * bell(ey, -0.012, 0.003), 0.7, 0.55, 0.6);
-    dark(q, 1 - 0.1 * age * noise(s.x * 300, y * 300));
-  }
+  if (y > 1.775 || (s.z < -0.05 && y > 1.65)) { dark(q, 0.4); return; } // (hair is on it)
+  const ex = x - EYE_X - f.eyes, ey = y - EYE_Y - ex * f.slant, my = y - MOUTH_Y, ny = y - NOSE_Y + f.nose;
+  // blotches, pores & what blood shows through: cheeks, nose & chin are redder, the forehead yellower, a man's jaw greyer
+  dark(q, 0.96 + 0.08 * (1 - 0.5 * made) * fbm(s.x * 70 + 5, y * 70) + 0.05 * (1 - 0.6 * made) * (noise(s.x * 900, y * 900) - 0.5) + 0.03 * (grain(s.i, s.j) - 0.5));
+  const red = 0.75 * bell(x, 0.043, 0.02) * bell(y, 1.653, 0.018) + 0.8 * bell(x, 0.004, 0.012) * bell(ny, -0.002, 0.01) + 0.35 * bell(x, 0, 0.016) * bell(y, 1.585, 0.01) + 0.25 * fbm(s.x * 45, y * 45 + 9);
+  tint(q, front * red * (0.75 + 0.5 * made), 1.05, 0.83, 0.79);
+  tint(q, 0.5 * front * ease(1.7, 1.725, y), 1.02, 1, 0.93);
+  if (!woman) tint(q, 0.4 * ease(1.625, 1.608, y) * ease(1.55, 1.57, y) * ease(0.6, 0.4, a), 0.93, 0.95, 0.99);
+  if (freckles && front > 0) tint(q, freckles * front * ease(0.7, 0.78, noise(s.x * 420, y * 420)) * bell(y, 1.657, 0.02) * ease(0.065, 0.045, x), 0.72, 0.55, 0.42);
+  // Light that skin passes on makes its shade warm
+  const shut = 1 - (s.t.shade ??= faceShade(f))(s.u, s.v);
+  q.r *= 1 - 0.62 * shut; q.g *= 1 - 0.86 * shut; q.b *= 1 - 0.9 * shut;
+  dark(q, 1 - 0.3 * ease(1.577, 1.56, y) * ease(1.5, 1.55, y) * ease(0.95, 0.4, a));
   if (front > 0) {
-    // nostrils, lips
-    cover(q, 0.9 * front * bell(x, 0.0064, 0.0034) * bell(y, 1.6298, 0.0027), 0.03, 0.012, 0.01);
-    const lipTop = (0.0082 + 0.002 * woman) * (1 - curl) * (1 - 0.22 * bell(x, 0, 0.004)), lipLow = -(0.0095 + 0.002 * woman) * (1 - curl * curl);
-    const lips = curl < 1 ? ease(lipLow - 0.0012, lipLow + 0.0012, my) * ease(lipTop + 0.001, lipTop - 0.001, my) : 0;
-    if (made) tint(q, 0.85 * lips, 0.95, 0.3, 0.36); else tint(q, (0.6 + 0.2 * woman) * lips, 0.86, 0.5, 0.5);
-    dark(q, 1 + 0.14 * lips * bell(my, -0.0055, 0.002) - 0.12 * lips * noise(s.x * 1400, y * 90));
-    tint(q, 0.85 * ink(my, 0.0006) * ease(1.02, 0.7, curl), 0.22, 0.12, 0.12);
+    q.h += 0.55 * faceRelief(x, y, f, woman);
+    tint(q, 0.22 * front * bell(ex, -0.004, 0.018) * bell(ey, -0.009, 0.006) * (1 + age), 0.8, 0.66, 0.7); // under the eyes
+    tint(q, front * (0.12 + 0.3 * age) * bell(x - 0.0185 - 0.5 * (NOSE_Y - 0.002 - y), 0, 0.0022) * ease(1.644, 1.636, y) * ease(MOUTH_Y - 0.002, MOUTH_Y + 0.006, y), 0.6, 0.48, 0.48);
+    if (age) {
+      for (const [at, k] of [[1.7205, 0.8], [1.729, 1], [1.7365, 0.7]]) {
+        const line = y - at - 0.0018 * Math.sin(s.x * 130 + at * 900) + 1.2 * x * x;
+        q.h -= 0.0005 * k * age * bell(line, 0, 0.0009) * ease(0.042, 0.02, x) * (0.4 + 0.8 * noise(s.x * 90, at * 1000));
+      }
+      for (const k of [-1, 0, 1]) q.h -= 0.00035 * age * bell(ey - k * 0.0052 - (x - 0.047) * k * 0.45, 0, 0.0007) * ease(0.047, 0.05, x) * ease(0.061, 0.054, x);
+      q.h -= 0.0004 * age * bell(ex, 0, 0.013) * bell(ey + 0.0105 - ex * ex * 14, 0, 0.0009);
+      dark(q, 1 - 0.09 * age * noise(s.x * 260, y * 260));
+      tint(q, 0.5 * age * ease(0.8, 0.92, noise(s.x * 210 + 40, y * 210)), 0.84, 0.72, 0.64);
+    }
+    // inside the nostrils
+    if (x < 0.022) tint(q, front * 0.85 * bell(x, 0.0072 + f.wings * 0.6, 0.003 + f.wings * 0.25) * bell(ny, -0.0108, 0.0021), 0.16, 0.09, 0.08);
+    // lips, & the dark between them
+    const [up, down, line] = Math.abs(my) < 0.07 ? lipEdges(x, f.lips, MOUTH_X + f.mouth) : [0, 0, 0], c = x / (MOUTH_X + f.mouth), at = my - line;
+    const mouth = x < 0.05 && Math.abs(my) < 0.025;
+    const soft = made ? 0.0005 : 0.0011, lips = c < 1 && mouth ? ease(down - soft, down + soft, at) * ease(up + soft, up - soft, at) : 0;
+    if (mouth) {
+      if (made) tint(q, 0.8 * lips, 0.9, 0.36, 0.4); else tint(q, (0.72 + 0.1 * woman) * lips, 0.88, 0.55, 0.55);
+      dark(q, 1 + lips * (0.12 * bell(at, 0.55 * down, 0.0017) - 0.1 * ease(-0.001, 0.003, at) - 0.12 * noise(s.x * 1500, y * 80)));
+      tint(q, 0.88 * bell(at, 0, 0.0007) * ease(1.06, 0.8, c), 0.2, 0.1, 0.1);
+      tint(q, 0.4 * bell(x, MOUTH_X + f.mouth + 0.001, 0.0025) * bell(at, 0, 0.002), 0.5, 0.35, 0.35);
+    }
     // eyebrows, hair by hair
-    const t = (ex + 0.0155) / 0.034, by = ey - 0.0168 - 0.0034 * Math.sin(clamp(t, 0, 1) * 2.4) - 0.001 * woman, thick = (0.0036 - 0.0011 * woman) * ease(-0.04, 0.12, t) * ease(1.02, 0.55, t);
-    const strands = 0.45 + 0.75 * noise(x * 1300 - y * 1500 * (1 - t), y * 380 + x * 200);
-    tint(q, front * clamp(ease(thick + 0.0014, thick - 0.0012, Math.abs(by)) * strands * (t > -0.05 && t < 1.05 ? 1 : 0), 0, 0.92), 0.13, 0.1, 0.09);
+    if (ey > 0.005 && ey < 0.032) {
+      const t = (ex + 0.0165) / 0.036, by = ey - 0.0158 - 0.0035 * Math.sin(clamp(t, 0, 1) * 2.5) - 0.002 * woman, thick = (0.0039 - 0.0017 * woman) * ease(-0.06, 0.18, t) * ease(1.04, 0.5, t);
+      const lean = lerp(0.3, 2.6, clamp(t, 0, 1)), strand = noise((x - by / lean) * 1700, y * 160 + x * 90);
+      tint(q, front * clamp(ease(thick + 0.0014, thick - 0.0016, Math.abs(by)) * (0.38 + 0.9 * strand) * (t > -0.06 && t < 1.06 ? 1 : 0), 0, 0.93), lerp(0.15, 0.5, age), lerp(0.115, 0.5, age), lerp(0.1, 0.5, age));
+    }
     // eyes: white, iris, pupil & a glint, under the shade of the upper lid; lashes
-    const e = ex / 0.0154, open = 1 - e * e, up = (0.0061 + 0.0006 * woman) * Math.max(0, open) ** 0.75, down = -0.0046 * Math.max(0, open);
-    const eye = open > 0 ? ease(-0.0003, 0.0003, Math.min(up - ey, ey - down)) : 0;
-    if (made) tint(q, 0.45 * bell(ex, 0.002, 0.013) * bell(ey, 0.0085, 0.0035), 0.62, 0.42, 0.45);
-    if (eye > 0) {
-      const r = Math.hypot(ex, ey - 0.0003), iris = ease(0.0071, 0.0065, r), white = 0.42 - 0.24 * ease(0.0005, 0.0055, ey) - 0.18 * e * e;
-      const fibre = 0.75 + 0.5 * noise(Math.atan2(ey, ex) * 9, r * 300);
-      cover(q, eye, lerp(white, 0.085 * fibre, iris), lerp(white * 0.93, 0.045 * fibre, iris), lerp(white * 0.9, 0.024 * fibre, iris));
-      cover(q, eye * ease(0.0034, 0.0029, r), 0.004, 0.004, 0.004);
-      cover(q, eye * ease(0.0013, 0.0007, Math.hypot(s.x < 0 ? ex + 0.002 : ex - 0.002, ey - 0.0022)), 0.9, 0.92, 0.95);
-      tint(q, eye * bell(ex, -0.0145, 0.003), 0.8, 0.45, 0.42);
+    const near = Math.abs(ex) < 0.018 && Math.abs(ey) < 0.014, [lidUp, lidDown] = near ? eyeOpening(ex, woman) : [0, 0], e = near ? ex / 0.0152 : 9;
+    if (made) tint(q, 0.4 * bell(ex, 0.002, 0.013) * bell(ey, 0.0085, 0.0035), 0.66, 0.48, 0.5);
+    if (Math.abs(e) < 1) {
+      const eye = ease(-0.0003, 0.0003, Math.min(lidUp - ey, ey - lidDown)), r = Math.hypot(ex, ey - 0.0003), iris = ease(0.0063, 0.0056, r);
+      const white = 0.43 - 0.27 * ease(0.0045, -0.0002, lidUp - ey) - 0.2 * e * e, fibre = (0.6 + 0.6 * noise(Math.atan2(ey, ex) * 9, r * 300)) * (1 - 0.65 * ease(0.0047, 0.006, r)) * (1 + 0.5 * ease(0.001, -0.004, ey));
+      cover(q, eye, lerp(white, hue[0] * fibre, iris), lerp(white * 0.9, hue[1] * fibre, iris), lerp(white * 0.86, hue[2] * fibre, iris));
+      cover(q, eye * ease(0.0029, 0.0024, r), 0.004, 0.004, 0.004);
+      tint(q, eye * iris * ease(0.0035, 0.0008, lidUp - ey), 0.4, 0.4, 0.4);
+      cover(q, eye * ease(0.0012, 0.0006, Math.hypot(s.x < 0 ? ex + 0.0018 : ex - 0.0018, ey - 0.002)), 0.85, 0.87, 0.9);
+      tint(q, eye * bell(ex, -0.0142, 0.0022), 0.95, 0.5, 0.47);
+      q.h *= 1 - eye;
     }
-    if (Math.abs(e) < 1.12) {
-      const lash = up + (e > 0.75 ? (e - 0.75) * 0.003 : 0);
-      tint(q, ink(ey - lash, 0.0009 + 0.0005 * woman + 0.0005 * made), 0.07, 0.05, 0.05);
-      tint(q, 0.5 * ink(ey - down, 0.0004 + 0.0002 * made), 0.35, 0.25, 0.24);
-      tint(q, 0.45 * ink(ey - up - 0.0038 * Math.sqrt(Math.max(0, 1 - e * e * 0.8)), 0.0007), 0.55, 0.4, 0.4); // (the lid's crease)
+    if (Math.abs(e) < 1.14) {
+      const wing = lidUp + (e > 0.8 ? (e - 0.8) * 0.003 * (woman + made) : 0);
+      tint(q, 0.9 * ease(0.0012 + 0.0005 * woman + 0.0005 * made, 0, Math.abs(ey - wing - 0.0002)) * ease(-1.1, -0.7, e), 0.1, 0.07, 0.065);
+      tint(q, 0.55 * bell(ey, lidDown - 0.0002, 0.0006 + 0.0003 * made), 0.42, 0.3, 0.29);
+      tint(q, 0.5 * bell(ey, lidUp + 0.0036, 0.0008) * ease(1.1, 0.8, Math.abs(e)), 0.6, 0.45, 0.45); // (the lid's crease)
     }
-    // beard
+    // Beards: denser on the chin & under the nose, thin on the cheeks, none beside the lower lip
     const hair = Math.max(beard, stubble);
-    if (hair) {
-      const cheek = 1.609 + 0.038 * ease(0.034, 0.072, x) - 0.004 * bell(x, 0.03, 0.01), under = ease(1.548, 1.562, y);
-      const chin = ease(cheek + 0.004, cheek - 0.004, y) * under * ease(0.55, 0.42, a), tash = ease(0.0005, 0.003, my - lipTop) * ease(1.628, 1.6245, y) * ease(0.031, 0.026, x) * ease(1.609, 1.6095, y + 0.02);
-      const bare = Math.max(lips, bell(x, 0.013, 0.006) * bell(my, -0.0115, 0.003) * 0.7), there = Math.max(chin, tash) * (1 - bare);
-      const hairs = noise(s.x * 1500 + y * 300, y * 420);
-      tint(q, there * (beard ? 0.86 * (0.72 + 0.4 * hairs) : stubble * (0.55 + 0.7 * grain(s.i * 3, s.j * 7))), age ? 0.55 : 0.14, age ? 0.55 : 0.115, age ? 0.56 : 0.1);
-      if (beard) q.h += 0.0022 * there * (0.6 + 0.4 * hairs);
+    if (hair && y < 1.665) {
+      const uneven = 0.006 * (noise(s.x * 160, y * 160) - 0.5), cheek = 1.604 + 0.05 * ease(0.03, 0.074, x) + uneven;
+      const under = ease(1.54, 1.566, y) * ease(0.56, 0.44, a), jaw = ease(cheek + 0.012, cheek - 0.01, y) * under;
+      const tash = ease(up - 0.0006, up + 0.0024, at) * ease(0.0205, 0.0125, at + 0.22 * x + uneven) * ease(0.04, 0.026, x) * (1 - 0.35 * bell(x, 0, 0.002));
+      const beside = bell(x, 0.0305, 0.0055) * ease(1.626, 1.612, y) * ease(1.592, 1.602, y);
+      const bare = Math.max(lips, 0.6 * bell(x, 0.012, 0.004) * bell(at, down - 0.0045, 0.0028)), there = Math.max(jaw, tash, 0.85 * beside) * (1 - bare);
+      const hairs = 0.6 * noise(s.x * 1300 + y * 500, y * 340) + 0.4 * noise(s.x * 2100 - y * 600, y * 500 + 9);
+      const full = beard ? clamp(there * 1.45 - 0.85 * hairs * (1.2 - there), 0, 1) * 0.92 : there * stubble * (0.35 + 0.75 * noise(s.x * 1600, y * 1600));
+      const [r, g, b] = age ? [0.6, 0.6, 0.62] : beard ? [0.13, 0.1, 0.085] : [0.3, 0.28, 0.28];
+      tint(q, full, r, g, b);
+      if (beard) dark(q, 1 + 0.5 * full * (hairs - 0.45));
     }
   }
   // the scalp shows as shadow under the hair
   const scalp = Math.max(ease(1.752, 1.768, y) * ease(0.02, 0.05, s.z), ease(0.055, 0.02, s.z) * ease(1.664, 1.7, y), ease(-0.02, -0.05, s.z) * ease(1.6, 1.63, y));
   tint(q, 0.72 * scalp, 0.22, 0.18, 0.16);
 }
-const FACES = { faceMan: {}, faceStubble: { stubble: 0.55 }, faceBeard: { beard: 1 }, faceOld: { age: 1, stubble: 0.3 }, faceWoman: { woman: 1 }, faceMadeUp: { woman: 1, made: 1 }, faceOldWoman: { woman: 1, age: 0.8 } };
 const skin = (q, s) => dark(q, 0.93 + 0.1 * fbm(s.x * 60, s.y * 60) + 0.05 * (grain(s.i, s.j) - 0.5));
 
 // ---- Hair ----
-// density: how much of it there is at the ends, gaps: how much is missing all over; wave: how the strands run
-const strands = (wave, gaps, curl = 0, ragged = 0.2) => (q, s) => {
-  const u = s.u * 150 + wave * (Math.sin(s.v * 9 + s.u * 24) + 0.5 * Math.sin(s.v * 21 + s.u * 60)), v = s.v * 5;
+// How each kind runs: wave (sideways), gaps (how much is missing all over), curl, ragged (how uneven it ends), short (how
+// many locks follow each other from the crown to the ends)
+const strands = ({ wave = 0, gaps = 0, curl = 0, ragged = 0.1, short = 0, many = 150 }) => (q, s) => {
+  const bend = wave * (2.4 * noise(s.u * 17, s.v * 3.1) + 0.5 * noise(s.u * 52, s.v * 8)) + short * 0.7 * noise(s.u * 60, s.v * 12), u = s.u * many + bend, v = s.v * (5 + short * 4);
   let shine, there;
   if (curl) {
     const c = fbm(s.u * 95, s.v * 42), d = noise(s.u * 210, s.v * 95);
     shine = 0.5 + 0.95 * c * (0.5 + d);
-    there = c * 0.7 + d * 0.3;
+    there = c * 0.6 + d * 0.4;
     q.h = 0.003 * c;
   } else {
-    const fine = noise(u * 2.6, v * 1.3), lock = noise(u * 0.32, v * 0.6);
-    shine = 0.42 + 0.55 * fine + 0.4 * lock + 0.22 * bell(s.v, 0.42, 0.16);
-    there = 0.4 * noise(u * 2.9, v * 0.5) + 0.3 * noise(u * 1.1, v * 0.4) + 0.3 * lock;
-    q.h = 0.002 * lock + 0.0006 * fine;
+    const fine = noise(u * 2.6, v * 1.3), hairs = noise(u * 1.15, v * 0.8), lock = noise(u * 0.3, v * 0.6);
+    shine = many > 150 ? 0.56 + 0.42 * fine + 0.18 * hairs + 0.14 * lock : 0.42 + 0.5 * fine + 0.32 * hairs + 0.18 * lock + 0.22 * bell(s.v, 0.42, 0.16);
+    there = 0.55 * noise(u * 2.9, v * 0.5) + 0.37 * hairs + 0.08 * lock;
+    q.h = 0.0008 * lock + 0.0005 * hairs;
   }
-  dark(q, shine);
-  const own = gaps * ease(0.1, 0.45, s.v), thin = own + (1 - own) * ease(1 - ragged, 1.02, s.v) * 0.95;
+  dark(q, shine * lerp(1, 0.8, ease(0.75, 1, s.v)));
+  const own = gaps * ease(0.1, 0.45, s.v), thin = own + (1 - own) * ease(1 - ragged, 1.01, s.v) * 0.95;
   q.m = clamp(0.5 + (there - thin * 0.86) * 5, 0, 1);
 };
 
@@ -197,18 +244,29 @@ const laces = (q, s, tone) => {
 };
 
 const PAINT = {
-  ...Object.fromEntries(Object.entries(FACES).map(([name, how]) => [name, (q, s) => face(q, s, how)])),
+  face,
   skin,
   bareArm: skin,
   bareLeg: (q, s) => { skin(q, s); tint(q, 0.3 * bell(s.y, 0.5, 0.03) * ease(0, 0.04, s.z), 0.85, 0.7, 0.68); },
   hand: (q, s) => { skin(q, s); tint(q, 0.35 * ease(0.6, 1, s.v), 0.95, 0.75, 0.72); },
   finger: (q, s) => { skin(q, s); dark(q, 1 - 0.2 * bell(s.v, 0.5, 0.05) - 0.15 * bell(s.v, 0.25, 0.04)); cover(q, box(s.u, s.v, 0.6, 0.9, 0.8, 0.96) * 0.5, 1.25, 1.1, 1.08, 1); },
-  ear: (q, s) => { skin(q, s); tint(q, 0.55 * ease(0.62, 0.3, s.v) + 0.4 * ease(0.93, 1, s.v), 0.62, 0.42, 0.4); tint(q, 0.3 * ease(0.6, 0.9, s.v), 1.05, 0.8, 0.76); },
-  hairShort: strands(0.6, 0, 0, 0.25), hairShortWisps: strands(0.8, 0.42, 0, 0.35),
-  hairLong: strands(0.4, 0, 0, 0.1), hairLongWisps: strands(0.5, 0.42, 0, 0.2),
-  hairWavy: strands(1.5, 0, 0, 0.15), hairWavyWisps: strands(1.9, 0.42, 0, 0.3),
-  hairCurly: strands(0, 0, 1, 0.15), hairCurlyWisps: strands(0, 0.5, 1, 0.3),
-  hairLocks: strands(1.1, 0.05, 0, 0.3), hairLocksWisps: strands(1.5, 0.45, 0, 0.4),
+  ear: (q, s) => {
+    skin(q, s);
+    // the rim, the ridge inside it that forks at the top, the bowl & the way in
+    const a = s.u * 2 * PI, up = Math.cos(a), back = Math.sin(a), r = s.v, fold = 0.5 + 0.07 * Math.sin(a * 2);
+    tint(q, 0.7 * bell(r, 0.63 + 0.03 * up, 0.075) * ease(-0.95, -0.4, up) * ease(-0.7, -0.1, back + 0.5 * up), 0.6, 0.4, 0.38);
+    tint(q, 0.75 * ease(fold, 0.2, r), 0.5, 0.32, 0.3);
+    tint(q, 0.8 * ease(0.26, 0.1, Math.hypot(r * back + 0.17, r * up + 0.1)), 0.25, 0.14, 0.13);
+    tint(q, 0.6, 0.95, 0.72, 0.66);
+    dark(q, 1 + 0.12 * bell(r, 0.5, 0.05) - 0.25 * ease(0.93, 1, r));
+  },
+  hairBuzz: (q, s) => { const k = noise(s.u * 330, s.v * 150); dark(q, 0.55 + 0.5 * k); q.m = clamp(0.5 + (0.35 * k + 0.65 * grain(s.i, s.j) - 0.9 * ease(0.86, 1, s.v)) * 4, 0, 1); },
+  hairShort: strands({ wave: 0.6, short: 1 }), hairShortWisps: strands({ wave: 0.8, gaps: 0.45, ragged: 0.2, short: 1 }),
+  hairLong: strands({ wave: 0.5, many: 260 }), hairLongWisps: strands({ wave: 0.7, gaps: 0.42, ragged: 0.2, many: 260 }),
+  hairWaves: strands({ wave: 2.2, many: 260 }), hairWavesWisps: strands({ wave: 2.6, gaps: 0.42, ragged: 0.2, many: 260 }),
+  hairWavy: strands({ wave: 1.3, ragged: 0.14, short: 0.7 }), hairWavyWisps: strands({ wave: 1.6, gaps: 0.42, ragged: 0.25, short: 0.7 }),
+  hairCurly: strands({ curl: 1, ragged: 0.08 }), hairCurlyWisps: strands({ curl: 1, gaps: 0.5, ragged: 0.2 }),
+  hairBack: strands({ wave: 0.2, ragged: 0.07 }), hairKnot: strands({ wave: 1 }), hairLocks: strands({ wave: 1.1, gaps: 0.05, ragged: 0.3 }),
   knitHat: (q, s) => { dark(q, 0.92 + 0.12 * grain(s.i, s.j)); ribs(q, s.u * 210); seam(q, s.v - 0.72, 0.4); q.h += 0.004 * ease(0.71, 0.74, s.v); },
   cap: (q, s) => {
     weave(q, s);
@@ -384,9 +442,9 @@ const ENCODE = Uint8Array.from({ length: 4097 }, (_, i) => {
 
 /** Paints a tile as sRGB bytes, with a border that keeps its neighbours out of its smaller copies */
 function paintTile(t) {
-  const data = new Uint8Array(t.w * t.h * 4), paint = PAINT[t.name], w = t.w - 2 * GUTTER, h = t.h - 2 * GUTTER, { nu, nv, points: P } = t;
+  const data = new Uint8Array(t.w * t.h * 4), paint = PAINT[t.f ? 'face' : t.name], w = t.w - 2 * GUTTER, h = t.h - 2 * GUTTER, { nu, nv, points: P } = t;
   const color = new Float32Array(w * h * 4), relief = new Float32Array(w * h);
-  const q = { r: 1, g: 1, b: 1, m: 1, h: 0 }, s = { x: 0, y: 0, z: 0, u: 0, v: 0, i: 0, j: 0 };
+  const q = { r: 1, g: 1, b: 1, m: 1, h: 0 }, s = { x: 0, y: 0, z: 0, u: 0, v: 0, i: 0, j: 0, t, f: t.f };
   for (let j = 0; j < h; j++) {
     const v = j / (h - 1), b = Math.min(nv - 2, Math.floor(v * (nv - 1))), fv = v * (nv - 1) - b;
     for (let i = 0; i < w; i++) {
