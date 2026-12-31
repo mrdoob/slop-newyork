@@ -70,7 +70,7 @@ function face(q, s) {
   // what blood, bone & shade do to its tones
   if (front > 0) {
     const shaven = woman ? 0 : ease(1.634, 1.624, y);
-    tone(q, front * (1 - 0.55 * bell(y, 1.635, 0.0085) * ease(0.03, 0.02, x) - 0.35 * bell(x, 0.018, 0.009) * bell(y, 1.681, 0.009) - (0.2 + 0.45 * deep) * shaven), 'skin', woman, x, y, 0.35 * shaven);
+    tone(q, front * (1 - (0.6 + 0.12 * woman) * bell(y, 1.634, 0.0085) * ease(0.03, 0.02, x) - 0.35 * bell(x, 0.018, 0.009) * bell(y, 1.681, 0.009) - (0.2 + 0.45 * deep) * shaven), 'skin', woman, x, y, 0.35 * shaven);
   }
   tint(q, ease(0.05, 0.07, x) * ease(1.58, 1.62, y), 0.84, 0.82, 0.8);
   tint(q, ease(0.028, 0.05, x + (1.6 - y) * 0.5) * ease(1.618, 1.59, y), 0.78, 0.76, 0.72);
@@ -95,7 +95,7 @@ function face(q, s) {
     if (x < 0.026 && Math.abs(y - 1.637) < 0.014) {
       const wx = (x - 0.0125) / 0.0068, wy = (y - 1.6378) / 0.0066;
       tint(q, 0.35 * front * bell(Math.hypot(wx, wy), 1, 0.16) * ease(-0.45, 0.35, wx) * ease(-1.05, -0.6, wy) * ease(1.1, 0.7, wy), 0.6, 0.42, 0.4);
-      tint(q, 0.85 * front * ease(1.25, 0.6, Math.hypot((x - 0.0078) / 0.0043, (y - 1.6322 - 0.12 * (x - 0.0078)) / 0.0017)), 0.3, 0.17, 0.15);
+      tint(q, (0.8 - 0.2 * woman) * front * ease(1.3, 0.5, Math.hypot((x - 0.0076) / (0.0041 - 0.0006 * woman), (y - 1.6312 - 0.12 * (x - 0.0076)) / 0.0015)), 0.36, 0.22, 0.2);
     }
     // lips, soft at their edges, & the dark between them
     const mouth = x < 0.05 && Math.abs(my) < 0.025, [up, down, line] = mouth ? lipEdges(x, f) : [0, 0, 0], c = x / MOUTH_X, at = my - line;
