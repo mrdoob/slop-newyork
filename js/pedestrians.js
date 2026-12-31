@@ -1833,7 +1833,7 @@ class PersonRig {
     if (own < 1) _qa.multiply(blend(joint(CLIP.HEAD, _q2), _q.identity(), own));
     this.writeBone(BONE.HEAD, _qa, this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v));
 
-    // Arms off the captured motion: energetic "cheek-to-hip-pocket" pump in run; backswing -> upward punch
+    // Arms off the clips: energetic "cheek-to-hip-pocket" pump in run; backswing -> upward punch
     // -> open downward sweep in jumps (or contralateral hurdle sail in running jumps); soft counterweight on landing
     const armSignal = lerp(this.arm, this.thighSplit, 0.65 * g);
     const armScale = this.armSwing * Math.max(g, 0.35 * smooth(0.4, 2.2, Math.abs(this.yawRate)));
