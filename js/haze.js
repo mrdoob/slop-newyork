@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { lowBeam } from './vehicle-lights.js';
 import {
   Fn, If, Loop, Continue, float, int, ivec2, vec2, vec3, vec4, uniform, uniformArray, array, texture, textureSize, screenCoordinate, screenUV,
   getViewPosition, isBackgroundDepth, smoothstep, mix, max, min, exp, atan, tan, rtt
@@ -19,6 +20,7 @@ const SHADE_SOFTNESS = 2; // m, half of the height over which the light comes in
 const SUN_G = 0.7, LAMP_G = 0.45; // how much of the light goes on forwards
 const EVEN = 0.35; // the share of the sun's light that goes everywhere, so shafts show from the side
 const LAMPS = 32, LAMP_SAMPLES = 4;
+const LOW_BEAM_SHARE = 0.03; // what a low beam counts for next to lamps that shine all around, as it is so narrow
 const LAMP_FADE = 0.6; // lamps as weak as this share of the weakest that has a place are fading out
 const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 
@@ -33,7 +35,7 @@ function pickLamps(lights, eye, forward, count, picked = []) {
     const dx = e[12] - eye.x, dy = e[13] - eye.y, dz = e[14] - eye.z;
     const ahead = dx * forward.x + dy * forward.y + dz * forward.z;
     if (ahead < -light.distance) continue; // it lights nothing in front of the camera
-    light.userData.hazeRank = light.intensity / (dx * dx + dy * dy + dz * dz + 100);
+    light.userData.hazeRank = light.intensity * (light.isLowBeam ? LOW_BEAM_SHARE : 1) / (dx * dx + dy * dy + dz * dz + 100);
     picked.push(light);
   }
   picked.sort((a, b) => b.userData.hazeRank - a.userData.hazeRank);
@@ -57,7 +59,7 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
   scene.traverse((o) => { if (o.isSpotLight || o.isPointLight) lights.push(o); });
   const vectors = () => Array.from({ length: LAMPS }, () => new THREE.Vector4());
   const places = uniformArray(vectors()); // xyz, and how far it reaches
-  const beams = uniformArray(vectors()); // its direction, as long as its decay, and the cosine of its cone
+  const beams = uniformArray(vectors()); // its direction, as long as its decay, and the cosine of its cone, or less than -4 for a low beam
   const colors = uniformArray(vectors()); // its light, and the cosine of where the edge of the cone starts to fade
   const lampCount = uniform(0, 'int');
 
@@ -117,7 +119,11 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
         const d2 = off2.add(t.mul(t)).toConst();
         const d = d2.sqrt().toConst();
         const out = eye.add(direction.mul(along.add(t))).sub(place.xyz).div(d).toConst(); // the way the light goes
-        const cone = smoothstep(beam.w, color.w, out.dot(beam.xyz.div(decay)));
+        const aim = beam.xyz.div(decay).toConst();
+        const cone = float(0).toVar();
+        If(beam.w.lessThan(-4), () => { cone.assign(lowBeam(out, aim, vec3(0, 1, 0))); }).Else(() => {
+          cone.assign(smoothstep(beam.w, color.w, out.dot(aim)));
+        });
         const window = d.div(place.w).pow(4).oneMinus().clamp().pow2();
         got.addAssign(cone.mul(window).mul(max(d, 0.4).pow(decay.negate())).mul(scatter(out.dot(direction).negate(), LAMP_G)).mul(d2));
       });
@@ -172,7 +178,7 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
       const strength = lamp.intensity * lamp.userData.hazeFade;
       if (lamp.isSpotLight) {
         target.setFromMatrixPosition(lamp.target.matrixWorld).sub(position).setLength(lamp.decay);
-        beams.array[i].set(target.x, target.y, target.z, Math.cos(lamp.angle));
+        beams.array[i].set(target.x, target.y, target.z, lamp.isLowBeam ? -5 : Math.cos(lamp.angle));
         colors.array[i].set(lamp.color.r * strength, lamp.color.g * strength, lamp.color.b * strength, Math.cos(lamp.angle * (1 - lamp.penumbra)));
       } else {
         beams.array[i].set(0, -lamp.decay, 0, -3); // a cone all around

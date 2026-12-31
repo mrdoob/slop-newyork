@@ -1,5 +1,4 @@
 import * as THREE from 'three/webgpu';
-import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { buildCityGrid } from './city-grid.js';
 import { buildBoroughs } from './boroughs.js';
 import { buildLandmarks } from './landmarks.js';
@@ -8,6 +7,9 @@ import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
 import { buildRoadPaint } from './road-paint.js';
 import { ThirdPersonControllerManager } from './controllers.js';
+import { VehicleLighting, lampScale } from './vehicle-lights.js';
+import { LampGlare } from './lamp-glare.js';
+import { cityUniforms } from './tsl-materials.js';
 import { CameraSystem } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { createStreetLight } from './street-light.js';
@@ -40,7 +42,7 @@ async function initApp() {
   });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
+  renderer.lighting = new VehicleLighting(256, 32, 28, 48);
   container.appendChild(renderer.domElement);
 
   await renderer.init();
@@ -89,6 +91,7 @@ async function initApp() {
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
   // inside the property line anyway, so the road network (lanes & sidewalks) doesn't need them.
   // Elevated building sections that clear even a bus don't obstruct ground traffic.
+  const lampGlare = new LampGlare(scene);
   const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
     ...cityGrid.footprints,
     ...streetDetails.footprints,
@@ -97,9 +100,9 @@ async function initApp() {
     plazas: cityGrid.plazas,
     // (people walk close by the buildings turned along their streets too)
     obstacles: allColliders.filter((c) => c.obb && (c.minY ?? 0) < 2.4)
-  });
+  }, lampGlare);
   loading.mark('traffic');
-  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.crunch);
+  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.crunch, lampGlare);
   await loading.show('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   loading.mark('roadPaint');
@@ -172,7 +175,7 @@ async function initApp() {
   // 5. Effects and interface
   await loading.show('Setting up visual effects, map and interface...', 'ui');
   const { camera } = cameraSystem;
-  const rendering = createRendering({ renderer, scene, camera, lightingSystem, streetLight, heightMap, shade });
+  const rendering = createRendering({ renderer, scene, camera, lightingSystem, streetLight, heightMap, shade, lampGlare });
   const { renderPipeline, colorGrade } = rendering;
   window.addEventListener('resize', () => {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
@@ -205,6 +208,7 @@ async function initApp() {
     controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
     cameraSystem.update(dt, elapsed);
     streetDetails.signalClock.value = elapsed;
+    lampGlare.begin(camera, lampScale(cityUniforms.uInteriorGlow.value));
     trafficSystem.update(
       dt,
       elapsed,
@@ -235,6 +239,8 @@ async function initApp() {
     }
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
+    controllerManager.addLampGlare(lampGlare);
+    lampGlare.flush(camera, !warmedUp);
     rendering.haze.update();
 
     // Render frame via TSL RenderPipeline (G-buffer, GTAO, SSR, lighting, scene & bloom)

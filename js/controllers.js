@@ -43,7 +43,7 @@ import {
   createRotorDisc
 } from './helicopter.js';
 import { PersonCrowd, PersonRig } from './pedestrians.js';
-import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight, headlightBeamScale } from './vehicle-lights.js';
+import { VehicleLights, lampScale } from './vehicle-lights.js';
 import { bryantParkLawn } from './landmarks.js';
 import { polygonContact } from './building-collision.js';
 import { resolveVehicleContact } from './vehicle-physics.js';
@@ -649,7 +649,7 @@ class ThirdPersonControllerManager {
       wheels.push({ steerPivot, tire, isFront: wc.isFront });
     }
 
-    // 5. Ground contact shadow and paired headlight spotlights
+    // 5. Ground contact shadow and the light of the lamps
     const carShadowGeo = new THREE.PlaneGeometry(2.38, 6.1);
     carShadowGeo.rotateX(-Math.PI * 0.5);
     const carShadow = new THREE.Mesh(carShadowGeo, createContactShadowMaterial());
@@ -657,13 +657,7 @@ class ThirdPersonControllerManager {
     carShadow.renderOrder = 998;
     root.add(carShadow);
 
-    const headLights = [];
-    for (const side of [-1, 1]) {
-      const spot = createVehicleHeadlight();
-      placeVehicleHeadlight(spot, spec, side);
-      chassisPivot.add(spot, spot.target);
-      headLights.push(spot);
-    }
+    const lights = new VehicleLights(chassisPivot, 1, 1);
 
     this.scene.add(root);
 
@@ -673,7 +667,8 @@ class ThirdPersonControllerManager {
       mesh: root,
       chassisPivot,
       carState,
-      headLights,
+      spec,
+      lights,
       wheels,
       wheelBlur: taxiWheelMat.userData.wheelBlur,
       position: new THREE.Vector3(3.3, 0.0, SPAWN_Z + 12),
@@ -1220,13 +1215,12 @@ class ThirdPersonControllerManager {
 
     // Modulate clustered vehicle & bike lights by time of day (off during Midday & Golden Hour; fade in at Dusk & Night)
     const glow = cityUniforms && cityUniforms.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0.48;
-    const beamScale = headlightBeamScale(glow);
+    const beamScale = lampScale(glow);
     const car = this.entities.car;
-    if (car.headLights) {
-      for (const spot of car.headLights) {
-        // Accelerating does not change the headlamp output or range.
-        spot.intensity = HEADLIGHTS.intensity * beamScale;
-      }
+    if (car.lights) {
+      car.lights.begin();
+      if (beamScale > 0.001) car.lights.add(car.spec, null, beamScale, { lamps: this.carLamps() });
+      car.lights.end();
     }
     const bike = this.entities.cyclist;
     if (bike.headLight) {
@@ -1306,6 +1300,18 @@ class ThirdPersonControllerManager {
       h.crew.end();
       if (h.crew.updates > 2) h.crewShown = false; // (until then it draws one, to compile)
     }
+  }
+
+  /** The state of the player's car's lamps: brake, left & right turn */
+  carLamps() {
+    const state = this.entities.car.carState?.value;
+    return [state?.x || 0, 0, 0];
+  }
+
+  /** Adds the lamps of the player's car to the LampGlare. Once it is where it is drawn. */
+  addLampGlare(glare) {
+    const { spec, chassisPivot } = this.entities.car;
+    glare.add(spec, chassisPivot.matrixWorld, this.carLamps());
   }
 
   updatePerson(dt) {
