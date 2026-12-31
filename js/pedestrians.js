@@ -1803,7 +1803,7 @@ class PersonRig {
    * Riding a bicycle: `root` (Object3D) is the bike frame (pose in its parent's space, e.g. the scene), `crank` the
    * pedal crank angle. Seat, bars and bottom bracket in the frame's space (metres, +Z forward).
    */
-  ride(root, crank, { seat, bars, gripHalf = 0.22, bracket, crankLength = 0.17 }) {
+  ride(root, crank, { seat, bars, gripHalf = 0.22, bracket, crankLength = 0.17, steering }, steer = 0) {
     const s = this.s;
     this.gait = 0;
     this.run = 0;
@@ -1817,7 +1817,10 @@ class PersonRig {
     this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
     _qChest.copy(_qPelvis).multiply(qX(_q, 0.2));
     this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
-    _qa.copy(_qRoot).multiply(qX(_q, -0.12));
+    // The head stays nearly level as the bicycle leans, and looks into the turn
+    _fwd.set(0, 0, 1).applyQuaternion(_qRoot);
+    const lean = Math.asin(Math.max(-1, Math.min(1, _v.set(1, 0, 0).applyQuaternion(_qRoot).y)));
+    _qa.setFromAxisAngle(_fwd, -lean * 0.75).multiply(_qRoot).multiply(qY(_q, Math.max(-0.35, Math.min(0.35, steer * 0.4 - lean * 0.5)))).multiply(qX(_q, -0.12));
     this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v);
     this.writeBone(BONE.HEAD, _qa, _v);
     this.headPosition = (this.headPosition || new THREE.Vector3()).copy(_v);
@@ -1830,7 +1833,9 @@ class PersonRig {
     for (let i = 0; i < 2; i++) {
       const side = SIDES[i];
       this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
-      toWorld(_target.set(side * gripHalf, bars.y + 0.02, bars.z - 0.07));
+      _target.set(side * gripHalf, bars.y + 0.02, bars.z - 0.07);
+      if (steer) _target.sub(steering.point).applyAxisAngle(steering.axis, steer).add(steering.point);
+      toWorld(_target);
       _pole.set(side * 0.6, -1, -0.4).applyQuaternion(_qRoot);
       this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _fwd, side * ARM_BIND_ABDUCTION);
       // (palms down over the grips)
