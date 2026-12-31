@@ -787,6 +787,14 @@ const TOPS = {
     bareArms(f, 0.08);
     chestSkin(f);
   },
+  striped: (f) => { // (long sleeves)
+    top('striped', { hem: f ? 0.94 : 0.9, fit: f ? 0.008 : 0.013, loose: f ? 0.35 : 0.65, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { fit: 0.009, folds: 1.1 }, f);
+    chestSkin(f);
+  },
+  flannel: (f) => { // (worn over the trousers)
+    top('flannel', { hem: 0.88, fit: 0.016, loose: 0.7, folds: 1.1, top: [1.494, 1.528] }, { fit: 0.012, folds: 1.2 }, f);
+    neckband(COLLARS.shirt, { top: [1.494, 1.528], fit: 0.016, tile: ['flannelCollar', 128, 64], open: 0.1 }, f);
+  },
   hoodie: (f) => {
     top('hoodie', { hem: 0.9, fit: 0.024, loose: 0.75, folds: 1.3 }, { fit: 0.017, folds: 1.4, to: 0.55 }, f);
     neckband(COLLARS.hood, { fit: 0.024, low: 0.09, tile: ['hood', 192, 96] }, f);
@@ -829,7 +837,9 @@ const OUTFITS = [[
   ['knit', TOPS.knit, TROUSERS.chinos, SHOES.dress],
   ['jacket', TOPS.jacket, TROUSERS.jeans, SHOES.sneaker],
   ['coat', TOPS.coat, TROUSERS.suit, SHOES.dress],
-  ['shorts', TOPS.tee, TROUSERS.shorts, SHOES.sneaker]
+  ['shorts', TOPS.tee, TROUSERS.shorts, SHOES.sneaker],
+  ['striped', TOPS.striped, TROUSERS.chinos, SHOES.sneaker],
+  ['flannel', TOPS.flannel, TROUSERS.jeans, SHOES.boot]
 ], [
   ['suit', TOPS.suit, TROUSERS.suit, SHOES.flat],
   ['tee', TOPS.tee, TROUSERS.jeans, SHOES.sneaker],
@@ -839,7 +849,9 @@ const OUTFITS = [[
   ['knit', TOPS.knit, TROUSERS.leggings, SHOES.tallBoot],
   ['jacket', TOPS.jacket, TROUSERS.jeans, SHOES.boot],
   ['coat', TOPS.coat, TROUSERS.leggings, SHOES.tallBoot],
-  ['dress', TOPS.dress, DRESSED, SHOES.flat]
+  ['dress', TOPS.dress, DRESSED, SHOES.flat],
+  ['striped', TOPS.striped, TROUSERS.jeans, SHOES.flat],
+  ['flannel', TOPS.flannel, TROUSERS.leggings, SHOES.boot]
 ]];
 
 // How faces are painted, 0 to 1 of each

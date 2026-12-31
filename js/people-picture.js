@@ -65,7 +65,7 @@ function face(q, s) {
   if (y > 1.782 || (s.z < -0.05 && y > 1.65)) { dark(q, 0.4); return; } // (hair is on it)
   const ex = x - EYE_X, ey = y - EYE_Y, my = y - MOUTH_Y;
   // blotches & pores
-  dark(q, 0.95 + 0.1 * (1 - 0.5 * made) * fbm(w * 70 + 5, y * 70) + 0.08 * (1 - 0.6 * made) * (noise(w * 900, y * 900) - 0.5) + 0.05 * (grain(s.i, s.j) - 0.5));
+  dark(q, 0.95 + 0.1 * (1 - 0.5 * made) * fbm(w * 70 + 5, y * 70) + 0.1 * (1 - 0.6 * made) * (noise(w * 900, y * 900) - 0.5) + 0.07 * (noise(w * 330 + 9, y * 330) - 0.5) + 0.05 * (grain(s.i, s.j) - 0.5));
   tint(q, 0.5 * fbm(w * 38, y * 38 + 9), 1.03, 0.88, 0.86);
   // what blood, bone & shade do to its tones
   if (front > 0) {
@@ -175,7 +175,7 @@ const strands = ({ wave = 0, gaps = 0, curl = 0, ragged = 0.1, short = 0, many =
     q.h = 0.003 * c;
   } else {
     const fine = noise(u * many * 3.4, v * 0.9), hairs = noise(u * many * 1.3, v * 0.7), [mid, own] = lock(u + 0.004 * noise(s.u * 40, v), many * 0.42, 5 + Math.floor(short * s.v * 3 + grain(Math.floor(u * many * 0.42), 9)));
-    shine = (0.34 + 0.5 * fine + 0.34 * hairs + 0.22 * own) * (0.8 + 0.2 * ease(0, 0.5, mid)) + 0.2 * bell(s.v, 0.42, 0.16);
+    shine = (0.34 + 0.5 * fine + 0.4 * hairs + 0.12 * own) * (0.8 + 0.2 * ease(0, 0.5, mid)) + 0.2 * bell(s.v, 0.42, 0.16);
     there = 0.55 * noise(u * many * 2.9, v * 0.5) + 0.37 * hairs + 0.08 * own;
     q.h = 0.0004 * mid + 0.0004 * hairs;
   }
@@ -195,6 +195,14 @@ const stitches = (q, d, along, r, g, b) => cover(q, ink(d, 0.0006) * (Math.sin(a
 const button = (q, x, y, r, tone) => {
   const d = Math.hypot(x, y);
   if (d < r * 1.6) { cover(q, ease(r + 0.0014, r - 0.0012, d), tone, tone, tone, 0); q.h += 0.0007 * ease(r, r * 0.8, d); dark(q, 1 - 0.4 * ink(d - r, 0.0007)); }
+};
+// Stripes (across what `y` runs along) & checks, in lighter or darker shades of the dye
+const stripes = (q, y, wide, k) => cover(q, k * ease(-0.12, 0.12, Math.sin((y * 2 * PI) / wide) - 0.35), 0.6, 0.6, 0.57);
+const checks = (q, x, y) => {
+  const band = (t) => { const f = Math.abs((t / 0.066 - Math.floor(t / 0.066)) - 0.5) * 0.066; return [ease(0.0165, 0.0155, f), ink(f - 0.026, 0.0011)]; };
+  const [a, la] = band(x), [b, lb] = band(y), twill = 0.94 + 0.12 * (Math.sin((x + y) * 2400) > 0 ? 1 : 0);
+  dark(q, (1 - 0.55 * a) * (1 - 0.55 * b) * 1.25 * twill);
+  cover(q, 0.5 * Math.max(la, lb), 0.55, 0.5, 0.42);
 };
 const arm = (s) => ({ d: 1.44 - s.y, a: (s.u - 0.5) * 2 * PI }); // how far down a sleeve, and round it
 const sleeveOf = (cuff, style = () => {}) => (q, s) => {
@@ -284,7 +292,7 @@ const WORN = {
     dark(q, (1 - 0.4 * ease(-0.01, -0.06, x) * ease(0.3, 0.65, s.y) * ease(0.85, 0.74, s.y)) * (1 - 0.14 * ease(0, -0.05, s.z)));
   }
 };
-const wornAs = (name) => (/^bare|^cuff/.test(name) ? null : /Sleeve$/.test(name) ? WORN.arm : /^(suit|blazer|coat|shirt|blouse|tee|hoodie|knit|jacket|dress)$/.test(name) ? WORN.trunk : /^(trousers|chinos|jeans|joggers|leggings|shorts)(Hips)?$/.test(name) ? WORN.legs : null);
+const wornAs = (name) => (/^bare|^cuff/.test(name) ? null : /Sleeve$/.test(name) ? WORN.arm : /^(suit|blazer|coat|shirt|striped|flannel|blouse|tee|hoodie|knit|jacket|dress)$/.test(name) ? WORN.trunk : /^(trousers|chinos|jeans|joggers|leggings|shorts)(Hips)?$/.test(name) ? WORN.legs : null);
 
 const EAR_RING = curve([[0, 0], [0.143, 0.3], [0.286, 0.52], [0.429, 0.7], [0.571, 0.84], [0.714, 0.95], [0.857, 1], [1, 0.8]]); // (as sculpted)
 const PAINT = {
@@ -352,6 +360,13 @@ const PAINT = {
       cover(q, on * wear * 0.9, 0.62, 0.6, 0.55);
     }
   },
+  striped: (q, s) => { stripes(q, s.y, 0.034, 0.92 * ease(1.47, 1.46, s.y)); weave(q, s, 0.06); crumple(q, s, 0.006, 8); seam(q, s.v - 0.035, 0.35); seam(q, (0.955 - s.v) * 0.6, 0.25); },
+  stripedSleeve: sleeveOf(0.012, (q, s, { d }) => { stripes(q, d, 0.034, 0.92); weave(q, s, 0.06); crumple(q, s, 0.006, 12); }),
+  flannel: (q, s) => {
+    checks(q, s.z > 0 ? s.x : s.x + 0.4, s.y); crumple(q, s, 0.006, 10);
+    if (s.z > 0) { seam(q, Math.abs(s.x) - 0.017, 0.35); for (let y = 1.44; y > 0.92; y -= 0.09) button(q, s.x, s.y - y, 0.0055, 0.5); for (const k of [-1, 1]) dark(q, 1 - 0.35 * ink(Math.max(Math.abs(s.x - k * 0.095) - 0.042, Math.abs(s.y - 1.295) - 0.055), 0.001)); }
+  },
+  flannelSleeve: sleeveOf(0.06, (q, s, { a, d }) => { checks(q, a * 0.044, d); crumple(q, s, 0.007, 12); }),
   teeSleeve: sleeveOf(0, (q, s) => { weave(q, s, 0.05); crumple(q, s, 0.004, 14); seam(q, (0.9 - s.v) * 0.2, 0.25); }),
   hoodie: (q, s) => {
     weave(q, s, 0.13); crumple(q, s, 0.008, 8);
@@ -402,6 +417,7 @@ const PAINT = {
   dressSleeve: (q, s) => { flowers(q, s.z, s.y + 0.4); seam(q, (0.92 - s.v) * 0.1, 0.3); },
   dressSkirt: (q, s) => { flowers(q, s.z > 0 ? s.x : s.x + 0.5, s.y); q.h += 0.007 * folds(s.u * 26, s.v * 1.1); },
   skirt: (q, s) => { weave(q, s, 0.08); q.h += 0.004 * folds(s.u * 9, s.v * 2.2); seam(q, (0.93 - s.v) * 0.5, 0.25); if (s.z < 0) seam(q, s.x); },
+  flannelCollar: (q, s) => { checks(q, s.u * 0.42, s.v * 0.07 + 0.01); collar(q, s); },
   shirtCollar: collar, ownCollar: collar, cuff: collar, standCollar: collar,
   lapel: (q, s) => { weave(q, s, 0.09); dark(q, 1 - 0.3 * ease(0.35, 0.1, s.v)); },
   hood: (q, s) => { weave(q, s, 0.13); dark(q, 1 - 0.5 * ease(0.4, 0.05, s.v)); q.h += 0.004 * folds(s.u * 9, s.v * 2); seam(q, (s.v - 0.55) * 0.1, 0.3); },
