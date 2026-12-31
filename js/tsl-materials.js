@@ -2362,7 +2362,7 @@ function roadPuddleField(wx, wz) {
 
 /**
  * Wetness masks over a puddle field, driven by cityUniforms.uRoadWetness (0 = bone dry … 1 = right after a downpour):
- * x = damp stains (darker, satin), y = standing water (mirror-smooth; none on a dry day), z = wet film over everything.
+ * x = damp stains (darker, satin), y = standing water (mirror-smooth; none on a dry day), z = wet film over everything, thinner on high spots.
  * Water collects in the field's highest (lowest-lying) spots first, so pools appear, grow & merge as wetness rises;
  * `drainage` raises the water line for better-drained surfaces such as the crowned sidewalk flags.
  */
@@ -2371,9 +2371,13 @@ function roadWetMasks(field, drainage = 0.0) {
   const level = mix(float(0.86), float(0.56), clamp(w.sub(0.1).div(0.55), 0.0, 1.0)).add(drainage);
   const damp = smoothstep(level.sub(0.09), level.sub(0.015), field);
   const puddle = smoothstep(level, level.add(0.022), field).mul(smoothstep(0.1, 0.22, w));
-  const film = smoothstep(0.2, 0.8, w);
+  const film = wetFilm().mul(smoothstep(0.25, 0.6, field).mul(0.4).add(0.6));
   return vec3(damp, puddle, film);
 }
+// How wet the ground is all over (0 .. 1), after more than a shower
+const wetFilm = () => smoothstep(0.2, 0.7, cityUniforms.uRoadWetness);
+// What water on the ground mirrors, by the angle to it (Schlick's Fresnel, F0 = 0.02)
+const waterMirror = () => pow(float(1.0).sub(clamp(normalize(cameraPosition.sub(positionWorld)).y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
 
 /**
  * `detail()` where `active` holds, else `flat`, the value the detail's own fade settles to: texture that the pixel
@@ -2608,14 +2612,15 @@ function createRoadSurfaceMaterial() {
   const mhPolish = manhole.y;
 
   // Puddle field & wetness masks shared by every channel below (each node is generated once per fragment); potholes
-  // hold water first
-  const puddleField = roadPuddleField(positionWorld.x, positionWorld.z).add(pothole.mul(0.45));
+  // hold water first, cracks too, and stones stand out of its shallow edges
+  const puddleField = roadPuddleField(positionWorld.x, positionWorld.z).add(pothole.mul(0.45))
+    .sub(stones.z.sub(0.3).mul(0.012)).add(crack.mul(0.012));
   const wet = roadWetMasks(puddleField);
   const damp = wet.x;
   const puddle = wet.y;
   const film = wet.z;
   const viewDir = normalize(cameraPosition.sub(positionWorld));
-  const waterFresnel = pow(float(1.0).sub(clamp(viewDir.y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
+  const waterFresnel = waterMirror();
 
   mat.colorNode = Fn(() => {
     const wx = positionWorld.x;
@@ -2643,8 +2648,8 @@ function createRoadSurfaceMaterial() {
     // Sealant over its cracks; an open crack is a shadowed slot, dark but for the sky it lets in
     const sealedCracked = mix(repaired, cSealant, tarSnake).mul(float(1.0).sub(crack.mul(0.8)));
 
-    // Water filling the pores darkens the surface: damp stains & pools most, the overall wet film a little
-    const wetDarkening = mix(mix(float(1.0), float(0.72), damp), float(0.6), puddle).mul(mix(float(1.0), float(0.8), film));
+    // Water filling the pores darkens the surface: soaked asphalt is about half as bright as dry
+    const wetDarkening = min(mix(mix(float(1.0), float(0.72), damp), float(0.5), puddle), mix(float(1.0), float(0.5), film));
     return mix(sealedCracked, mix(cGrime, cIron, mhPolish), isManhole).mul(wetDarkening);
   })();
 
@@ -2652,7 +2657,7 @@ function createRoadSurfaceMaterial() {
     // The micro roughness of the stones' traffic-polished faces & of the binder (rougher where the binder has
     // oxidised & ravelled), widened by the slopes of the stones too fine for the pixel
     const micro = float(0.58).add(worn.mul(0.06)).add(tableNoise(positionWorld.xz.mul(0.7).add(5.0)).w.sub(0.5).mul(0.1));
-    const asphalt = widenedRoughness(micro, stones.w.mul(exposure).mul(exposure));
+    const asphalt = widenedRoughness(micro, stones.w.mul(exposure).mul(exposure).mul(film.oneMinus()));
     // Tar sealant is a smooth film of bitumen, oil satin, fresh patches a little tighter, potholes & cracks rougher.
     // Bare iron is polished by the traffic, the grime around it rough.
     const dry = mix(asphalt, float(0.45), max(patchSeal, tarSnake))
@@ -2661,22 +2666,22 @@ function createRoadSurfaceMaterial() {
       .add(pothole.mul(0.1))
       .add(crack.mul(0.1));
     const road = mix(dry, mix(float(0.88), float(0.56), mhPolish), isManhole);
-    // The wet film only takes the edge off the asphalt's mattness (a soft sheen, too rough for SSR); real gloss is kept
-    // for the damp stains and the standing water
-    const filmed = mix(road, float(0.68), film.mul(0.7));
-    const wetRough = mix(filmed, float(0.4), damp.mul(0.85));
+    // The wet film rounds off the stones: glossy enough to smear the lights & shop windows down the street, while damp
+    // stains and standing water are smoother still
+    const filmed = mix(road, float(0.42), film);
+    const wetRough = mix(filmed, float(0.34), damp.mul(0.85));
     return mix(wetRough, float(0.1), puddle);
   })();
 
   // Bare iron is a metal. Water's Fresnel (F0 = 0.02): trades diffuse for reflection in pools (fully),
-  // damp stains (partly) and the wet film (barely)
-  const waterMetal = clamp(waterFresnel.mul(1.6), 0.0, 0.85).mul(max(puddle, max(damp.mul(0.35), film.mul(0.15))));
+  // damp stains (partly) and the wet film (mostly)
+  const waterMetal = clamp(waterFresnel.mul(1.6), 0.0, 0.85).mul(max(puddle, max(damp.mul(0.35), film.mul(0.7))));
   mat.metalnessNode = mix(waterMetal, mhPolish, isManhole.mul(float(1.0).sub(puddle)));
 
   // Rough diffuse (EON): the pores & stone flanks between the stones shadow & mask each other; tar sealant is
   // smoother, and water filling the texture levels it
   mat.diffuseRoughnessNode = float(0.4).mul(float(1.0).sub(tarSnake.mul(0.6)))
-    .mul(float(1.0).sub(max(puddle, max(damp.mul(0.8), film.mul(0.5)))));
+    .mul(float(1.0).sub(max(puddle, max(damp, film).mul(0.8))));
 
   // Relief: a gentle swell & sag of the paving, shallow ruts & ripples, crack grooves, raised patches with their tar
   // seals, tar-snake beads, pothole bowls and the manhole covers' frames, patterns, seams & pick holes via bumpNormal
@@ -2707,7 +2712,7 @@ function createRoadSurfaceMaterial() {
       .sub(crackGroove).add(patchStep).add(sealBead).sub(bowl);
     const dryland = float(1.0).sub(puddle);
     return slopedNormal(bumpNormal(mix(height, manholeRelief, isManhole).mul(dryland)),
-      stones.xy.mul(exposure).mul(float(1.0).sub(film.mul(0.5))).mul(float(1.0).sub(isManhole)).mul(dryland));
+      stones.xy.mul(exposure).mul(float(1.0).sub(max(film.mul(0.78), damp.mul(0.95)))).mul(float(1.0).sub(isManhole)).mul(dryland));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -2783,7 +2788,6 @@ function createRoadPaintMaterial() {
     });
     return w;
   })();
-  mat.opacityNode = dashes.mul(varying(float(1.0).div(widen))).mul(smoothstep(0.1, 0.6, wear).mul(0.4).add(0.55)).mul(distFade);
 
   // Standing-water puddle mask is zero when uRoadWetness <= 0.1 (e.g. midday); evaluate once and share across channels
   const puddle = Fn(() => {
@@ -2793,8 +2797,12 @@ function createRoadPaintMaterial() {
     });
     return p;
   })();
-  const film = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness);
-  mat.colorNode = vec3(mix(float(1.0), float(0.72), puddle).mul(mix(float(1.0), float(0.86), film)));
+  const film = wetFilm();
+  // Water over it mirrors the street instead, as on the asphalt around it: that much of the road shows through
+  const mirrored = waterMirror().mul(max(puddle, film.mul(0.7)));
+  mat.opacityNode = dashes.mul(varying(float(1.0).div(widen))).mul(smoothstep(0.1, 0.6, wear).mul(0.4).add(0.55)).mul(distFade)
+    .mul(float(1.0).sub(mirrored));
+  mat.colorNode = vec3(mix(float(1.0), float(0.72), puddle).mul(mix(float(1.0), float(0.8), film)));
   mat.roughnessNode = mix(mix(float(0.62), float(0.42), film), float(0.2), puddle);
 
   _roadPaintMaterial = mat;
@@ -2841,7 +2849,7 @@ function createLaneWearMaterial() {
       return out;
     })();
     const edge = smoothstep(1.6, 1.3, offset).mul(smoothstep(0.0, 4.0, min(paint.x, toStop)));
-    return oil.add(rubber).add(skid).mul(edge).mul(smoothstep(300.0, 120.0, length(positionWorld.sub(cameraPosition))));
+    return oil.add(rubber).add(skid).mul(edge).mul(float(1.0).sub(waterMirror().mul(wetFilm()))).mul(smoothstep(300.0, 120.0, length(positionWorld.sub(cameraPosition))));
   })();
   _laneWearMaterial = mat;
   return mat;
@@ -2874,9 +2882,9 @@ function createSidewalkMaterial() {
   const hand = tableNoise(positionWorld.xz.mul(2.9)).toVar();
   const fingers = tableNoise(positionWorld.xz.mul(7.1).add(3.7)).toVar();
   const swField = wide.x.mul(0.65).add(broad.w.mul(0.35));
-  const swWet = roadWetMasks(swField, 0.06);
+  const swWet = roadWetMasks(swField.add(fingers.w.sub(0.5).mul(0.03)), 0.06);
   const swPuddle = swWet.y.mul(smoothstep(0.5, 0.9, normalWorldGeometry.y));
-  const swFresnel = pow(float(1.0).sub(clamp(normalize(cameraPosition.sub(positionWorld)).y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
+  const swFresnel = waterMirror();
   const pixelSize = length(fwidth(positionWorld.xz));
 
   // 5 ft (1.524 m) flags poured in place: the flag, where in it (-0.5 .. 0.5) and how far to its tooled joints (m)
@@ -2973,18 +2981,17 @@ function createSidewalkMaterial() {
 
     // Post-rain damp patches, pools & the overall wet film darken the flags
     return withJoints
-      .mul(mix(float(1.0), float(0.72), max(swWet.x, swPuddle)))
-      .mul(mix(float(1.0), float(0.8), swWet.z));
+      .mul(min(mix(float(1.0), float(0.62), max(swWet.x, swPuddle)), mix(float(1.0), float(0.62), swWet.z)));
   })();
 
   mat.roughnessNode = Fn(() => {
     const dry = widenedRoughness(float(0.88).sub(flagHash.mul(0.06)).sub(tooledBand.mul(0.1)), concreteTile.w).sub(gum.mul(0.25)).sub(spill.mul(0.12));
-    const wetRough = mix(dry, float(0.55), max(swWet.z, swWet.x.mul(0.7)));
+    const wetRough = mix(dry, float(0.45), max(swWet.z, swWet.x.mul(0.7)));
     return mix(wetRough, float(0.2), swPuddle);
   })();
 
   // Water's Fresnel (F0 = 0.02) on pools & the wet film, as for the roadway
-  mat.metalnessNode = clamp(swFresnel.mul(1.6), 0.0, 0.85).mul(max(swPuddle, swWet.z.mul(0.3)));
+  mat.metalnessNode = clamp(swFresnel.mul(1.6), 0.0, 0.85).mul(max(swPuddle, swWet.z.mul(0.65)));
 
   // 6 mm tooled joint grooves with rounded edges, flags heaved a little out of true by tree roots & frost, hairline
   // cracks, gum blobs and a faint unevenness via bumpNormal, and the slopes of the concrete's own texture. Edges ramp over >= 2 px so nothing sparkles along the joints.
@@ -3004,7 +3011,7 @@ function createSidewalkMaterial() {
     const height = grain.add(tilt).sub(groove).sub(crack.mul(0.0015)).add(gum.mul(0.0008))
       .mul(detail).mul(float(1.0).sub(swPuddle));
     return slopedNormal(bumpNormal(height), concreteTile.xy.mul(mix(float(1.0), float(0.7), replaced)).mul(max(gum, joints).oneMinus())
-      .mul(float(1.0).sub(swPuddle)).mul(smoothstep(0.5, 0.9, normalWorldGeometry.y)));
+      .mul(float(1.0).sub(swPuddle)).mul(float(1.0).sub(max(swWet.z.mul(0.78), swWet.x.mul(0.95)))).mul(smoothstep(0.5, 0.9, normalWorldGeometry.y)));
   })();
 
   return mat;
@@ -3038,11 +3045,11 @@ function createCurbMaterial() {
 
     const joints = max(gridLine(wp.x, 1.5, 0.005), gridLine(wp.z, 1.5, 0.005));
     const scuffs = smoothstep(0.55, 0.8, tableNoise(vec2(q.x.mul(0.9), wp.y.mul(14.0))).z).mul(0.45).mul(topFace.oneMinus());
-    const wetFilm = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness); // rain-darkened granite, like the roadway's film
-    return mix(stone.mul(0.7), stone, topFace).mul(scuffs.oneMinus()).mul(joints.mul(0.45).oneMinus()).mul(mix(float(1.0), float(0.78), wetFilm));
+    return mix(stone.mul(0.7), stone, topFace).mul(scuffs.oneMinus()).mul(joints.mul(0.45).oneMinus()).mul(mix(float(1.0), float(0.65), wetFilm())); // rain-darkened, like the roadway
   })();
 
-  mat.roughnessNode = mix(float(0.72), float(0.5), smoothstep(0.2, 0.8, cityUniforms.uRoadWetness));
+  mat.roughnessNode = mix(float(0.72), float(0.42), wetFilm());
+  mat.metalnessNode = waterMirror().mul(wetFilm()).mul(smoothstep(0.5, 0.85, normalWorldGeometry.y)).mul(0.6);
 
   mat.normalNode = Fn(() => {
     const px = length(fwidth(positionWorld));
