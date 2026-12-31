@@ -5,6 +5,7 @@ import { buildLandmarks } from './landmarks.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
+import { carsModelled } from './cars.js';
 import { buildRoadPaint } from './road-paint.js';
 import { ThirdPersonControllerManager } from './controllers.js';
 import { VehicleLighting, lampScale } from './vehicle-lights.js';
@@ -91,6 +92,7 @@ async function initApp() {
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
   // inside the property line anyway, so the road network (lanes & sidewalks) doesn't need them.
   // Elevated building sections that clear even a bus don't obstruct ground traffic.
+  await carsModelled;
   const lampGlare = new LampGlare(scene);
   const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
     ...cityGrid.footprints,
@@ -102,7 +104,7 @@ async function initApp() {
     obstacles: allColliders.filter((c) => c.obb && (c.minY ?? 0) < 2.4)
   }, lampGlare);
   loading.mark('traffic');
-  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.crunch, lampGlare);
+  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.fleet, trafficSystem.crunch, lampGlare);
   await loading.show('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   loading.mark('roadPaint');

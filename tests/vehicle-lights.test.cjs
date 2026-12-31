@@ -53,7 +53,7 @@ const { LOW_BEAM, VehicleLights, lowBeam, lampScale } = loadModule(readFileSync(
   }
 });
 // As in js/cars.js: x, y, and the half-width & half-height of the lamp
-const sedan = { headlight: [0.56, 0.705, 0.25, 0.06], taillight: [0.6, 0.85, 0.27, 0.05], zFront: 2.25, zRear: -2.3 };
+const sedan = { headlight: [0.56, 0.705, 2.2], taillight: [0.6, 0.85, -2.25] };
 const identity = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 const group = () => ({ add() {} });
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} should equal ${b}`);
@@ -85,7 +85,7 @@ test('each vehicle gets a beam for its pair of headlamps and a light at each tai
   close(beam.position.x, 0);
   close(beam.halfWidth, sedan.headlight[0]);
   close(beam.position.y, sedan.headlight[1]);
-  assert.ok(beam.position.z > sedan.zFront);
+  assert.ok(beam.position.z > sedan.headlight[2]);
   assert.equal(beam.intensity, 0.5 * LOW_BEAM.intensity);
   assert.equal(off.intensity, 0);
   assert.deepEqual([...lights.tails].map((t) => t.intensity > 0), [true, true, false, false]);
@@ -119,7 +119,7 @@ test('brakes make the light behind a car stronger, and a turn signal turns that 
     return lights.tails.map(({ position, color, intensity }) => ({ z: position.z, green: color.g / color.r, intensity }));
   };
   const driving = tails([0, 0, 0])[0], braking = tails([1, 0, 0]), left = tails([0, 1, 0]);
-  assert.ok(driving.z < sedan.zRear);
+  assert.ok(driving.z < sedan.taillight[2]);
   for (const tail of braking) {
     assert.ok(tail.intensity > 3 * driving.intensity);
     close(tail.green, driving.green);

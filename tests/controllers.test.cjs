@@ -34,6 +34,7 @@ function keyboardHarness(nyc = {}) {
     imports: {
       'three/webgpu': {},
       './city-config.js': config,
+      './scene-culling.js': {},
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},

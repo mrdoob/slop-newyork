@@ -3,7 +3,7 @@ import {
   Fn, attribute, float, int, ivec2, vec2, vec3, vec4, uniform, texture, textureSize, positionGeometry, cameraViewMatrix, cameraProjectionMatrix,
   screenSize, varyingProperty, smoothstep, mix, min, max, exp, clamp, atan, cos
 } from 'three/tsl';
-import { LOW_BEAM, LENS_OFFSET, lampPosition, lowBeam } from './vehicle-lights.js';
+import { LOW_BEAM, lampPosition, lowBeam } from './vehicle-lights.js';
 
 // The glare around the lamps of vehicles at night, as an eye or a lens sees it: a halo with faint rays, whose strength is the
 // light that reaches the eye. So oncoming headlights flare up as their beam sweeps past, and avenues & highways read as
@@ -117,7 +117,7 @@ class LampGlare {
 
   _add(spec, matrix, front, side, strength, kind) {
     if (this.used >= MAX_LAMPS) return;
-    lampPosition(spec, front, side, _position, LENS_OFFSET).applyMatrix4(matrix).toArray(this.places.array, this.used * 4);
+    lampPosition(spec, front, side, _position, 0).applyMatrix4(matrix).toArray(this.places.array, this.used * 4);
     this.places.array[this.used * 4 + 3] = strength;
     _aim.set(0, 0, front ? 1 : -1).transformDirection(matrix).toArray(this.aims.array, this.used * 4);
     this.aims.array[this.used++ * 4 + 3] = kind;
