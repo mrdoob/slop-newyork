@@ -63,6 +63,12 @@ function instanceSize(mesh) {
   return sizes[Math.floor(sizes.length * 0.9)] || 0;
 }
 
+// Whether only some of a mesh's instances are drawn now, as they are chosen again while the camera moves
+function isRefilled({ isInstancedMesh, count, instanceMatrix, geometry }) {
+  if (isInstancedMesh) return count !== instanceMatrix.count;
+  return geometry.isInstancedBufferGeometry === true && geometry.instanceCount !== geometry.userData.capacity; // trees.js
+}
+
 function isStaticMesh(o) {
   return o.isMesh && !o.isSkinnedMesh && o.visible && o.frustumCulled !== false && !o.morphTargetInfluences;
 }
@@ -278,7 +284,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
     for (const root of roots) {
       root.traverse((o) => {
         if (!o.castShadow || !isStaticMesh(o) || !proxyableMaterial(o.material)) return;
-        if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return;
+        if (o.geometry.isInstancedBufferGeometry || isRefilled(o)) return;
         // Opt-ins (userData.shadowStandIn: true, or a coarser BufferGeometry to cast with): pre-chunked casters
         // (building-footprints.js) are big together, but each chunk falls under the size limits; and thin props
         // (street-details.js) cast the same shadow with far fewer triangles
@@ -413,7 +419,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
   for (const root of roots) {
     root.traverse((o) => {
       if (!isStaticMesh(o) || Array.isArray(o.material) || o.material.transparent || o.material.depthWrite === false) return;
-      if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return; // refilled every frame
+      if (isRefilled(o)) return;
       const c = reaches.get(o);
       occludable.push({ mesh: o, reach: c ? Math.sqrt(c.maxDistSq) : Infinity });
       if (c && c.d <= EFFECTS_DISTANCE) return; // hidden before it would leave the layer

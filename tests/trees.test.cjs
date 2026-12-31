@@ -39,6 +39,7 @@ function makeStubDocument() {
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+  *[Symbol.iterator]() { yield this.x; yield this.y; yield this.z; }
   copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
   clone() { return new Vector3(this.x, this.y, this.z); }
   add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
@@ -148,6 +149,13 @@ class Box3 {
     this.max = max;
   }
   copy(b) { this.min.copy(b.min); this.max.copy(b.max); return this; }
+  makeEmpty() { this.min.set(Infinity, Infinity, Infinity); this.max.set(-Infinity, -Infinity, -Infinity); return this; }
+  expandByPoint(p) { return this.union({ min: p, max: p }); }
+  getBoundingSphere(sphere) {
+    this.getCenter(sphere.center);
+    sphere.radius = Math.sqrt(this.max.distanceToSquared(this.min)) / 2;
+    return sphere;
+  }
   union(b) {
     this.min.x = Math.min(this.min.x, b.min.x);
     this.min.y = Math.min(this.min.y, b.min.y);
@@ -237,7 +245,10 @@ class Uint16BufferAttribute extends BufferAttribute {
 class Uint32BufferAttribute extends BufferAttribute {
   constructor(arr, itemSize) { super(arr instanceof Uint32Array ? arr : new Uint32Array(arr), itemSize); }
 }
-class InstancedBufferAttribute extends BufferAttribute {}
+class InstancedInterleavedBuffer extends BufferAttribute {}
+class InterleavedBufferAttribute {
+  constructor(data, itemSize, offset) { this.data = data; this.itemSize = itemSize; this.offset = offset; }
+}
 
 class BufferGeometry {
   constructor() {
@@ -267,6 +278,8 @@ class BufferGeometry {
     this.boundingSphere = new Sphere(c, Math.hypot(max.x - c.x, max.y - c.y, max.z - c.z));
   }
 }
+
+class InstancedBufferGeometry extends BufferGeometry {}
 
 class Object3D {
   constructor() {
@@ -298,28 +311,11 @@ class Object3D {
 
 class Group extends Object3D {}
 
-class InstancedMesh extends Object3D {
-  constructor(geo, mat, count) {
+class Mesh extends Object3D {
+  constructor(geometry, material) {
     super();
-    this.isInstancedMesh = true;
-    this.geometry = geo;
-    this.material = mat;
-    this.count = count;
-    this.instanceMatrix = new InstancedBufferAttribute(new Float32Array(count * 16), 16);
-    this.boundingSphere = new Sphere();
-  }
-  computeBoundingSphere() {
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    const arr = this.instanceMatrix.array;
-    for (let i = 0; i < this.count; i++) {
-      const x = arr[i * 16 + 12], y = arr[i * 16 + 13], z = arr[i * 16 + 14];
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-    }
-    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
-    this.boundingSphere = new Sphere(new Vector3(cx, cy, cz), Math.hypot(maxX - cx, maxY - cy, maxZ - cz) + 8);
+    this.geometry = geometry;
+    this.material = material;
   }
 }
 
@@ -338,10 +334,12 @@ const threeStub = {
   Float32BufferAttribute,
   Uint16BufferAttribute,
   Uint32BufferAttribute,
-  InstancedBufferAttribute,
+  InstancedInterleavedBuffer,
+  InterleavedBufferAttribute,
+  InstancedBufferGeometry,
   Object3D,
   Group,
-  InstancedMesh,
+  Mesh,
   DataTexture,
   RGBAFormat: 1023,
   UnsignedByteType: 1009,
@@ -354,7 +352,11 @@ const threeStub = {
 const { createTreeField } = loadModule(treesSource, {
   imports: {
     'three/webgpu': threeStub,
-    './tsl-materials.js': { createTreeMaterial: () => ({ name: 'TreeMat' }) },
+    './tsl-materials.js': {
+      createTreeMaterial: () => ({ name: 'TreeMat' }),
+      treeView: { position: { value: new Vector3() }, cutoffs: { value: new Vector3() } },
+      TREE_CENTER: 6
+    },
     './tree-impostors.js': {
       createTreeImpostors: (_renderer, trees) => trees.map(() => ({ name: 'TreeImpostorMat' })),
       createImpostorCard: () => new BufferGeometry().setIndex(new Uint16BufferAttribute([0, 1, 2], 1))
@@ -379,70 +381,29 @@ const { createTreeField } = loadModule(treesSource, {
   filename: 'js/trees.js'
 });
 
-// Brute-force per-tree reference for the LOD and hysteresis rules.
+// Brute-force per-tree reference for the levels of detail, a bit each: a tree turning into an impostor has two.
 function makeBruteForceOracle(sites) {
-  const hashPos = (x, y, z) => {
-    const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
-    return s - Math.floor(s);
-  };
   const MAX_DIST = [3000, 1600, 950];
   const LOW_CUTOFF = 1150;
-  const LOD_NEAR = 26;
-  const LOD_MID = 75;
-  const LOD_HYSTERESIS = 6;
-  const N = sites.length;
-  const px = new Float32Array(N);
-  const py = new Float32Array(N);
-  const pz = new Float32Array(N);
-  const tier = new Uint8Array(N);
-  const spArr = new Uint8Array(N);
-  const varArr = new Uint8Array(N);
-  const lod = new Uint8Array(N).fill(255);
-
-  sites.forEach((t, i) => {
-    const sp = Math.min(2, Math.max(0, t.species || 0));
-    const r1 = hashPos(t.x, 1.3, t.z);
-    const variant = hashPos(t.x, 5.9, t.z) < 0.5 ? 0 : 1;
-    const s = t.scale * (0.9 + r1 * 0.2);
-    px[i] = t.x;
-    py[i] = (t.y || 0) + 6 * s;
-    pz[i] = t.z;
-    tier[i] = Math.min(2, t.tier || 0);
-    spArr[i] = sp;
-    varArr[i] = variant;
-  });
-
+  const levels = sites.map(() => 0);
   const last = new Vector3(Infinity, Infinity, Infinity);
   function update(pos) {
-    const cam = new Vector3().copy(pos);
-    if (cam.distanceToSquared(last) < 16) return false;
-    last.copy(cam);
-    const low = cam.y < 40;
+    if (pos.distanceToSquared(last) < 16) return false;
+    last.copy(pos);
+    const aloft = Math.min(1, Math.max(0, (pos.y - 40) / 80));
     let changed = false;
-    for (let i = 0; i < N; i++) {
-      const dx = px[i] - cam.x, dy = py[i] - cam.y, dz = pz[i] - cam.z;
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      const maxD = low ? Math.min(MAX_DIST[tier[i]], LOW_CUTOFF) : MAX_DIST[tier[i]];
-      const curL = lod[i] === 255 ? 3 : lod[i];
-      let nextL = d < LOD_NEAR ? 0 : d < LOD_MID ? 1 : d < maxD ? 2 : 3;
-      if (Math.abs(nextL - curL) === 1) {
-        const edge = [LOD_NEAR, LOD_MID, maxD][Math.min(nextL, curL)];
-        if (Math.abs(d - edge) < LOD_HYSTERESIS) nextL = curL;
-      }
-      const next = nextL === 3 ? 255 : nextL;
-      if (next !== lod[i]) {
-        lod[i] = next;
-        changed = true;
-      }
-    }
+    sites.forEach((t, i) => {
+      const d = pos.distanceTo(new Vector3(t.x, t.y + 6, t.z));
+      const far = MAX_DIST[t.tier];
+      const cutoff = Math.min(far, LOW_CUTOFF) * (1 - aloft) + far * aloft;
+      const next = (d < 24 ? 1 : 0) + (d >= 24 && d < 70 ? 2 : 0) + (d >= 48 && d < cutoff ? 4 : 0);
+      if (next !== levels[i]) changed = true;
+      levels[i] = next;
+    });
     return changed;
   }
 
-  function totalsByLod() {
-    const out = [0, 0, 0];
-    for (let i = 0; i < N; i++) if (lod[i] !== 255) out[lod[i]]++;
-    return out;
-  }
+  const totalsByLod = () => [1, 2, 4].map((bit) => levels.filter((l) => l & bit).length);
 
   update(new Vector3(0, 10, 140));
   return { update, totalsByLod };
@@ -471,28 +432,28 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     const out = [0, 0, 0];
     for (const m of field.meshes) {
       if (!m.visible) {
-        assert.equal(m.count, 0);
+        assert.equal(m.geometry.instanceCount, 0);
         continue;
       }
       const match = /_lod([012])_/.exec(m.name);
-      out[Number(match[1])] += m.count;
+      out[Number(match[1])] += m.geometry.instanceCount;
     }
     return out;
   };
 
   assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), 'initial Midtown warmup view matches oracle');
 
-  // Exercise micro-steps (<4m), street walks across hysteresis bands, altitude climbs (y<40 <-> y>=40), and teleports
+  // Exercise micro-steps (<4m), street walks across the bands, altitude climbs (y from 40 to 120), and teleports
   const trajectory = [
     new Vector3(1, 10, 141), // <4m move: must skip
     new Vector3(0, 3.2, 130),
     new Vector3(0, 3.2, 100),
     new Vector3(0, 3.2, 94),
-    new Vector3(0, 3.2, 104), // reverse inside hysteresis band
-    new Vector3(0, 3.2, 112), // cross hysteresis band outward
+    new Vector3(0, 3.2, 104), // reverse
+    new Vector3(0, 3.2, 112),
     new Vector3(180, 3.2, -320),
     new Vector3(180, 38.0, -320), // just below y=40 low cutoff
-    new Vector3(180, 44.0, -320), // cross y=40 to aloft MAX_DIST
+    new Vector3(180, 44.0, -320), // rise above it
     new Vector3(180, 210.0, -320),
     new Vector3(-750, 2.5, 4200), // teleport to Financial District
     new Vector3(-4000, 120.0, 14000), // far over Upper Bay: all cells hidden (uniformLod = 255)
@@ -508,5 +469,24 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     const wantChanged = oracle.update(pos);
     assert.equal(gotChanged, wantChanged, `changed flag mismatch at (${pos.x}, ${pos.y}, ${pos.z})`);
     assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), `LOD counts mismatch at (${pos.x}, ${pos.y}, ${pos.z})`);
+  }
+});
+
+test('each level of detail of a tree has turned into the next one where that takes over', () => {
+  const field = createTreeField({}, [0, 1, 2].map((species) => ({ x: species * 400, y: 0, z: 0, scale: 1, species })));
+  const geometryOf = (lod, x) => field.meshes.find((m) => m.name.includes(`_lod${lod}_`) && m.name.endsWith(`_${x / 200},0`)).geometry;
+  const key = (values) => Array.from(values, (v) => (Math.round(v * 1e4) / 1e4 + 0).toFixed(4)).join();
+  for (const x of [0, 400, 800]) {
+    const [near, mid] = [0, 1].map((lod) => geometryOf(lod, x).attributes);
+    const far = new Set();
+    for (let i = 0; i < near.aTreeFar.count; i++) {
+      const at = near.aTreeFar.array.subarray(i * 4, i * 4 + 4);
+      assert.ok(Math.round((at[3] % 1) * 100) <= 24 - 4, 'done before the switch');
+      far.add(key(at.subarray(0, 3)) + key(near.uv.array.subarray(i * 2, i * 2 + 2)));
+    }
+    for (let i = 0; i < mid.position.count; i++) {
+      assert.ok(far.has(key(mid.position.array.subarray(i * 3, i * 3 + 3)) + key(mid.uv.array.subarray(i * 2, i * 2 + 2))));
+      assert.ok(Math.round((mid.aTreeFar.array[i * 4 + 3] % 1) * 100) <= 70 - 4);
+    }
   }
 });
