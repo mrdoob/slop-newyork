@@ -8,7 +8,7 @@ import { DECALS } from './car-decals.js';
 
 // Puts a car together at a level of detail: 0 close by, with a cabin behind clear glass, to 3 far away
 
-const { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, DARK_GLASS, HEAD, RUN, TAIL, TAIL_BAR, BRAKE, AMBER, REVERSE } = body;
+const { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, DARK_GLASS, RUN, TAIL, TAIL_BAR, BRAKE, AMBER, REVERSE } = body;
 
 function regionsOf(s, level) {
   const clear = level < 2, deep = level === 0 ? 1 : 0;
@@ -20,7 +20,7 @@ function regionsOf(s, level) {
     frame: { m: GLOSS, sink: 0.002 * deep }, frit: { m: GLOSS, sink: 0.004 * deep }, frit2: { m: GLOSS, sink: 0.004 * deep },
     arch: { open: 0.035, m: UNDER, wall: PAINT }, arch2: { open: 0.035, m: UNDER, wall: PAINT },
     clad: { m: PLASTIC }, bumper: { m: s.chrome ? CHROME : PLASTIC },
-    head: { m: level ? HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC },
+    head: { m: level ? body.FAR_HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC },
     tail: { m: TAIL, sink: 0.003 * deep, wall: GAP }, lens: { m: TAIL_BAR, sink: 0.006 * deep, wall: TAIL }, brake: { m: BRAKE, sink: 0.006 * deep, wall: TAIL },
     turn: { m: s.rear.lamp.turn === 'amber' ? AMBER : BRAKE, sink: 0.006 * deep, wall: TAIL }, reverse: { m: REVERSE, sink: 0.006 * deep, wall: TAIL },
     grilleFrame: { m: grille.blackFrame ? GLOSS : CHROME }, grille: { m: GAP, sink: 0.05 * deep, wall: PLASTIC }, bar: { m: bar, sink: 0.012 * deep },

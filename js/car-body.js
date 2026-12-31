@@ -24,6 +24,7 @@ const DARK_GLASS = stuff(0x06080a, 0.04, { metal: 0.004 });
 
 const lamp = (hex, glow, power = 1, rough = 0.12) => stuff(hex, rough, { metal: 0.004, glow, power });
 const HEAD = lamp(0xe8eef4, GLOW.HEAD);
+const FAR_HEAD = lamp(0x9aa1a8, GLOW.HEAD); // (seen from afar: its dark inside & bright lens in one)
 const RUN = lamp(0xe8eef4, GLOW.RUN);
 const AMBER = lamp(0xc85a08, GLOW.TURN);
 const TAIL = lamp(0x6a0508, GLOW.TAIL, 0.35);
@@ -340,5 +341,5 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 
 export {
   bodyShape, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
-  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, RUN, AMBER, TAIL, TAIL_BAR, BRAKE, REVERSE, lamp
+  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, FAR_HEAD, RUN, AMBER, TAIL, TAIL_BAR, BRAKE, REVERSE, lamp
 };

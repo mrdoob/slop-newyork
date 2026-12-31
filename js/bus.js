@@ -1,6 +1,6 @@
 import { GLOW, Builder, Surface, blend, clamp, lerp, shape, stuff } from './modelling.js';
 import { DECALS } from './car-decals.js';
-import { PAINT, GAP, SEAM, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, HEAD, RUN, AMBER, TAIL_BAR, BRAKE, REVERSE, cutter, lamp } from './car-body.js';
+import { PAINT, GAP, SEAM, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, HEAD, FAR_HEAD, RUN, AMBER, TAIL_BAR, BRAKE, REVERSE, cutter, lamp } from './car-body.js';
 import { buildWheel, addWells, addPlate, addPerson, addSteeringWheel, tilt } from './car-parts.js';
 
 // The city's bus: a 40 ft low-floor New Flyer Xcelsior in the MTA's blue & gold, made as the cars are (car-body.js). Its right
@@ -119,7 +119,7 @@ const REGIONS = (level) => {
     0: { m: (x, y, z, n) => (n[1] < -0.6 ? UNDER : PAINT) }, body: { m: PAINT }, gold: { m: GOLD }, sky: { m: SKY }, gap: { m: SEAM }, slit: { m: GAP },
     band: { m: GLOSS }, mask: { m: GLOSS }, front: pane, pane, door: { m: GLOSS, sink: 0.02 * deep },
     arch: { open: 0.05, m: PAINT }, arch2: { open: 0.05, m: PAINT }, bumper: { m: PLASTIC },
-    head: { m: level ? HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC }, louvre: { m: GAP, sink: 0.05 * deep }, slat: { m: PLASTIC, sink: 0.012 * deep },
+    head: { m: level ? FAR_HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC }, louvre: { m: GAP, sink: 0.05 * deep }, slat: { m: PLASTIC, sink: 0.012 * deep },
     brake: { m: BRAKE }, tail: { m: TAIL_BAR }, turn: { m: AMBER }, reverse: { m: REVERSE }
   };
 };
