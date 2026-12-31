@@ -300,7 +300,7 @@ function addCabin(b, s, f, level, { driver = true } = {}) {
     b.quad([[0.1, ym - 0.026, zm - 0.0125], [-0.1, ym - 0.026, zm - 0.0125], [-0.1, ym + 0.026, zm - 0.0125], [0.1, ym + 0.026, zm - 0.0125]], stuff(0x9aa4ae, 0.03, { metal: 1 }));
     b.tube([[0, ym + 0.02, zm + 0.01], [0, ym + 0.1, zm + 0.02]], 0.008, 6, GLOSS);
     for (const e of [-1, 1]) {
-      const m = b.mark(), z = c.roofFront - 0.02, y = f.roofY(z) - 0.075;
+      const m = b.mark(), z = c.roofFront - 0.02, y = f.roofY(z) - 0.06;
       b.box([e * 0.37, y, z], [0.2, 0.01, 0.075], LINING, 0.01, 1);
       tilt(b, m, -0.12, y, z);
     }

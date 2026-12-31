@@ -7,6 +7,7 @@ import {
   streetZ
 } from './city-config.js';
 import { parkGroundHeight } from './park-ground.js';
+import { castOnly } from './scene-culling.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
 import { BODY_SPECS, buildCarBodyGeometry, buildCarGlassGeometry, buildCarWheelGeometry, createCarMaterial, createCarGlassMaterial } from './cars.js';
 import {
@@ -221,7 +222,7 @@ class ThirdPersonControllerManager {
             child.material?.type !== 'MeshBasicNodeMaterial' &&
             !child.material?.transparent
           ) {
-            child.castShadow = true;
+            child.castShadow = !child.userData.shadedBy;
             child.receiveShadow = true;
           }
         });
@@ -526,10 +527,12 @@ class ThirdPersonControllerManager {
 
     // 1. The body & cabin, and their glass; nobody at the wheel, for the view from behind it
     const body = new THREE.Mesh(buildCarBodyGeometry('taxi', 0), taxiMat);
-    body.castShadow = body.receiveShadow = true;
+    body.receiveShadow = true;
+    const shade = castOnly(new THREE.Mesh(buildCarBodyGeometry('taxi', 1), taxiMat));
+    body.userData.shadedBy = shade; // (a simpler shape casts its shadow)
     const glass = new THREE.Mesh(buildCarGlassGeometry('taxi', 0), createCarGlassMaterial({ player: true }));
     glass.renderOrder = 1;
-    chassisPivot.add(body, glass);
+    chassisPivot.add(body, glass, shade);
     const carState = taxiMat.userData.carState; // brake, reverse & turn lights (see updateCar)
 
     // 2. Wheels that steer & spin

@@ -4,6 +4,7 @@ import {
   smoothstep, step, texture, time, uniform, uv, varying, vec2, vec3
 } from 'three/tsl';
 import { cityUniforms, withPreviousPosition } from './tsl-materials.js';
+import { castOnly } from './scene-culling.js';
 import { GLOW } from './modelling.js';
 import { carArrays, packParts, BODY_SPECS } from './car-models.js';
 import { SIZE, paintDecals } from './car-decals.js';
@@ -204,11 +205,11 @@ const FAR = [0, 0, 0];
 
 /** Instances of one kind of car at every level of detail. Fill it anew each frame: begin(), add() for each car, end(). */
 class CarBatch {
-  constructor(kind, max, { levels = [0, 1, 2, 3] } = {}) {
+  constructor(kind, max) {
     this.updates = 0;
     const { wheelX, wheelRadius, wheelZ } = BODY_SPECS[kind];
     const hub = new THREE.Vector3(wheelX, wheelRadius, wheelZ);
-    this.levels = levels.map((level) => {
+    this.levels = [0, 1, 2, 3].map((level) => {
       const mesh = (geometry, material, name) => {
         const m = new THREE.Mesh(geometry, material);
         m.name = `${name}-${kind}-${level}`;
@@ -218,7 +219,8 @@ class CarBatch {
         return m;
       };
       const body = mesh(buildCarGeometry(kind, level), createCarMaterial(), 'Cars');
-      body.castShadow = body.receiveShadow = true;
+      body.castShadow = level > 0;
+      body.receiveShadow = true;
       const meshes = [body];
       const panes = buildCarGlassGeometry(kind, level);
       if (panes) {
@@ -228,6 +230,14 @@ class CarBatch {
       }
       return { meshes, count: 0, data: null };
     });
+    // The next level of detail casts the nearest one's shadows
+    const [near, next] = this.levels, simple = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(next.meshes[0].geometry.attributes)) simple.setAttribute(name, a);
+    simple.setIndex(next.meshes[0].geometry.index);
+    const shade = castOnly(new THREE.Mesh(simple, createCarMaterial()));
+    Object.assign(shade, { name: `CarShade-${kind}`, frustumCulled: false, matrixAutoUpdate: false });
+    shade.userData.hub = hub;
+    near.meshes.push(shade);
     this.meshes = this.levels.flatMap((l) => l.meshes);
     this.max = 0;
     this.grow(max);
