@@ -34,6 +34,7 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
       P.push(-P[o], P[o + 1], P[o + 2]);
     } else P.push(...at(i / (nu - 1), j / (nv - 1), i, j));
   }
+  if (closed) for (let o = 0; o < P.length; o += nu * 3) for (let c = o; c < o + 3; c++) P[c] = P[c + (nu - 1) * 3] = (P[c] + P[c + (nu - 1) * 3]) / 2; // (no gap where it meets itself)
   const N = normals(P, nu, nv, flip, closed);
   const [name, w, h, f] = tile;
   if (!tiles.has(name)) tiles.set(name, { name, w, h, nu, nv, points: P, f });

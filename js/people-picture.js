@@ -104,9 +104,9 @@ function face(q, s) {
       const crisp = made ? 0.0005 : 0.0007;
       lips = ease(1.03, 0.86, c) * ease(down - 1.2 * crisp, down + 1.2 * crisp, at) * ease(up + crisp, up - crisp, at);
       const wet = 1 + 0.14 * bell(at, 0.5 * down, 0.0018) * bell(x, 0.004, 0.009) - 0.13 * noise(s.x * 1300, y * 90);
-      tone(q, lerp(0.4, 1.1, lips) * (1 - 0.35 * deep), 'lip', woman, x, MOUTH_Y + line + at / (1 + (at > 0 ? f.upperLip : f.lowerLip) * 1e-3));
+      tone(q, lerp(0.4 * (1 - 0.8 * deep), 1.1 * (1 - 0.35 * deep), lips), 'lip', woman, x, MOUTH_Y + line + at / (1 + (at > 0 ? f.upperLip : f.lowerLip) * 1e-3), 0.4 * deep);
       dark(q, lerp(1, wet, lips));
-      if (deep) tint(q, lips * ease(0.0005, -0.002, at), 1.2, 1.02, 1.04); // (dark skin's lower lips are lighter)
+      if (deep) tint(q, lips, 1.12, 0.93, 0.95), tint(q, lips * ease(0.0005, -0.002, at), 1.2, 1.02, 1.04); // (dark skin's lower lips are lighter)
       if (made) tint(q, lips, 0.92, 0.62, 0.68);
       tint(q, 0.5 * bell(at, 0, 0.0012) * ease(1.14, 0.95, c), 0.5, 0.33, 0.32);
       tint(q, 0.85 * bell(at, -0.0001, 0.00055) * ease(1.06, 0.92, c), 0.36, 0.24, 0.24);
@@ -145,7 +145,7 @@ function face(q, s) {
       const beside = bell(x, 0.031, 0.0065) * ease(1.622, 1.608, y) * ease(1.585, 1.597, y);
       const bare = Math.max(lips, 0.55 * bell(x, 0.013, 0.005) * bell(at, down - 0.0045, 0.0032)), there = Math.max(jaw, tash, 0.85 * beside) * (1 - bare);
       const hairs = 0.6 * noise(s.x * 1300 + y * 500, y * 340) + 0.4 * noise(s.x * 2100 - y * 600, y * 500 + 9);
-      const full = beard ? clamp(there * 1.4 - 0.9 * hairs * (1.25 - there), 0, 1) * 0.86 : there * stubble * (0.4 + 0.7 * noise(s.x * 1600, y * 1600));
+      const full = beard ? clamp(there * 1.4 - 0.65 * hairs * (1.25 - there), 0, 1) * 0.86 : there * stubble * (1 - 0.6 * deep) * (0.4 + 0.7 * noise(s.x * 1600, y * 1600));
       const [r, g, b] = age ? [0.6, 0.6, 0.62] : beard ? [0.15, 0.115, 0.1] : [0.34, 0.32, 0.31];
       tint(q, full, r, g, b);
       if (beard) dark(q, 1 + 0.5 * full * (hairs - 0.45));
@@ -281,7 +281,7 @@ const WORN = {
   legs: (q, s) => {
     const x = Math.abs(s.x) - 0.09, near = bell(s.y, 0.86, 0.07) + 0.7 * bell(s.y, 0.5, 0.07) + 1.1 * ease(0.24, 0.1, s.y);
     dark(q, 1 + (0.35 + 1.1 * near) * ridges(x * 9 + s.y * 5 + 3, s.y * 16 - Math.abs(x) * 14));
-    dark(q, (1 - 0.4 * ease(-0.01, -0.06, x) * ease(0.3, 0.65, s.y) * ease(0.9, 0.76, s.y)) * (1 - 0.14 * ease(0, -0.05, s.z)));
+    dark(q, (1 - 0.4 * ease(-0.01, -0.06, x) * ease(0.3, 0.65, s.y) * ease(0.85, 0.74, s.y)) * (1 - 0.14 * ease(0, -0.05, s.z)));
   }
 };
 const wornAs = (name) => (/^bare|^cuff/.test(name) ? null : /Sleeve$/.test(name) ? WORN.arm : /^(suit|blazer|coat|shirt|blouse|tee|hoodie|knit|jacket|dress)$/.test(name) ? WORN.trunk : /^(trousers|chinos|jeans|joggers|leggings|shorts)(Hips)?$/.test(name) ? WORN.legs : null);
