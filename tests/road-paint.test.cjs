@@ -381,7 +381,8 @@ test('road paint stays plain white when dry and far, and fades out before its ch
       'three/webgpu': orInert({ MeshStandardNodeMaterial: class { constructor(o) { Object.assign(this, o); } } }),
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),
-      './random.js': random
+      './random.js': random,
+      './shop-interiors.js': orInert({})
     }
   });
   const m1 = createRoadPaintMaterial();
