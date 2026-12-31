@@ -7,6 +7,7 @@ const { gunzipSync } = require('node:zlib');
 const { loadModule } = require('./helpers/module.cjs');
 const { block, box, sidewalks } = require('./helpers/sidewalks.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
+const gait = loadModule(readFileSync(join(__dirname, '../js/gait.js'), 'utf8'));
 
 const pedestriansSource = readFileSync(join(__dirname, '../js/pedestrians.js'), 'utf8');
 const controllersSource = readFileSync(join(__dirname, '../js/controllers.js'), 'utf8');
@@ -237,7 +238,7 @@ const ragdollModule = loadModule(readFileSync(join(__dirname, '../js/ragdoll.js'
 const pedestriansModule = loadModule(pedestriansSource, {
   imports: {
     './ragdoll.js': ragdollModule,
-    './random.js': random,
+    './random.js': random, './gait.js': gait,
     './tsl-materials.js': { withPreviousPosition: (position) => position },
     './people-data.js': { PEOPLE, PEOPLE_TEXTURE: {} },
     'three/webgpu': { Vector3, Quaternion, Matrix4, BufferAttribute, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Mesh,
@@ -530,6 +531,37 @@ test('PersonRig walk and full-speed run keep smooth kneecushion, bounded swing s
       `speed ${speed}: pelvis vertical arc stays smooth and shake-free [${minPelvisY.toFixed(3)}, ${maxPelvisY.toFixed(3)}]`);
     assert.ok(minRelZ > -0.58 && maxRelZ < 0.48, `speed ${speed}: body-carried swing prevents world-space overshoot [${minRelZ.toFixed(2)}, ${maxRelZ.toFixed(2)}]`);
     assert.ok(minSoleY > -0.005, `speed ${speed}: shoe soles stay above pavement (${(minSoleY * 100).toFixed(2)} cm)`);
+  }
+});
+
+test('An athletic PersonRig walks with a foot always down, runs with both off the ground, and never slides or sinks its feet', () => {
+  const dt = 1 / 60;
+  for (const [speed, flight] of [[1.45, [0, 0.001]], [4.2, [0.25, 0.5]], [6.6, [0.4, 0.65]]]) {
+    const rig = new PersonRig({ seed: 4.2, athletic: true });
+    rig.reset(0, 0, 0, () => 0);
+    let z = 0, up = 0, frames = 0, slide = 0, minSole = Infinity, sharpest = 0;
+    const planted = [null, null], heights = [];
+    for (let f = 0; f < 420; f++) {
+      z += speed * dt;
+      rig.update(dt, 0, z, 0, () => 0);
+      if (f < 120) continue;
+      frames++;
+      if (rig.feet[0].swing && rig.feet[1].swing) up++;
+      heights.push(rig.pelvisY);
+      const n = heights.length;
+      if (n > 2) sharpest = Math.max(sharpest, Math.abs(heights[n - 1] - 2 * heights[n - 2] + heights[n - 3]) * 3600);
+      for (let i = 0; i < 2; i++) {
+        const toe = boneWorldPos(rig, i ? PERSON_BONES.TOE_R : PERSON_BONES.TOE_L);
+        minSole = Math.min(minSole, boneWorldPos(rig, i ? PERSON_BONES.TOE_R : PERSON_BONES.TOE_L, new Vector3(i ? -0.09 : 0.09, 0.005, 0.208)).y);
+        const foot = rig.feet[i], flat = !foot.swing && foot.pitch >= 0 && foot.pitch < 0.3; // (landing, the toes come down as it rolls over the heel)
+        if (flat && planted[i] !== null) slide = Math.max(slide, Math.abs(toe.z - planted[i]));
+        planted[i] = flat ? toe.z : null;
+      }
+    }
+    assert.ok(up / frames >= flight[0] && up / frames <= flight[1], `${speed} m/s: both feet are up ${(100 * up / frames).toFixed(0)}% of the time`);
+    assert.ok(slide < 0.012, `${speed} m/s: a flat foot stays where it is (${(slide * 100).toFixed(1)} cm a frame)`);
+    assert.ok(minSole > -0.01, `${speed} m/s: the toes stay above the ground (${(minSole * 100).toFixed(1)} cm)`);
+    assert.ok(sharpest < 45, `${speed} m/s: the body rides smoothly (${sharpest.toFixed(0)} m/s²)`);
   }
 });
 

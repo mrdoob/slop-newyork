@@ -36,7 +36,7 @@ import {
 } from './tsl-materials.js';
 import { GEO } from './nyc-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
-import { createBuildingFootprints } from './building-footprints.js';
+import { createBuildingFootprints, partyWallHeight } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
@@ -312,7 +312,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   }
   function reserveFireEscape(fe) {
     const cs = Math.cos(fe.facing), sn = Math.sin(fe.facing);
-    const outer = [[-1.7, -0.55], [1.7, -0.55], [1.7, 0.57], [-1.7, 0.57]].map(([x, z]) =>
+    const h = fe.width / 2;
+    const outer = [[-h, -0.55], [h, -0.55], [h, 0.65], [-h, 0.65]].map(([x, z]) =>
       ({ x: fe.x + x * cs + z * sn, z: fe.z - x * sn + z * cs }));
     const xs = outer.map((p) => p.x), zs = outer.map((p) => p.z);
     const r = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs),
@@ -321,11 +322,13 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     return r;
   }
 
-  function addSurveyedFireEscapes(b, detail, storey, neighbours) {
+  function addSurveyedFireEscapes(b, detail, { floorHeight: storey, windowWidth }, neighbours, seed) {
     if (!b.year || b.year >= 1945 || b.height > 30) return;
     const floors = Math.floor((b.height + 0.22) / storey);
     if (floors < 3) return;
-    const landings = Math.min(floors - 1, 7), h = (landings - 1) * storey + 1;
+    const landings = Math.min(floors - 1, 7), rand = mulberry32(seed ^ 0x46495245);
+    // Those of a building are alike, and their ladders reach the roof on most
+    const style = rand(), climb = rand() < 0.7 ? b.height + 0.12 - landings * storey : 0;
     for (const polygon of b.polygons) {
       for (const ring of [polygon.outer, ...polygon.holes]) {
         for (let i = 0; i < ring.length; i++) {
@@ -333,15 +336,22 @@ function buildCityBlocks(scene, landmarkColliders = []) {
           const dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz);
           if (length < 4.6) continue;
           const nx = dz / length, nz = -dx / length;
+          // Not on the blank walls against a neighbour
+          if (ring === polygon.outer && partyWallHeight(b, { x: c.x, y: c.z }, { x: a.x, y: a.z }, neighbours)) continue;
+          // The balconies hang across two windows, or before the only one: the bays of tsl-materials.js facadeCell()
+          const pier = Math.min(1.2, length * 0.2), inner = length - pier * 2;
+          const bays = Math.max(Math.floor(inner / windowWidth + 0.497), 1), bay = inner / bays;
+          const width = bays > 1 ? Math.min(5, Math.max(3.4, bay * 1.62)) : 3.4;
           const count = length >= 15 ? 2 : 1;
           for (let k = 0; k < count; k++) {
-            const t = (k + 0.5) / count, x = a.x + dx * t, z = a.z + dz * t;
+            const middle = Math.min(bays - 1, Math.max(1, Math.round(((k + 0.5) / count * length - pier) / bay)));
+            const t = bays > 1 ? (pier + middle * bay) / length : 0.5, x = a.x + dx * t, z = a.z + dz * t;
             // The clearance box starts just outside the wall, including on concave footprints.
             const bx = x + nx * 0.75, bz = z + nz * 0.75;
-            if (neighbours.some((r) => hitR(r, bx - 2.1, bx + 2.1, bz - 2.1, bz + 2.1) && r.polygons.some((p) =>
-              polygonBoxOverlaps(p, bx, bz, 1.9, 0.65, nz, nx)))) continue;
+            if (neighbours.some((r) => hitR(r, bx - 2.8, bx + 2.8, bz - 2.8, bz + 2.8) && r.polygons.some((p) =>
+              polygonBoxOverlaps(p, bx, bz, width / 2 + 0.2, 0.65, nz, nx)))) continue;
             const fe = {
-              x: x + nx * 0.55, y: storey + 0.1, z: z + nz * 0.55, h, storey, landings,
+              x: x + nx * 0.55, y: storey + 0.1, z: z + nz * 0.55, storey, landings, climb, width, seed: style,
               facing: Math.atan2(nx, nz)
             };
             detail.fireEscapes.push(fe);
@@ -416,7 +426,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
     const neighbours = nearbyReserves(b, 6);
-    addSurveyedFireEscapes(b, detail, storeys[mat], neighbours);
+    addSurveyedFireEscapes(b, detail, facades[mat][1], neighbours, seed);
     detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });
     allBlocks.push(detail);
   }
@@ -595,7 +605,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   hvacInst.frustumCulled = false;
   group.add(hvacInst);
 
-  // 4. Instanced fire escapes: real steps nearby, lightweight silhouettes in the distance.
+  // 4. Instanced fire escapes: real ironwork nearby, planes in the distance.
   const fireEscapeSystem = createFireEscapes(group);
 
   // 5. Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the

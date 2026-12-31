@@ -655,10 +655,10 @@ body.menu-open #hud-fps { visibility: hidden; }
 
 .touch-action > [aria-hidden] { font-size: 22px; line-height: 1; }
 
-/* In the car, the jump & climb button is the handbrake */
-body[data-mode='car'] .touch-action { width: 76px; height: 76px; }
-body:not([data-mode='car']) .touch-action > .icon,
-body[data-mode='car'] .touch-arrow { display: none; }
+/* In the car and on the bicycle, the jump & climb button is a brake to slide with */
+body:is([data-mode='car'], [data-mode='cyclist']) .touch-action { width: 76px; height: 76px; }
+body:not([data-mode='car'], [data-mode='cyclist']) .touch-action > .icon,
+body:is([data-mode='car'], [data-mode='cyclist']) .touch-arrow { display: none; }
 
 .touch-action.is-pressed {
   color: #17140a;
