@@ -347,3 +347,73 @@ export function sirenBuffers(context) {
     horn: airHornLoop(context)
   };
 }
+
+// A bicycle's rear hub: while it freewheels, spring-loaded pawls drop from tooth to tooth of a ratchet, and the hub, the
+// spokes and the rim they pull on ring with every click
+export const HUB_TEETH = 24;
+
+function freewheelLoop(context, clicksPerSecond) {
+  const rate = context.sampleRate;
+  const turns = Math.max(2, Math.round(1.5 * clicksPerSecond / HUB_TEETH)), teeth = turns * HUB_TEETH;
+  const length = Math.round(teeth / clicksPerSecond * rate);
+  const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
+  // The teeth are the same at every speed, no two of them alike
+  const wear = randomSequence(0x7061776c), random = randomSequence(0x636c6963);
+  const pawls = Array.from({ length: HUB_TEETH }, () => ({ late: (wear() - 0.5) * 0.12, level: 0.72 + wear() * 0.28, second: 0.0011 + wear() * 0.0006, pitch: 0.94 + wear() * 0.12 }));
+  const modes = [[1730, 0.0026, 0.35], [2870, 0.0019, 0.6], [4310, 0.0013, 0.75], [6650, 0.0008, 0.5]];
+  for (let tooth = 0; tooth < teeth; tooth++) {
+    const pawl = pawls[tooth % HUB_TEETH], level = pawl.level * (0.9 + random() * 0.2);
+    let index = (Math.round((tooth + 0.3 + pawl.late) / teeth * length)) % length;
+    for (let i = 0; i < rate * 0.014; i++) {
+      const t = i / rate, late = t - pawl.second;
+      let ring = 0;
+      for (const [frequency, decay, strength] of modes) {
+        ring += Math.sin(TAU * frequency * pawl.pitch * t) * Math.exp(-t / decay) * strength;
+        // The other pawls land a moment later
+        if (late > 0) ring += Math.sin(TAU * frequency * 1.04 * pawl.pitch * late) * Math.exp(-late / decay) * strength * 0.45;
+      }
+      const tick = (random() * 2 - 1) * Math.exp(-t / 0.00035);
+      data[index] += level * (ring * (1 - Math.exp(-t / 0.00006)) + tick * 1.6);
+      if (++index === length) index = 0;
+    }
+  }
+  // Every click as loud, only a little less so when they run into a buzz
+  let peak = 0;
+  for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(data[i]));
+  const scale = 0.85 * Math.pow(12 / Math.max(12, clicksPerSecond), 0.18) / peak;
+  for (let i = 0; i < length; i++) data[i] *= scale;
+  return { rate: teeth * rate / length, buffer };
+}
+
+// Two turns of the cranks at one a second: links settle onto the chainring's 44 teeth with a soft tick, tighter as
+// each leg pushes, over the whirr of the chain and its little pulleys
+function chainLoop(context) {
+  const rate = context.sampleRate, turns = 2, teeth = 44 * turns, length = rate * turns;
+  const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
+  const random = randomSequence(0x63686169);
+  const noise = Float32Array.from(data, () => random() * 2 - 1);
+  const push = (turn) => 0.62 - Math.cos(turn * TAU * 2) * 0.32 + Math.sin(turn * TAU) * 0.06;
+  const low = lowpass(1500, rate), high = lowpass(4200, rate);
+  const flutter = wandering(random, length, 60);
+  for (let n = -2000; n < length; n++) {
+    const i = (n + length) % length, white = noise[i];
+    const whirr = high(white - low(white)) * (0.5 + 0.5 * Math.sin(TAU * 11 * teeth / 44 / turns * i / rate) ** 2);
+    if (n >= 0) data[n] = whirr * 0.2 * push(n / rate) * (1 + flutter(n) * 0.5);
+  }
+  for (let tooth = 0; tooth < teeth; tooth++) {
+    const level = push(tooth / 44) * (tooth % 2 ? 0.8 : 1) * (0.75 + random() * 0.5);
+    let index = Math.round((tooth + 0.5 + (random() - 0.5) * 0.16) / teeth * length);
+    const pitch = 0.94 + random() * 0.12;
+    for (let i = 0; i < rate * 0.016; i++) {
+      const t = i / rate;
+      const ring = Math.sin(TAU * 1180 * pitch * t) * Math.exp(-t / 0.0034) * 0.5 + Math.sin(TAU * 2650 * pitch * t) * Math.exp(-t / 0.002) * 0.45;
+      data[index] += level * (1 - Math.exp(-t / 0.0002)) * (ring + (random() * 2 - 1) * Math.exp(-t / 0.0012) * 0.5);
+      if (++index === length) index = 0;
+    }
+  }
+  return normalizeLoop(buffer, 0.15, 0.9);
+}
+
+export function bicycleBuffers(context) {
+  return { freewheel: [14, 22, 35, 55, 87, 138, 215].map((clicks) => freewheelLoop(context, clicks)), chain: chainLoop(context) };
+}

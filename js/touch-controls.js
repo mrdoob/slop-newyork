@@ -5,7 +5,7 @@ const MAX_RADIUS = 44;
 const BUTTON_LABELS = {
   person: { up: 'Jump' },
   car: { up: 'Handbrake' },
-  cyclist: {},
+  cyclist: { up: 'Skid' },
   helicopter: { up: 'Ascend', down: 'Descend' }
 };
 

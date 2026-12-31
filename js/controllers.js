@@ -18,7 +18,9 @@ import {
   createLoftedCarMaterial
 } from './cars.js';
 import {
+  STEERING,
   buildBicycleFrameGeometry,
+  buildBicycleFrontGeometry,
   buildBicycleWheelGeometry,
   buildBicycleCrankGeometry,
   buildBicyclePedalGeometry,
@@ -68,9 +70,16 @@ function tireForce(slip) {
   return x > 1 ? Math.max(CAR_DRIVE.sliding, f) : f;
 }
 const BICYCLE_DRIVE = {
-  speed: 19, reverseSpeed: 4.5, acceleration: 6.5,
-  powerSpeed: 10.5, // Above 38 km/h, rider power limits acceleration.
-  rolling: 0.1, drag: 0.004, coast: 0.45, brake: 10.5
+  speed: 19, reverseSpeed: 1.6, acceleration: 4.4,
+  powerSpeed: 6, // Above 22 km/h the rider's power limits acceleration, and air drag the speed, at some 65 km/h.
+  rolling: 0.08, drag: 0.004, coast: 0.2, brake: 10,
+  steering: 8, // 1/s: how quickly the rider leans into a turn
+  turn: 0.95, // 1/m: the tightest turn, at walking pace
+  cornering: 9, // m/s²: the hardest turn at speed, leaning 42 degrees
+  // m/s²: what the tires hold sideways, rolling and with the rear one locked, and how hard that one slows down
+  grip: 14, sliding: 4.5, skid: 5.5,
+  broadside: 0.75, // rad: how far the tail slides round
+  gears: [3.2, 4.5, 6.1, 8, 10.2] // m a turn of the cranks
 };
 
 function driveSpeed(speed, throttle, dt, drive) {
@@ -414,6 +423,9 @@ class ThirdPersonControllerManager {
       if (ent.carState) ent.carState.value.x = ent.carState.value.w = 0;
     } else if (this.activeMode === 'cyclist') {
       ent.leanAngle = ent.leanPivot.rotation.z = ent.leanPivot.rotation.x = 0;
+      ent.vx = ent.vz = ent.steer = ent.steerAngle = ent.cadence = 0;
+      ent.steerPivot?.quaternion.identity();
+      ent.frontY = ent.rearY = undefined; // (stands on the ground where it arrives)
       ent._brakeHold = 0;
       ent._riderHidden = false;
       ent._posedX = NaN;
@@ -677,18 +689,28 @@ class ThirdPersonControllerManager {
       bars: new THREE.Vector3(0, 0.944, 0.4),
       gripHalf: 0.22,
       bracket: new THREE.Vector3(0, 0.304, -0.145),
-      crankLength: 0.17
+      crankLength: 0.17,
+      steering: STEERING
     };
     const bikeMat = createBicycleMaterial();
     leanPivot.add(new THREE.Mesh(buildBicycleFrameGeometry(bikeFrame), bikeMat));
+
+    // Fork, bars & front wheel turn about the head tube
+    const steerPivot = new THREE.Group();
+    steerPivot.position.copy(STEERING.point);
+    const { x: pivotX, y: pivotY, z: pivotZ } = STEERING.point;
+    steerPivot.add(new THREE.Mesh(buildBicycleFrontGeometry(bikeFrame).translate(-pivotX, -pivotY, -pivotZ), bikeMat));
+    leanPivot.add(steerPivot);
 
     const wheelGeo = buildBicycleWheelGeometry();
     const [frontWheel, rearWheel] = [0.58, -0.58].map((z) => {
       const wheel = new THREE.Mesh(wheelGeo, bikeMat);
       wheel.position.set(0, 0.344, z);
-      leanPivot.add(wheel);
+      if (z > 0) steerPivot.add(wheel);
+      else leanPivot.add(wheel);
       return wheel;
     });
+    frontWheel.position.sub(STEERING.point);
 
     // Cranks at the bottom bracket (they turn with the pedal phase, the pedals stay level)
     const crankPivot = new THREE.Mesh(buildBicycleCrankGeometry(bikeFrame.crankLength), bikeMat);
@@ -719,9 +741,9 @@ class ThirdPersonControllerManager {
     root.add(bikeShadow);
 
     const headLight = new THREE.SpotLight(0xf2f7ff, 0, 20, 0.34, 0.76, 1.25);
-    headLight.position.set(0, 1.32, 0.62);
-    headLight.target.position.set(0, 0.0, 7.6);
-    leanPivot.add(headLight, headLight.target);
+    headLight.position.set(0, 1.32, 0.62).sub(STEERING.point);
+    headLight.target.position.set(0, 0.0, 7.6).sub(STEERING.point);
+    steerPivot.add(headLight, headLight.target);
 
     this.scene.add(root);
 
@@ -730,6 +752,7 @@ class ThirdPersonControllerManager {
       label: 'NYC Bike Lane Cyclist',
       mesh: root,
       leanPivot,
+      steerPivot,
       frontWheel,
       rearWheel,
       crankPivot,
@@ -742,8 +765,15 @@ class ThirdPersonControllerManager {
       position: new THREE.Vector3(5.2, 0.0, SPAWN_Z - 8),
       heading: 0,
       speed: 0,
+      vx: 0,
+      vz: 0,
+      steer: 0,
+      steerAngle: 0,
       leanAngle: 0,
       pedalPhase: 0,
+      cadence: 0,
+      gear: 0,
+      bumps: 0,
       cameraTargetOffset: new THREE.Vector3(0, 1.35, 0),
       chaseDistance: 4.8,
       chaseHeight: 2.05
@@ -1056,7 +1086,7 @@ class ThirdPersonControllerManager {
           b._posedPedal !== b.pedalPhase;
         b._riderHidden = false;
         if (moved) {
-          b.riderRig.ride(b.leanPivot, b.pedalPhase, b.bikeFrame);
+          b.riderRig.ride(b.leanPivot, b.pedalPhase, b.bikeFrame, b.steerAngle);
           b.riderCrowd.begin();
           b.riderCrowd.add(b.riderRig, 0);
           b.riderCrowd.end();
@@ -1375,48 +1405,76 @@ class ThirdPersonControllerManager {
     return lift;
   }
 
+  // The rider leans the bicycle into a turn, and it turns as sharply as it leans: tightly at walking pace, wide at speed.
+  // S brakes with both brakes. Space locks the rear wheel, which slides: steering then swings the tail out.
   updateCyclist(dt) {
     if (dt <= 0) return;
     const b = this.entities.cyclist;
+    const drive = BICYCLE_DRIVE;
 
-    const handbrake = b.speed > 0 ? +this.keys.up : 0;
+    const lock = +this.keys.up || 0;
     let throttle = 0;
-    if (handbrake) throttle = -handbrake;
-    else if (this.keys.forward) throttle = +this.keys.forward;
-    else if (this.keys.backward) throttle = b.speed > 0 ? -this.keys.backward : -0.6 * this.keys.backward;
-
+    if (this.keys.forward && !lock) throttle = +this.keys.forward;
+    else if (this.keys.backward && (b.speed > 0 || !lock)) throttle = -this.keys.backward;
     // Pause briefly at zero after braking from forward travel so holding S stops cleanly before backing up
-    if (b.speed > 0 && throttle < 0) {
-      b.speed = driveSpeed(b.speed, throttle, dt, BICYCLE_DRIVE);
-      if (b.speed < 0.05) {
-        b.speed = 0;
-        if (!handbrake) b._brakeHold = 0.25;
-      }
-    } else if (!handbrake && b._brakeHold > 0 && throttle < 0) {
+    if (b._brakeHold > 0 && throttle < 0) {
       b._brakeHold = Math.max(0, b._brakeHold - dt);
-      b.speed = 0;
-    } else {
-      b._brakeHold = 0;
-      b.speed = driveSpeed(b.speed, throttle, dt, BICYCLE_DRIVE);
+      throttle = 0;
+    } else b._brakeHold = 0;
+
+    let steerInput = 0;
+    if (this.keys.left) steerInput = +this.keys.left;
+    if (this.keys.right) steerInput = -this.keys.right;
+
+    const prevX = b.position.x, prevZ = b.position.z;
+    const downhill = 9.81 * Math.sin(b.leanPivot.rotation.x || 0);
+    const steps = Math.ceil(dt * 120);
+    const step = dt / steps;
+    const steerResponse = 1 - Math.exp(-drive.steering * step);
+    let turn = 0, slip = 0;
+    for (let i = 0; i < steps; i++) {
+      const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
+      const before = b.speed;
+      const pace = Math.abs(before);
+      const locked = before > 0 ? lock : 0;
+      let sideways = (b.vx || 0) * cos - (b.vz || 0) * sin; // to the left
+
+      // Steering: how far it turns per metre, by the angle of the bars at walking pace and by the lean at speed
+      b.steer = (b.steer || 0) + (steerInput - (b.steer || 0)) * steerResponse;
+      turn = (b.steer * drive.turn) / Math.cbrt(1 + ((drive.turn * pace * pace) / drive.cornering) ** 3);
+      let yaw = turn * before;
+      slip = pace > 1 ? Math.atan2(sideways, pace) : 0;
+      const sliding = locked * Math.min(1, pace / 4);
+      // The tail comes round, until the bicycle is nearly broadside
+      if (sliding) yaw *= 1 + sliding * (0.9 - Math.min(1.9, Math.max(0, (-slip * Math.sign(yaw)) / drive.broadside) * 1.9));
+
+      // Tires that hold the bicycle in a turn have less grip left to brake
+      const cornering = Math.min(1, Math.abs(turn * before * before) / (drive.cornering * 1.25));
+      const effort = before > 0 && throttle < 0 ? throttle * Math.sqrt(1 - cornering * cornering) : throttle;
+      let speed = driveSpeed(before, effort, step, drive);
+      if (pace > 0.5) speed += downhill * step;
+      if (locked) speed = Math.max(0, speed - locked * drive.skid * step);
+      if (before > 0 && (speed < 0 || (throttle < 0 && speed < 0.05))) {
+        speed = 0;
+        if (!lock) b._brakeHold = 0.25;
+        throttle = 0;
+      }
+
+      b.heading += yaw * step;
+      const worldX = sin * speed + cos * sideways, worldZ = cos * speed - sin * sideways;
+      const nextSin = Math.sin(b.heading), nextCos = Math.cos(b.heading);
+      // The tires push it back in line with its wheels
+      b.speed = worldX * nextSin + worldZ * nextCos;
+      sideways = worldX * nextCos - worldZ * nextSin;
+      sideways -= Math.sign(sideways) * Math.min(Math.abs(sideways), (drive.grip + (drive.sliding - drive.grip) * sliding) * step);
+      b.vx = nextCos * sideways;
+      b.vz = -nextSin * sideways;
+      b.position.x += (nextSin * b.speed + b.vx) * step;
+      b.position.z += (nextCos * b.speed + b.vz) * step;
     }
 
-    let turnInput = 0;
-    if (this.keys.left) turnInput = this.keys.left;
-    if (this.keys.right) turnInput = -this.keys.right;
-
-    if (Math.abs(b.speed) > 0.15) {
-      const dirSign = b.speed >= 0 ? 1 : -1;
-      b.heading += turnInput * 2.15 * dirSign * dt;
-    }
-
-    const prevX = b.position.x;
-    const prevZ = b.position.z;
-    const sinH = Math.sin(b.heading);
-    const cosH = Math.cos(b.heading);
-    const nextX = prevX + sinH * b.speed * dt;
-    const nextZ = prevZ + cosH * b.speed * dt;
-    b.position.x = nextX;
-    b.position.z = nextZ;
+    const nextX = b.position.x, nextZ = b.position.z;
+    const sinH = Math.sin(b.heading), cosH = Math.cos(b.heading);
     this.resolveHorizontalCollision(b.position, 0.65, null, b);
 
     // Prevent phantom speed buildup when blocked head-on by a building or shoreline boundary
@@ -1424,28 +1482,70 @@ class ThirdPersonControllerManager {
       const actualFwd = ((b.position.x - prevX) * sinH + (b.position.z - prevZ) * cosH) / dt;
       if (b.speed > 0 && actualFwd < b.speed) b.speed = Math.max(0, actualFwd);
       else if (b.speed < 0 && actualFwd > b.speed) b.speed = Math.min(0, actualFwd);
+      b.vx = b.vz = 0;
     }
-    // (up and down curbs as fast as its wheels roll over them)
-    const rise = this.getGroundHeight(b.position.x, b.position.z, 'cyclist', b.position.y) - b.position.y;
-    const climb = Math.max(1.5, 0.8 * Math.abs(b.speed)) * dt;
-    b.position.y += Math.max(-climb, Math.min(climb, rise));
+    const pace = Math.abs(b.speed);
+    const sliding = b.speed > 0 ? lock * Math.min(1, pace / 2) : 0;
 
-    const targetLean = -turnInput * Math.min(1.0, Math.abs(b.speed) / 9.0) * 0.34;
-    b.leanAngle += (targetLean - b.leanAngle) * Math.min(1, dt * 9);
+    // Each wheel follows the ground, up and down curbs as fast as it rolls over them
+    const climb = Math.max(1.5, 0.8 * pace) * dt;
+    const wheelbase = 1.16;
+    const follow = (height, along) => {
+      const ground = this.getGroundHeight(b.position.x + sinH * along, b.position.z + cosH * along, 'cyclist', b.position.y);
+      const from = height ?? ground, rise = ground - from;
+      // (a curb, not a slope: heard by audio-system.js)
+      if (Math.abs(rise) > 0.1 && pace > 0.8 && !(b._bumpTime > 0)) {
+        b.bumps = (b.bumps || 0) + 1;
+        b.bumpSpeed = pace * (rise > 0 ? 1 : 0.7);
+        b._bumpTime = Math.min(0.2, (0.6 * wheelbase) / pace); // (the other wheel is still to come)
+      }
+      return from + Math.max(-climb, Math.min(climb, rise));
+    };
+    b._bumpTime = Math.max(0, (b._bumpTime || 0) - dt);
+    b.frontY = follow(b.frontY, wheelbase / 2);
+    b.rearY = follow(b.rearY, -wheelbase / 2);
+    b.position.y = (b.frontY + b.rearY) / 2;
+    const pitch = -Math.atan2(Math.max(-0.6, Math.min(0.6, b.frontY - b.rearY)), wheelbase);
+    b.leanPivot.rotation.x += (pitch - b.leanPivot.rotation.x) * (1 - Math.exp(-14 * dt));
+
+    const targetLean = -Math.atan((turn * b.speed * pace) / 9.81);
+    b.leanAngle += (targetLean - b.leanAngle) * (1 - Math.exp(-14 * dt));
     b.leanPivot.rotation.z = b.leanAngle;
-    // (tilted along Central Park's slopes)
-    const uphill = (d) => parkGroundHeight(b.position.x + sinH * d, b.position.z + cosH * d, b.position.y);
-    const front = uphill(0.55), rear = uphill(-0.55);
-    const pitch = front === null || rear === null ? 0 : -Math.atan2(Math.max(-0.6, Math.min(0.6, front - rear)), 1.1);
-    b.leanPivot.rotation.x += (pitch - b.leanPivot.rotation.x) * Math.min(1, dt * 9);
+    // Sliding, the front wheel keeps pointing where the bicycle goes
+    b.steerAngle = Math.max(-0.7, Math.min(0.7, Math.atan(turn * wheelbase) + slip));
+    if (b.steerPivot) b.steerPivot.quaternion.setFromAxisAngle(b.bikeFrame.steering.axis, b.steerAngle);
 
-    const wheelDelta = (b.speed / 0.35) * dt;
+    const wheelDelta = (b.speed / 0.344) * dt;
     b.frontWheel.rotation.x += wheelDelta;
-    b.rearWheel.rotation.x += wheelDelta;
+    b.rearWheel.rotation.x += wheelDelta * (1 - lock);
 
-    // The cranks turn with the rear wheel through the gears while pedalling (~110 rpm at cruising speed) and
-    // freewheel otherwise; the rider's feet follow the pedals (see poseCharacters)
-    if (throttle > 0 && wheelDelta > 0) b.pedalPhase += wheelDelta / 3.2;
+    this.pedal(b, Math.max(0, throttle), dt);
+    b.braking = b.speed > 0 ? Math.max(0, -throttle) : 0;
+    b.skid = sliding;
+  }
+
+  // The rider changes gear to keep the cranks at 60 to 95 turns a minute, and freewheels with the pedals level. The
+  // rider's feet follow the pedals (see poseCharacters).
+  pedal(b, effort, dt) {
+    const { gears } = BICYCLE_DRIVE;
+    const speed = Math.max(0, b.speed);
+    b.gear = b.gear || 0;
+    b._shiftTime = Math.max(0, (b._shiftTime || 0) - dt);
+    if (speed < 0.5) b.gear = 0;
+    else if (b._shiftTime === 0) {
+      const cadence = speed / gears[b.gear];
+      const gear = b.gear + (effort > 0 && cadence > 1.3 + 0.3 * effort && b.gear < gears.length - 1 ? 1 : cadence < 1 && b.gear > 0 ? -1 : 0);
+      if (gear !== b.gear) b._shiftTime = 0.3;
+      b.gear = gear;
+    }
+    b.effort = effort;
+    let cadence = effort > 0 ? speed / gears[b.gear] : 0; // turns a second
+    if (!effort && speed > 0.5) {
+      const level = Math.PI - ((((b.pedalPhase - Math.PI / 2) % Math.PI) + Math.PI) % Math.PI); // left until they are level
+      if (level < Math.PI - 0.35) cadence = Math.min(speed / gears[b.gear], 0.25 + level * 0.3);
+    }
+    b.cadence = (b.cadence || 0) + (cadence - (b.cadence || 0)) * (1 - Math.exp(-14 * dt));
+    b.pedalPhase += b.cadence * Math.PI * 2 * dt;
     b.crankPivot.rotation.x = b.pedalPhase;
     for (const pedal of b.pedals) pedal.rotation.x = -b.pedalPhase;
   }

@@ -286,6 +286,64 @@ function crashDebris(ctx, seed) {
   }, 0.55);
 }
 
+// A thumb lever spins a small hammer against a brass dome: two strikes. Its shape is never quite round, so each of its
+// notes is two close ones that beat.
+function bicycleBell(ctx) {
+  const random = randomSource(881);
+  const modes = [[2140, 0.62, 1], [4720, 0.3, 0.55], [7830, 0.13, 0.3], [11300, 0.05, 0.16]].map(([frequency, decay, level], i) => (
+    { frequency, decay, level, split: 1 + 0.0016 / (i + 1) + random() * 0.0008, phase: random() * TAU }));
+  const strikes = [[0, 0.8], [0.13, 1]];
+  return makeBuffer(ctx, 1.9, (t) => {
+    let sound = 0;
+    for (const [start, strength] of strikes) {
+      const local = t - start;
+      if (local < 0) continue;
+      const attack = 1 - Math.exp(-local * 6000);
+      for (const { frequency, decay, level, split, phase } of modes) {
+        sound += (Math.sin(TAU * frequency * local) + Math.sin(TAU * frequency * split * local + phase) * 0.6) * level * strength * attack * Math.exp(-local / decay);
+      }
+      sound += (random() * 2 - 1) * Math.exp(-local * 900) * 0.5 * strength;
+    }
+    return sound;
+  }, 0.6);
+}
+
+// The lever clicks, and the chain climbs onto the next sprocket
+function gearShift(ctx, seed) {
+  const random = randomSource(seed);
+  const hits = [[0.004, 3900, 0.0016, 0.5], [0.03 + random() * 0.015, 1500 + random() * 300, 0.006, 1], [0.052 + random() * 0.02, 2300 + random() * 500, 0.004, 0.7], [0.085 + random() * 0.02, 1900, 0.004, 0.4]];
+  return makeBuffer(ctx, 0.16, (t) => {
+    const noise = random() * 2 - 1;
+    let sound = 0;
+    for (const [time, frequency, decay, level] of hits) {
+      const local = t - time;
+      if (local > 0) sound += (Math.sin(TAU * frequency * local) * 0.6 + Math.sin(TAU * frequency * 2.37 * local) * 0.3 + noise * 0.7) * Math.exp(-local / decay) * level;
+    }
+    return sound;
+  }, 0.5);
+}
+
+// A wheel hits a curb: the tire's dull thump, then the chain slaps the frame and the fenders rattle
+function bicycleBump(ctx, seed) {
+  const random = randomSource(seed);
+  const pitch = 88 + random() * 22;
+  const rattles = Array.from({ length: 7 }, (_, i) => ({
+    time: 0.008 + i * 0.017 + random() * 0.014, frequency: 1300 + random() * 2600, decay: 0.003 + random() * 0.005, level: (0.35 + random() * 0.65) * Math.exp(-i * 0.35) }));
+  const coefficient = 1 - Math.exp(-TAU * 480 / ctx.sampleRate);
+  let low = 0;
+  return makeBuffer(ctx, 0.3, (t) => {
+    const noise = random() * 2 - 1;
+    low += (noise - low) * coefficient;
+    const tire = Math.sin(TAU * pitch * t * (1 - t * 0.9)) * Math.exp(-t / 0.045) + low * 2.2 * Math.exp(-t / 0.02);
+    let rattle = 0;
+    for (const { time, frequency, decay, level } of rattles) {
+      const local = t - time;
+      if (local > 0) rattle += (Math.sin(TAU * frequency * local) * 0.7 + noise * 0.5) * Math.exp(-local / decay) * level;
+    }
+    return tire * (1 - Math.exp(-t * 900)) * 1.8 + rattle * 0.42;
+  }, 0.6);
+}
+
 const AMBIENCE_RATE = 24000; // Nothing in these beds reaches 12 kHz, and they are the longest buffers.
 
 // A stereo loop. `synthesize` returns a filter chain for one channel: its state runs through the end of the loop
@@ -449,6 +507,9 @@ export function createEventResources(ctx, resources) {
     },
     airBrakes: [0, 1].map((i) => airBrake(ctx, i + 601)),
     chirps: [0, 1, 2].map((i) => tireChirp(ctx, i + 701)),
+    bell: bicycleBell(ctx),
+    shifts: [0, 1, 2].map((i) => gearShift(ctx, i + 801)),
+    bumps: [0, 1, 2].map((i) => bicycleBump(ctx, i + 851)),
     ambience: { wind: windLoop(ctx), city: cityLoop(ctx), water: waterLoop(ctx), birds: birdLoop(ctx) },
     signalTick: signal(ctx, false),
     signalWalk: signal(ctx, true)
@@ -459,7 +520,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
   const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2 };
+  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2, bell: 0.22, shift: 0.13, bump: 0.8 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -530,6 +591,11 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
     play(resources.horns[Math.floor(random() * resources.horns.length)], start,
       // A bus sounds a deeper pair of trumpets
       (0.94 + random() * 0.12) * (options.bus ? 0.74 : 1));
+  } else if (kind === 'bell') {
+    play(resources.bell, start);
+  } else if (kind === 'shift' || kind === 'bump') {
+    const buffers = kind === 'shift' ? resources.shifts : resources.bumps;
+    play(buffers[Math.floor(random() * buffers.length)], start, 0.94 + random() * 0.12);
   } else if (kind === 'airbrake' || kind === 'chirp') {
     const buffers = kind === 'chirp' ? resources.chirps : resources.airBrakes;
     play(buffers[Math.floor(random() * buffers.length)], start, 0.92 + random() * 0.16);

@@ -1,7 +1,7 @@
 // Shared procedural audio and continuously running, mono vehicle voices. Spatial placement and overall mixing
 // belong to the caller; every source and processing node created by a voice is released by dispose().
 
-import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers } from './audio-vehicles.js';
+import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers, bicycleBuffers, HUB_TEETH } from './audio-vehicles.js';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const smoothstep = (value) => { const x = clamp(value, 0, 1); return x * x * (3 - 2 * x); };
@@ -106,58 +106,6 @@ function turbineBuffer(context) {
   return normalizeLoop(buffer, 0.22, 0.8);
 }
 
-function ratchetBuffer(context) {
-  const rate = context.sampleRate;
-  const length = Math.round(rate * 2);
-  const buffer = context.createBuffer(1, length, rate);
-  const data = buffer.getChannelData(0);
-  const random = randomSequence(0x7061776c);
-  const teeth = 120; // Reference: sixty pawl contacts per second.
-  for (let tooth = 0; tooth < teeth; tooth++) {
-    let index = Math.round((tooth + (random() - 0.5) * 0.18) / teeth * length);
-    index = (index + length) % length;
-    const strength = 0.65 + random() * 0.35;
-    const decay = 0.00035 + random() * 0.0002;
-    let previous = 0;
-    for (let i = 0; i < rate * 0.0024; i++) {
-      const t = i / rate;
-      const noise = random() * 2 - 1;
-      // Each pawl makes a dry, slightly different impact rather than a repeating pressure pulse.
-      const click = noise - previous * 0.8;
-      previous = noise;
-      data[index] += click * strength * (1 - Math.exp(-t / 0.00004)) * Math.exp(-t / decay);
-      if (++index === length) index = 0;
-    }
-  }
-  return normalizeLoop(buffer, 0.15, 0.85);
-}
-
-function chainBuffer(context) {
-  const rate = context.sampleRate;
-  const buffer = context.createBuffer(1, rate, rate); // One crank revolution at 60 rpm.
-  const data = buffer.getChannelData(0);
-  const random = randomSequence(0x63686169);
-  const teeth = 48;
-  for (let tooth = 0; tooth < teeth; tooth++) {
-    // Alternating links, with two gentle, slightly unequal power strokes per crank revolution.
-    const phase = tooth / teeth * Math.PI * 2;
-    const effort = 0.72 - Math.cos(phase * 2) * 0.18 + Math.sin(phase) * 0.06;
-    const strength = effort * (tooth % 2 ? 0.88 : 1) * (0.92 + random() * 0.16);
-    let index = Math.round((tooth + (random() - 0.5) * 0.1) / teeth * data.length);
-    index = (index + data.length) % data.length;
-    let previous = 0;
-    for (let i = 0; i < rate * 0.003; i++) {
-      const t = i / rate;
-      const noise = random() * 2 - 1;
-      const friction = noise - previous * 0.65;
-      previous = noise;
-      data[index] += friction * strength * (1 - Math.exp(-t / 0.00006)) * Math.exp(-t / 0.00045);
-      if (++index === data.length) index = 0;
-    }
-  }
-  return normalizeLoop(buffer, 0.16, 0.8);
-}
-
 function roadBuffer(context) {
   const rate = context.sampleRate;
   const buffer = context.createBuffer(1, Math.round(rate * 3), rate);
@@ -176,6 +124,7 @@ function roadBuffer(context) {
   return normalizeLoop(buffer, 0.15, 0.9);
 }
 
+const WHEEL_ROUND = 2.16; // m a turn of the bicycle's wheels
 const CRUISE_RPM = 1700; // The traffic's engines stay between idle and 3000 rpm: one loop each will do
 
 export function createSynthResources(context) {
@@ -237,8 +186,7 @@ export function createSynthResources(context) {
     rotor: helicopter.rotor,
     rotorEnvelope: helicopter.envelope,
     turbine: turbineBuffer(context),
-    ratchet: ratchetBuffer(context),
-    chain: chainBuffer(context),
+    bicycle: bicycleBuffers(context),
     road: roadBuffer(context),
     tires: tireBuffers(context),
     siren: sirenBuffers(context),
@@ -511,43 +459,61 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
       noiseRate(doppler, now);
     };
   } else if (kind === 'cyclist') {
-    const road = loop();
-    const tireHighpass = filter('highpass', 80, 0.6);
-    const tireFilter = filter('lowpass', 650, 0.65);
-    const tireGain = gain();
-    road.connect(tireHighpass).connect(tireFilter).connect(tireGain).connect(mix);
-    const ratchet = loop(resources.ratchet);
-    const ratchetFilter = filter('bandpass', 3500, 0.5);
-    const ratchetGain = gain();
-    ratchet.connect(ratchetFilter).connect(ratchetGain).connect(mix);
-    const chain = loop(resources.chain);
-    const chainFilter = filter('bandpass', 2800, 0.5);
-    const chainGain = gain();
-    chain.connect(chainFilter).connect(chainGain).connect(mix);
-    const tireLevel = smoothParameter(tireGain.gain, 0.15);
-    const tireFrequency = smoothParameter(tireFilter.frequency, 0.15, 1);
-    const ratchetLevel = smoothParameter(ratchetGain.gain, 0.035);
-    const ratchetRate = smoothParameter(ratchet.playbackRate, 0.05, 0.001, true);
-    const ratchetFrequency = smoothParameter(ratchetFilter.frequency, 0.15, 1);
-    const chainLevel = smoothParameter(chainGain.gain, 0.05);
-    const chainRate = smoothParameter(chain.playbackRate, 0.05, 0.001, true);
-    const chainFrequency = smoothParameter(chainFilter.frequency, 0.15, 1);
-    const noiseRate = smoothParameter(road.playbackRate, 0.12, 0.001);
-    render = (speed, load, doppler, now) => {
-      const movement = Math.min(1.25, speed / 12);
-      const rolling = Math.min(1, speed / 2);
-      const pedaling = load > 0 ? 1 : 0;
-      tireLevel(Math.pow(movement, 1.35) * 0.015, now);
-      tireFrequency((250 + Math.min(1, movement) * 400) * doppler, now);
-      // Even light pedaling engages the freewheel. Coasting clicks stand out above the quieter loaded chain.
-      ratchetLevel(rolling * (1 - pedaling) * 0.26, now);
-      ratchetRate(Math.max(0.01, speed * 18 / (2 * Math.PI * 0.35 * 60)) * doppler, now);
-      ratchetFrequency(3500 * (0.97 + variation * 0.06) * doppler, now);
-      chainLevel(rolling * pedaling * (0.012 + Math.sqrt(load) * 0.025), now);
-      // Match the controller's 35 cm wheels and 3.2 wheel revolutions per crank revolution.
-      chainRate(Math.max(0.01, speed / (2 * Math.PI * 0.35 * 3.2)) * doppler, now);
-      chainFrequency((2500 + load * 600) * doppler, now);
-      noiseRate((0.9 + Math.min(1, movement) * 0.2) * doppler, now);
+    const layer = (buffer, target = mix, offset) => {
+      const source = loop(buffer, offset);
+      const level = gain();
+      source.connect(level).connect(target);
+      return { source, rate: smoothParameter(source.playbackRate, 0.05, 0.001, true), level: smoothParameter(level.gain, 0.04) };
+    };
+    // The same clicks at several speeds, all starting with the same tooth: neighbours blend without doubling them, and
+    // the clicks keep their tone at any speed
+    const hub = gain(1);
+    const pawls = resources.bicycle.freewheel.map(({ rate: clicks, buffer }) => ({ clicks, ...layer(buffer, hub, 0) }));
+    hub.connect(mix);
+    let hubSpeed = NaN;
+    const chain = layer(resources.bicycle.chain);
+    const tires = layer(resources.road);
+    // Rubber on the rims and rubber on the road: the pads hiss, and sing as the wheels come to a stop; the locked
+    // rear tire tears along
+    const pads = filter('highpass', 2600, 0.6);
+    const scrub = loop(resources.tires.scrub), scrubRate = smoothParameter(scrub.playbackRate, 0.06, 0.002, true);
+    const padGain = gain(), skidGain = gain();
+    scrub.connect(pads).connect(padGain).connect(mix);
+    scrub.connect(skidGain).connect(mix);
+    const padLevel = smoothParameter(padGain.gain, 0.05), skidLevel = smoothParameter(skidGain.gain, 0.03);
+    const song = layer(resources.tires.howl);
+    render = (speed, load, doppler, now, verticalSpeed, { cadence = 0, braking = 0, sliding = 0, soft = false }) => {
+      const moving = smoothstep(speed / 1.2), pace = Math.min(1.4, speed / 12);
+      // The pawls are silent while the chain drives the hub, and with the rear wheel locked
+      const clicks = Math.max(0.5, speed / WHEEL_ROUND * HUB_TEETH) * doppler;
+      if (!(Math.abs(clicks - hubSpeed) < 0.05)) {
+        for (const { source, clicks: reference } of pawls) {
+          const rate = source.playbackRate;
+          rate.cancelScheduledValues(now);
+          if (Number.isNaN(hubSpeed)) rate.setValueAtTime(clicks / reference, now);
+          else rate.setTargetAtTime(clicks / reference, now, 0.04);
+        }
+        hubSpeed = clicks;
+      }
+      const free = (load > 0 ? 0 : 1) * (1 - sliding) * smoothstep(speed / 0.6) * 0.44;
+      for (let i = 0; i < pawls.length; i++) {
+        const reference = pawls[i].clicks;
+        const neighbour = pawls[clamp(clicks < reference ? i - 1 : i + 1, 0, pawls.length - 1)].clicks;
+        const distance = neighbour === reference ? 0 : clamp(Math.log(clicks / reference) / Math.log(neighbour / reference), 0, 1);
+        pawls[i].level((1 - distance) * free, now);
+      }
+      chain.level(Math.min(1, cadence * 1.5) * (0.05 + load * 0.11), now);
+      chain.rate(Math.max(0.1, cadence) * doppler, now);
+      // Narrow, hard tires whisper on asphalt and rustle through grass
+      tires.level(Math.pow(pace, 1.2) * (soft ? 0.2 : 0.12) * (1 - sliding * 0.5), now);
+      tires.rate((soft ? 0.55 : 0.95 + variation * 0.06) * (0.85 + Math.min(1, pace) * 0.35) * doppler, now);
+      const rubbing = braking * moving * (1 - sliding);
+      padLevel(rubbing * (0.16 + 0.16 * Math.min(1, pace)), now);
+      skidLevel(sliding * (soft ? 0.12 : 0.25 + 0.12 * Math.min(1, pace)), now);
+      scrubRate(sliding > rubbing ? 1.05 + Math.min(1, pace) * 0.4 : 1.3 + Math.min(1, pace) * 0.5, now);
+      const squeak = rubbing * smoothstep((5.5 - speed) / 4) * 0.045;
+      song.level(soft ? squeak : Math.max(squeak, sliding * smoothstep((speed - 1.5) / 5) * 0.095), now);
+      song.rate(squeak > 0.001 && !sliding ? 1.95 - speed * 0.03 : 1.15 + Math.min(1, pace) * 0.25, now);
     };
   } else {
     // One loudspeaker, one tone at a time
