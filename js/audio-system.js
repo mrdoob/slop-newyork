@@ -172,12 +172,13 @@ class CityAudioSystem {
     this.haveListener = false;
     this.accumulator = 0;
     this.lastHorn = -Infinity;
+    this.driveTime = 0;
     this.collisionPairs = new WeakMap();
     this.collisionSequence = 0;
     this.collisionSystems = [simulation.controllerManager, simulation.trafficSystem];
     this.onCollision = (impact) => this.crash(impact);
     for (const system of this.collisionSystems) system.setCollisionListener?.(this.onCollision);
-    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0 };
+    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, blocked: false, acceleration: 0 };
     this.ambienceParams = { speed: 0, altitude: 0, night: 0, traffic: 0, enclosure: 0, park: 0, water: 0 };
     this.nextFarHorn = 0;
     this.footPosition = { x: 0, y: 0, z: 0, seed: 0 };
@@ -366,7 +367,7 @@ class CityAudioSystem {
         // Retiring voices count against the budget, so rapid source changes cannot temporarily double the graph.
         if (pool.size >= limit) continue;
         const emitter = new SpatialEmitter(this.context, this.mix, this.reflections, this.acoustics,
-          siren ? 9 : source.kind === 'helicopter' ? 12 : 4, { height: siren ? 0.9 : 0, directional: siren, hrtf: siren });
+          siren ? 12 : source.kind === 'helicopter' ? 12 : 4, { height: siren ? 0.9 : 0, directional: siren, hrtf: siren });
         slot = { emitter, voice: createMotorVoice(this.context, this.resources, siren ? 'siren' : source.kind, emitter.input, source.player),
           player: source.player, distance: 0, x: source.x, y: source.y, z: source.z, fresh: true };
         pool.set(source.id, slot);
@@ -390,9 +391,15 @@ class CityAudioSystem {
       params.verticalSpeed = source.verticalSpeed;
       params.seed = source.seed;
       params.sliding = source.sliding;
+      params.slideSpeed = source.slideSpeed;
+      params.locked = source.locked;
+      params.blocked = source.blocked;
+      params.acceleration = source.acceleration;
       params.doppler = clamp(343 / (343 + radial), 0.85, 1.18);
       slot.voice.update(params, now);
+      if (source.player) this.driveTime = now;
       slot.distance = distance;
+      slot.seed = source.seed;
       slot.x = source.x; slot.y = source.y; slot.z = source.z;
       slot.fresh = false;
     }
@@ -528,10 +535,30 @@ class CityAudioSystem {
     this.farHornNodes = [filter, gain];
   }
 
+  // Ten updates a second are too slow for the throttle and the slides of the car the player drives
+  updateDrive() {
+    const now = this.context.currentTime;
+    if (now - this.driveTime < 0.024) return;
+    const drive = this.sources.drive();
+    const slot = drive && this.motors.get(drive.id);
+    if (!slot?.selected || !slot.player) return;
+    const params = this.motorParams;
+    params.speed = drive.speed;
+    params.load = drive.load;
+    params.sliding = drive.sliding;
+    params.slideSpeed = drive.slideSpeed;
+    params.locked = drive.locked;
+    params.seed = slot.seed;
+    params.verticalSpeed = 0;
+    params.doppler = 1;
+    slot.voice.update(params, now);
+    this.driveTime = now;
+  }
+
   update(dt, elapsed, camera, night = false) {
     if (!this.playing) return;
     this.accumulator += dt;
-    if (this.accumulator < 0.1) return;
+    if (this.accumulator < 0.1) return this.updateDrive();
     dt = Math.min(this.accumulator, 0.25);
     this.accumulator %= 0.1;
     const now = this.context.currentTime;

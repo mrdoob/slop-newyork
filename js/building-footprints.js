@@ -157,4 +157,4 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
   return group;
 }
 
-export { createBuildingFootprints };
+export { createBuildingFootprints, partyWallHeight };
