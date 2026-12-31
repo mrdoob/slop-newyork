@@ -34,7 +34,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
 import { part } from './vehicles.js';
-import { viewRayDerivatives, objectViewRay, throughGlass, COAT } from './cars.js';
+import { viewRayDerivatives, objectViewRay, throughGlass, COAT } from './body-loft.js';
 
 // The player's Manhattan sightseeing helicopter: a lofted fuselage with tube skids, rotors and its TSL material.
 

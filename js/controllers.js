@@ -8,15 +8,7 @@ import {
 } from './city-config.js';
 import { parkGroundHeight } from './park-ground.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
-import {
-  BODY_SPECS,
-  buildCarGeometry,
-  buildCarSidePatch,
-  buildSteerableWheelGeo,
-  carTipZ,
-  createCarWheelMaterial,
-  createLoftedCarMaterial
-} from './cars.js';
+import { BODY_SPECS, buildCarGeometry, buildCarGlassGeometry, buildCarWheelGeometry, createCarMaterial, createCarGlassMaterial } from './cars.js';
 import {
   buildBicycleFrameGeometry,
   buildBicycleWheelGeometry,
@@ -159,63 +151,6 @@ function buildingContact(c, x, y, z, body, contact) {
     contact.depth = depth;
   }
   return true;
-}
-
-function createTaxiDoorDecalTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffbe14';
-  ctx.fillRect(0, 0, 256, 128);
-  // Black T&LC circle emblem
-  ctx.fillStyle = '#111317';
-  ctx.beginPath();
-  ctx.arc(58, 64, 42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffbe14';
-  ctx.font = '900 32px Inter, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('T', 58, 66);
-  // NYC TAXI typography & Fare Rate
-  ctx.fillStyle = '#111317';
-  ctx.textAlign = 'left';
-  ctx.font = '900 26px Inter, Arial, sans-serif';
-  ctx.fillText('NYC TAXI', 112, 42);
-  ctx.font = '700 15px JetBrains Mono, monospace';
-  ctx.fillText('7Y48 · MEDALLION', 112, 68);
-  ctx.font = '600 13px Inter, Arial, sans-serif';
-  ctx.fillText('$3.00 INITIAL FARE', 112, 90);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  // The decals are mostly seen at grazing angles from the chase camera
-  tex.anisotropy = 16;
-  return tex;
-}
-
-function createNYLicensePlateTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffb81c';
-  ctx.fillRect(0, 0, 256, 128);
-  ctx.fillStyle = '#0d2244';
-  ctx.fillRect(6, 6, 244, 24);
-  ctx.fillStyle = '#ffb81c';
-  ctx.font = '800 15px Inter, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('NEW YORK', 128, 23);
-  ctx.fillStyle = '#0d2244';
-  ctx.font = '900 48px JetBrains Mono, monospace';
-  ctx.fillText('7Y48', 128, 82); // the cab's medallion number: a digit, a letter & two digits
-  ctx.font = '700 13px Inter, Arial, sans-serif';
-  ctx.fillText('NYC T&LC', 128, 114);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
-  return tex;
 }
 
 class ThirdPersonControllerManager {
@@ -544,50 +479,18 @@ class ThirdPersonControllerManager {
     root.add(chassisPivot);
 
     const spec = BODY_SPECS.taxi;
-    const taxiLoftMat = createLoftedCarMaterial(spec, 0xffbe14);
+    const taxiMat = createCarMaterial({ player: { name: 'taxi', paint: 0xffbe14 } });
 
-    // 1. 3D Lofted Taxi Body + Curved Windscreens + Crowned Roof + Side Mirrors + Roof Sign
-    const carBodyGeo = buildCarGeometry(spec, false);
-    const carBodyMesh = new THREE.Mesh(carBodyGeo, taxiLoftMat);
-    carBodyMesh.castShadow = true;
-    carBodyMesh.receiveShadow = true;
-    chassisPivot.add(carBodyMesh);
+    // 1. The body & cabin, and their glass; nobody at the wheel, for the view from behind it
+    const body = new THREE.Mesh(buildCarGeometry('taxi', 0, { wheels: false, driver: false }), taxiMat);
+    body.castShadow = body.receiveShadow = true;
+    const glass = new THREE.Mesh(buildCarGlassGeometry('taxi', 0, { driver: false }), createCarGlassMaterial({ player: true }));
+    glass.renderOrder = 1;
+    chassisPivot.add(body, glass);
+    const carState = taxiMat.userData.carState; // brake, reverse & turn lights (see updateCar)
 
-    // 2. Authentic NYC Taxi Side Door T&LC Medallion & Fare Tariff Emblem Decals, hugging the curved front doors
-    const doorDecalTex = createTaxiDoorDecalTexture();
-    const doorDecalMat = new THREE.MeshStandardNodeMaterial({
-      map: doorDecalTex,
-      roughness: 0.24,
-      metalness: 0.34,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2
-    });
-    const doorMid = (spec.doors[0] + spec.doors[1]) / 2;
-    for (const side of [-1, 1]) {
-      const decal = new THREE.Mesh(buildCarSidePatch(spec, side, doorMid - 0.36, doorMid + 0.36, 0.53, 0.81, 0.003), doorDecalMat);
-      chassisPivot.add(decal);
-    }
-
-    // 3. High-Detail NY Empire Gold License Plates on the raked bumpers, tilted to follow the fascias
-    const nyPlateTex = createNYLicensePlateTexture();
-    const nyPlateMat = new THREE.MeshStandardNodeMaterial({ map: nyPlateTex, roughness: 0.28 });
-    for (const front of [true, false]) {
-      const y = spec.plates[front ? 0 : 1];
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.008), nyPlateMat);
-      plate.position.set(0, y, carTipZ(spec, y, front) + (front ? 0.003 : -0.003));
-      plate.rotation.x = Math.atan((carTipZ(spec, y + 0.07, front) - carTipZ(spec, y - 0.07, front)) / 0.14);
-      chassisPivot.add(plate);
-    }
-
-    // 3b. Brake, reverse & turn lights are lit by the taxi material from its carState uniform (see updateCar)
-    const carState = taxiLoftMat.userData.carState;
-
-    // 4. Steerable & Spinning 3D LatheGeometry Tyres + Recessed 5-Spoke Alloy Wheels
-    const leftWheelGeo = buildSteerableWheelGeo(spec, -1);
-    const rightWheelGeo = buildSteerableWheelGeo(spec, 1);
-    const taxiWheelMat = createCarWheelMaterial({ wheelRadius: spec.wheelRadius });
-
+    // 2. Wheels that steer & spin
+    const wheelGeos = { [-1]: buildCarWheelGeometry('taxi', -1), 1: buildCarWheelGeometry('taxi', 1) };
     const wheels = [];
     const wheelCoords = [
       { side: -1, z: spec.wheelZ, isFront: true },
@@ -598,7 +501,7 @@ class ThirdPersonControllerManager {
     for (const wc of wheelCoords) {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(wc.side * spec.wheelX, spec.wheelRadius, wc.z);
-      const tire = new THREE.Mesh(wc.side < 0 ? leftWheelGeo : rightWheelGeo, taxiWheelMat);
+      const tire = new THREE.Mesh(wheelGeos[wc.side], taxiMat);
       tire.castShadow = true;
       tire.receiveShadow = true;
       steerPivot.add(tire);
@@ -606,7 +509,7 @@ class ThirdPersonControllerManager {
       wheels.push({ steerPivot, tire, isFront: wc.isFront });
     }
 
-    // 5. Ground contact shadow and paired headlight spotlights
+    // 3. Ground contact shadow and paired headlight spotlights
     const carShadowGeo = new THREE.PlaneGeometry(2.38, 6.1);
     carShadowGeo.rotateX(-Math.PI * 0.5);
     const carShadow = new THREE.Mesh(carShadowGeo, createContactShadowMaterial());
@@ -632,7 +535,6 @@ class ThirdPersonControllerManager {
       carState,
       headLights,
       wheels,
-      wheelBlur: taxiWheelMat.userData.wheelBlur,
       position: new THREE.Vector3(3.3, 0.0, SPAWN_Z + 12),
       prevX: 3.3,
       prevZ: SPAWN_Z + 12,
@@ -1345,7 +1247,6 @@ class ThirdPersonControllerManager {
         w.steerPivot.rotation.y = c.steerAngle;
       }
     }
-    if (c.wheelBlur) c.wheelBlur.value = Math.abs(wheelStep);
   }
 
   // The car's wheels follow the ground, each up and down curbs by itself (as fast as a tire rolls over an edge), and

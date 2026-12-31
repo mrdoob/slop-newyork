@@ -15,19 +15,7 @@ import {
 } from './vehicle-lights.js';
 import { minStdRandom } from './random.js';
 import { flagRange } from './batching.js';
-import {
-  BODY_SPECS,
-  buildCarGeometry,
-  buildCarProxyGeometry,
-  buildSteerableWheelGeo,
-  createCarWheelMaterial,
-  createLoftedCarMaterial,
-  carStyleCode,
-  withCarSeed,
-  wheelStyleCode,
-  buildLightbarGeometry,
-  createLightbarMaterial
-} from './cars.js';
+import { BODY_SPECS, CarFleet, buildCarGeometry } from './cars.js';
 import {
   BUS_SPEC,
   buildLoftedBusBodyGeometry,
@@ -91,11 +79,29 @@ function temperament(driver, pace) {
 const CAR_KINDS = {
   taxi: { half: 2.78, halfWidth: 0.93, axle: 1.53, halfL: 2.7, mass: 1800, engine: 'sedan' },
   sedan: { half: 2.41, halfWidth: 0.86, axle: 1.4, halfL: 2.34, mass: 1600, engine: 'sedan' },
-  suv: { half: 2.3, halfWidth: 0.92, axle: 1.4, halfL: 2.22, mass: 2100, engine: 'suv' },
+  suv: { half: 2.3, halfWidth: 0.92, axle: 1.45, halfL: 2.22, mass: 2100, engine: 'suv' },
   minivan: { half: 2.6, halfWidth: 0.92, axle: 1.52, halfL: 2.52, mass: 2000, engine: 'sedan' },
   pickup: { half: 2.86, halfWidth: 0.96, axle: 1.92, halfL: 2.78, mass: 2400, engine: 'suv' },
+  police: { half: 2.3, halfWidth: 0.92, axle: 1.45, halfL: 2.22, mass: 2200, engine: 'suv' },
   van: { half: 2.96, halfWidth: 0.95, axle: 1.8, halfL: 2.88, mass: 2700, engine: 'suv' }
 };
+
+// Paints: New York drives white, black, grey & silver, with blue, red & green among them; its delivery vans are white
+const linear = (hex) => new THREE.Color(hex).toArray();
+const TAXI_YELLOW = linear(0xffbe14);
+const BORO_GREEN = linear(0x5cae3e);
+const POLICE_WHITE = linear(0xf6f9fc);
+const COMMON = [0x12151a, 0xf2f4f7, 0x52575e, 0xc8d0d8, 0x1c2026, 0xe9ecef, 0x9aa2ac, 0x1d3b6c, 0x363b42, 0x161a20, 0x741d22].map(linear);
+const PAINTS = {
+  sedan: [...COMMON, linear(0x285086)],
+  suv: [...COMMON, linear(0x28382e), linear(0x5b2a2a)],
+  minivan: [0x111419, 0xf0f2f5, 0xaab2bb, 0x4a5058, 0x26354f, 0x5a1f24].map(linear),
+  pickup: [0x14171b, 0xf2f3f5, 0x9da4ab, 0x3d434a, 0x1e2f4f, 0x8f1a1d, 0x2c3a30].map(linear),
+  van: [0xf4f5f6, 0xeef0f2, 0xb9c0c7, 0xf4f5f6, 0x8e959c, 0x15181c, 0xf0f1f2, 0x1f3354, 0xf4f5f6, 0x9b1c1f].map(linear)
+};
+// The contact shadow's width, length & middle under each kind
+const FOOTPRINTS = Object.fromEntries(Object.entries(BODY_SPECS).map(([kind, s]) => [kind,
+  [2 * Math.max(...s.halfWidth.map((p) => p[1])) + 0.4, s.zFront - s.zRear + 0.55, (s.zFront + s.zRear) / 2]]));
 
 // Retire distant actors even when looking their way: keeping them indefinitely starves upcoming streets.
 // Replacements may enter the far view, but nearby visible roads and sidewalks are protected from pop-in.
@@ -145,45 +151,6 @@ function createBusDestinationTexture() {
 }
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-
-// Car bodies' per-instance paint & lamp state (carState: brake, left & right turn signal, style code), uploaded only
-// when a slot changes hands or its lamps change
-function createCarAttributes() {
-  const dirtyPaint = new Set();
-  const dirtyState = new Set();
-  return {
-    write(mesh, slot, paint, brake, left, right, style) {
-      const attrs = mesh.geometry.attributes;
-      const p = attrs.paintColor.array;
-      const o3 = slot * 3;
-      if (p[o3] !== paint[0] || p[o3 + 1] !== paint[1] || p[o3 + 2] !== paint[2]) {
-        p[o3] = paint[0];
-        p[o3 + 1] = paint[1];
-        p[o3 + 2] = paint[2];
-        dirtyPaint.add(mesh);
-      }
-      const s = attrs.carState.array;
-      const o4 = slot * 4;
-      if (s[o4] !== brake || s[o4 + 1] !== left || s[o4 + 2] !== right || s[o4 + 3] !== style) {
-        s[o4] = brake;
-        s[o4 + 1] = left;
-        s[o4 + 2] = right;
-        s[o4 + 3] = style;
-        dirtyState.add(mesh);
-      }
-    },
-    // Flags the first n instances of mesh for upload: their matrices, and their paint & state if any changed
-    upload(mesh, n) {
-      flagRange(mesh.instanceMatrix, n);
-      if (dirtyPaint.has(mesh)) flagRange(mesh.geometry.attributes.paintColor, n);
-      if (dirtyState.has(mesh)) flagRange(mesh.geometry.attributes.carState, n);
-    },
-    clear() {
-      dirtyPaint.clear();
-      dirtyState.clear();
-    }
-  };
-}
 
 // The player's car, bike or self (`pe`, reaching halfW & halfL) as a rigid body for vehicle-physics.js
 function playerBody(pe, halfW, halfL, body) {
@@ -289,157 +256,32 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     };
   }
 
-  // Every body kind shares one 3D wheel model, instanced separately and scaled to the kind's wheel radius
-  const carWheelLeftGeo = buildSteerableWheelGeo(BODY_SPECS.sedan, -1);
-  const carWheelRightGeo = buildSteerableWheelGeo(BODY_SPECS.sedan, 1);
-  const carWheelStyles = new THREE.InstancedBufferAttribute(new Float32Array(NUM_CARS * 2), 1);
-  carWheelLeftGeo.setAttribute('wheelStyle', carWheelStyles);
-  carWheelRightGeo.setAttribute('wheelStyle', carWheelStyles);
-  const carWheelMat = createCarWheelMaterial({ instanced: true });
-
-  const taxiYellow = new THREE.Color(0xffbe14);
-  const boroGreen = new THREE.Color(0x5cae3e);
-  const policeWhite = new THREE.Color(0xf6f9fc);
-  // NYC street fleet palettes: white/black/grey/silver dominate with TLC black cars, blue/red/green accents,
-  // metallic vs solid clearcoat, chrome/blackout trim & multi-spoke wheel styles encoded in carState.w.
-  const fleetStyles = {
-    sedan: [
-      { col: new THREE.Color(0x12151a), style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) }, // TLC / Uber Black Car
-      { col: new THREE.Color(0x161a20), style: carStyleCode({ livery: 3, metallic: 1, trim: 2, wheel: 2 }) }, // TLC Obsidian Blackout
-      { col: new THREE.Color(0xf2f4f7), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // Alpine White Sedan
-      { col: new THREE.Color(0xe6eaef), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // Pearl White Sport (black roof)
-      { col: new THREE.Color(0xc8d0d8), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Liquid Silver Metallic
-      { col: new THREE.Color(0x9aa2ac), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) }, // Tungsten Silver Metallic
-      { col: new THREE.Color(0x52575e), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Graphite Grey Metallic
-      { col: new THREE.Color(0x363b42), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Charcoal Dark Grey
-      { col: new THREE.Color(0x1c2026), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Jet Black Metallic
-      { col: new THREE.Color(0x1d3b6c), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Deep Navy Metallic
-      { col: new THREE.Color(0x285086), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // Atlantic Blue Sport (black roof)
-      { col: new THREE.Color(0x741d22), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }  // Crimson Red Metallic
-    ],
-    suv: [
-      { col: new THREE.Color(0x101318), style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) }, // Executive Black Escalade / Suburban TLC
-      { col: new THREE.Color(0x171b22), style: carStyleCode({ livery: 3, metallic: 1, trim: 2, wheel: 3 }) }, // Uber Black SUV (blackout)
-      { col: new THREE.Color(0xf0f3f7), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Pearl White Luxury SUV
-      { col: new THREE.Color(0xe4e8ed), style: carStyleCode({ livery: 4, metallic: 0, trim: 2, wheel: 2 }) }, // Glacier White SUV (black roof)
-      { col: new THREE.Color(0x3a434d), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Slate Grey Metallic SUV
-      { col: new THREE.Color(0x5c636b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Gunmetal Grey SUV
-      { col: new THREE.Color(0xbec6cf), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Silver Metallic Crossover
-      { col: new THREE.Color(0x181c22), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 3 }) }, // Onyx Black SUV
-      { col: new THREE.Color(0x20385c), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Midnight Blue SUV
-      { col: new THREE.Color(0x28382e), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 0 }) }, // Forest Green Metallic SUV
-      { col: new THREE.Color(0x682024), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // Burgundy Crossover (black roof)
-      { col: new THREE.Color(0x787670), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }  // Urban Putty Grey Crossover
-    ],
-    // Minivans: family colours plus TLC / Uber XL black
-    minivan: [
-      { col: new THREE.Color(0x111419), style: carStyleCode({ livery: 3, metallic: 1, trim: 1, wheel: 1 }) }, // TLC / Uber XL Black
-      { col: new THREE.Color(0xf0f2f5), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Blizzard Pearl
-      { col: new THREE.Color(0xaab2bb), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) }, // Celestial Silver
-      { col: new THREE.Color(0x4a5058), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Modern Steel Grey
-      { col: new THREE.Color(0x1a1d22), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Midnight Black
-      { col: new THREE.Color(0x26354f), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Obsidian Blue
-      { col: new THREE.Color(0xe9ecef), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }, // Super White
-      { col: new THREE.Color(0x5a1f24), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }  // Velvet Red
-    ],
-    // Pickups: black, white & silver with chrome or blackout grilles
-    pickup: [
-      { col: new THREE.Color(0x14171b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Agate Black (chrome)
-      { col: new THREE.Color(0xf2f3f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 0 }) }, // Oxford White (chrome)
-      { col: new THREE.Color(0x9da4ab), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Iconic Silver
-      { col: new THREE.Color(0x3d434a), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Carbonized Grey (blackout)
-      { col: new THREE.Color(0x1e2f4f), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Antimatter Blue
-      { col: new THREE.Color(0x8f1a1d), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Race Red (blackout)
-      { col: new THREE.Color(0xf2f3f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Oxford White (blackout)
-      { col: new THREE.Color(0x2c3a30), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 0 }) }  // Forest Green
-    ],
-    // Delivery vans: mostly fleet white, black plastic trim; never two-tone, whose black roof would cover the van's
-    // cargo box (part of its glasshouse loft)
-    van: [
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }, // Fleet White
-      { col: new THREE.Color(0xeef0f2), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Arctic White (dark wheels)
-      { col: new THREE.Color(0xb9c0c7), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 0 }) }, // Brilliant Silver
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }, // Fleet White
-      { col: new THREE.Color(0x8e959c), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Pebble Grey
-      { col: new THREE.Color(0xf0f1f2), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Fleet White (dark wheels)
-      { col: new THREE.Color(0x15181c), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Obsidian Black
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }, // Fleet White
-      { col: new THREE.Color(0x1f3354), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }, // Navy Blue
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 1 }) }, // Fleet White
-      { col: new THREE.Color(0x9b1c1f), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }  // Flame Red
-    ]
-  };
-  // Of every 20 cars: 4 yellow cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. NYPD cruisers are sedans
-  // or Interceptor SUVs, green Boro cabs sedans or SUVs.
+  // Of every 20 cars: 4 yellow cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. And the police & green Boro cabs.
   const FLEET_MIX = ['taxi', 'sedan', 'van', 'sedan', 'suv', 'taxi', 'suv', 'minivan', 'suv', 'pickup',
     'taxi', 'sedan', 'suv', 'van', 'suv', 'taxi', 'minivan', 'sedan', 'suv', 'sedan'];
 
   const cars = [];
   const counts = Object.fromEntries(Object.keys(CAR_KINDS).map((kind) => [kind, 0]));
-  const policeCounts = { sedan: 0, suv: 0 };
-
   for (let i = 0; i < NUM_CARS; i++) {
     const isPolice = (i % 50) === 6 || (i % 100) === 56;
     const isBoroTaxi = !isPolice && (i % 25) === 3;
     let bodyType = FLEET_MIX[i % FLEET_MIX.length];
-    if (isPolice) bodyType = (i % 100) === 56 ? 'suv' : 'sedan';
-    else if (isBoroTaxi) bodyType = i % 2 === 0 ? 'suv' : 'sedan';
-
-    let col;
-    let style;
-    if (bodyType === 'taxi') {
-      col = taxiYellow;
-      style = carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: i % 2 });
-    } else if (isPolice) {
-      col = policeWhite;
-      style = carStyleCode({ livery: 1, metallic: 0, trim: 2, wheel: 3 });
-      policeCounts[bodyType]++;
-    } else if (isBoroTaxi) {
-      col = boroGreen;
-      style = carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 });
-    } else {
-      const palette = fleetStyles[bodyType];
-      ({ col, style } = palette[counts[bodyType] % palette.length]);
-    }
+    if (isPolice) bodyType = 'police';
+    else if (isBoroTaxi) bodyType = 'taxi';
+    const paint = isPolice ? POLICE_WHITE : isBoroTaxi ? BORO_GREEN : bodyType === 'taxi' ? TAXI_YELLOW
+      : PAINTS[bodyType][counts[bodyType] % PAINTS[bodyType].length];
     counts[bodyType]++;
 
     const kind = CAR_KINDS[bodyType];
     const car = createVehicle(false, kind.half, kind.halfWidth, kind.axle, CAR_DRIVER, 10 + (i % 5) * 0.9);
-    // paint as float32 values, so renderCar() can tell whether an instance slot's paint changes by comparing
-    const paint = [Math.fround(col.r), Math.fround(col.g), Math.fround(col.b)];
-    // (each car's own seed in the style code dresses its cabin & occupants)
-    style = withCarSeed(style, i * 97 + 13);
-    Object.assign(car, { isPolice, bodyType, paint, style, halfL: kind.halfL, mass: kind.mass, engine: kind.engine });
+    // (how dirty it is also says which plate & advertisement it wears)
+    const dirt = 0.1 + 0.5 * Math.random() ** 2;
+    Object.assign(car, { isPolice, bodyType, paint, dirt, halfL: kind.halfL, mass: kind.mass, engine: kind.engine });
     cars.push(car);
   }
 
-  // Per body kind: the full model (with separately instanced spinning wheels near the camera) and, beyond
-  // CAR_PROXY_DISTANCE, the ~500-triangle stand-in, plus the contact shadow's footprint (width, length, centre z).
-  // Instance slots are handed out every frame to the cars the camera can see (or whose shadow it may see), see
-  // renderCar(). Per-instance paint & lamp / livery state the car material reads: brake lights, left (+x) & right (-x)
-  // turn signals, livery (1 = NYPD).
-  const bodies = {};
-  for (const kind of Object.keys(CAR_KINDS)) {
-    const spec = BODY_SPECS[kind];
-    const n = Math.max(1, counts[kind]);
-    const mat = createLoftedCarMaterial(spec);
-    const lodMesh = (g) => {
-      g.setAttribute('paintColor', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3));
-      g.setAttribute('carState', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
-      return new THREE.InstancedMesh(g, mat, n);
-    };
-    const halfWidth = Math.max(...spec.halfWidth.map((p) => p[1])) + spec.archFlare;
-    bodies[kind] = {
-      near: lodMesh(buildCarGeometry(spec, false)),
-      far: lodMesh(buildCarProxyGeometry(spec)),
-      shadow: [2 * halfWidth + 0.33, spec.zFront - spec.zRear + 0.55, (spec.zFront + spec.zRear) / 2]
-    };
-  }
-  const bodyMeshes = Object.values(bodies).flatMap((b) => [b.near, b.far]);
-
-  const carWheelLeftInst = new THREE.InstancedMesh(carWheelLeftGeo, carWheelMat, NUM_CARS * 2);
-  const carWheelRightInst = new THREE.InstancedMesh(carWheelRightGeo, carWheelMat, NUM_CARS * 2);
-  carWheelRightInst.userData.sharesPipelineWith = carWheelLeftInst;
+  // (the highways' cars are drawn with these, see createHighwayTraffic)
+  const fleet = new CarFleet(counts);
 
   // 3D Collision Spark & Debris Particle Pool
   const MAX_SPARKS = 120;
@@ -472,28 +314,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     }
   }
 
-  // NYPD roof light bars per police-capable body kind (sedan & Interceptor SUV have different roof heights)
-  const lightbarMat = createLightbarMaterial();
-  const policeLightbars = {
-    sedan: new THREE.InstancedMesh(buildLightbarGeometry(BODY_SPECS.sedan), lightbarMat, Math.max(1, policeCounts.sedan)),
-    suv: new THREE.InstancedMesh(buildLightbarGeometry(BODY_SPECS.suv), lightbarMat, Math.max(1, policeCounts.suv))
-  };
-  const policeLightbarMeshes = [policeLightbars.sedan, policeLightbars.suv];
   const carShadowInst = new THREE.InstancedMesh(unitPlane, contactShadowMat, NUM_CARS);
   carShadowInst.renderOrder = 998;
 
-  for (const m of bodyMeshes) m.castShadow = m.receiveShadow = true;
-  for (const m of policeLightbarMeshes) m.castShadow = true;
-  carWheelLeftInst.castShadow = carWheelLeftInst.receiveShadow = true;
-  carWheelRightInst.castShadow = carWheelRightInst.receiveShadow = true;
-
-  group.add(
-    ...bodyMeshes,
-    carWheelLeftInst,
-    carWheelRightInst,
-    sparkInst,
-    ...policeLightbarMeshes
-  );
+  group.add(...fleet.meshes, sparkInst);
 
   // =========================================================================
   // 2. CITY BUSES
@@ -556,7 +380,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       const bus = kind === 'bus';
       const spec = bus ? BUS_SPEC : BODY_SPECS[kind];
       const tyre = bus ? 0.16 : 0.12;
-      shapes[kind] = vehicleShape(bus ? busBodyGeo : bodies[kind].near.geometry, {
+      shapes[kind] = vehicleShape(bus ? busBodyGeo : buildCarGeometry(kind, 3, { wheels: false }), {
         wheels: [[spec.wheelX, spec.wheelZ, spec.wheelRadius, tyre], [spec.wheelX, -spec.wheelZ, spec.wheelRadius, tyre]]
       });
     }
@@ -660,7 +484,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   // Nothing shows until it has been placed
-  const carInstances = [...bodyMeshes, carWheelLeftInst, carWheelRightInst, ...policeLightbarMeshes, carShadowInst];
+  const carInstances = [carShadowInst];
   const busInstances = [busBodyInst, busHeaderInst, busWheelLeftInst, busWheelRightInst, busShadowInst];
   for (const inst of [...carInstances, ...busInstances, sparkInst]) {
     inst.frustumCulled = false;
@@ -2157,17 +1981,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // =========================================================================
   // 7. RENDERING
   // =========================================================================
-  // Beyond CAR_PROXY_DISTANCE, cars use the ~500-triangle stand-in with built-in wheels instead of the full lofted
-  // body + 4 separate wheel instances; vehicles outside the view frustum (with a margin for cast shadows and headlight
-  // cones) are skipped altogether.
-  const CAR_PROXY_DISTANCE = 90;
-  const carAttributes = createCarAttributes();
-  let dirtyWheelStyles = false;
+  // Vehicles outside the view frustum (with a margin for cast shadows and headlight cones) are skipped.
   const litVehicles = [];
   let litVehicleCount = 0;
-  let wheelCars = 0;
   let visibleCars = 0;
-  const policeDrawn = { sedan: 0, suv: 0 };
   let visibleBuses = 0;
   let updates = 0;
 
@@ -2234,43 +2051,17 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     spinWheels(c, sinY, cosY, spec.wheelRadius);
     if (hasView && !visible(c.x, c.z, 18)) return;
 
-    const near = Math.hypot(c.x - focusX, c.z - focusZ) < CAR_PROXY_DISTANCE;
-    const bodyInst = near ? bodies[c.bodyType].near : bodies[c.bodyType].far;
-    const slot = bodyInst.count++;
-
-    dummy.position.set(c.x, 0.0, c.z);
-    dummy.rotation.set(c.pitch, rotY, c.roll, 'YXZ');
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    bodyInst.setMatrixAt(slot, dummy.matrix);
-    if (c.isPolice) {
-      const lb = policeLightbars[c.bodyType];
-      if (lb) lb.setMatrixAt(policeDrawn[c.bodyType]++, dummy.matrix);
-    }
-
-    const L = lampState(c);
-    carAttributes.write(bodyInst, slot, c.paint, L[0], L[1], L[2], c.style);
+    fleet.add(c.bodyType, Math.hypot(c.x - camX, camY, c.z - camZ), c.x, 0, c.z, rotY, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, lampState(c), c.dirt);
 
     // Soft Under-Car Contact Shadow (AO) stays flat on the asphalt, sized to the body kind
     const visIdx = visibleCars++;
-    const [shadowW, shadowL, shadowZ] = bodies[c.bodyType].shadow;
+    const [shadowW, shadowL, shadowZ] = FOOTPRINTS[c.bodyType];
     dummy.rotation.set(0, rotY, 0, 'YXZ');
     dummy.position.set(c.x + sinY * shadowZ, 0.018, c.z + cosY * shadowZ);
     dummy.scale.set(shadowW, 1.0, shadowL);
     dummy.updateMatrix();
     carShadowInst.setMatrixAt(visIdx, dummy.matrix);
     considerLit(c, sinY, cosY);
-
-    if (near) {
-      const wi = wheelCars * 2;
-      const ws = carWheelStyles.array;
-      const wheelStyle = wheelStyleCode(c.style, c.wheelStep);
-      if (ws[wi] !== wheelStyle || ws[wi + 1] !== wheelStyle) {
-        ws[wi] = ws[wi + 1] = wheelStyle;
-        dirtyWheelStyles = true;
-      }
-      placeWheels(c, wheelCars++, rotY, c.roll, spec.wheelRadius, spec.wheelX, spec.wheelZ, carWheelLeftInst, carWheelRightInst);
-    }
   }
 
   function renderBus(b) {
@@ -2364,7 +2155,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       const side = redPhase ? -0.36 : 0.36;
       const pt = policeLightPool[policeLightsUsed++];
       pt.color.setHex(redPhase ? 0xff1828 : 0x1868ff);
-      pt.position.set(v.x + side * v._cosY - 0.25 * v._sinY, v.bodyType === 'suv' ? 2.05 : 1.85, v.z - side * v._sinY - 0.25 * v._cosY);
+      pt.position.set(v.x + side * v._cosY - 0.25 * v._sinY, 1.95, v.z - side * v._sinY - 0.25 * v._cosY);
       pt.distance = 12.0;
       pt.intensity = 42.0 * tailScale * fade * pulse;
     }
@@ -2464,13 +2255,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       spawnVehicle(v, jump ? 0 : 100, NEAR_RADIUS, !jump);
     }
     buildOccupancy();
-    for (const m of bodyMeshes) m.count = 0;
-    dirtyWheelStyles = false;
     litVehicleCount = 0;
-    wheelCars = 0;
     visibleCars = 0;
-    policeDrawn.sedan = 0;
-    policeDrawn.suv = 0;
+    fleet.begin();
     visibleBuses = 0;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
@@ -2495,20 +2282,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       else renderCar(v);
     }
     const hideEmpty = ++updates > 2;
-    for (const m of bodyMeshes) {
-      const n = m.count;
-      m.visible = n > 0 || !hideEmpty;
-      if (n === 0) {
-        if (!hideEmpty) {
-          m.setMatrixAt(0, zero);
-          m.count = 1;
-          flagRange(m.instanceMatrix, 1);
-        }
-        continue;
-      }
-      carAttributes.upload(m, n);
-    }
-    carAttributes.clear();
     const syncInst = (inst, n) => {
       inst.visible = n > 0 || !hideEmpty;
       if (n === 0) {
@@ -2524,11 +2297,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       inst.count = n;
       flagRange(inst.instanceMatrix, n);
     };
-    syncInst(carWheelLeftInst, wheelCars * 2);
-    syncInst(carWheelRightInst, wheelCars * 2);
-    if (dirtyWheelStyles && wheelCars > 0) flagRange(carWheelStyles, wheelCars * 2);
-    syncInst(policeLightbars.sedan, policeDrawn.sedan);
-    syncInst(policeLightbars.suv, policeDrawn.suv);
     syncInst(carShadowInst, visibleCars);
     syncInst(busBodyInst, visibleBuses);
     syncInst(busHeaderInst, visibleBuses);
@@ -2554,6 +2322,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 
   return {
     group,
+    fleet,
     update,
     setCollisionListener,
     crunch,
@@ -2574,8 +2343,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 // in a lane never changes and every car's leader is simply the next one (cyclically: cars dip below the deck at the
 // end of a lane as if into an underpass and come back up at its start; West St and the FDR's lanes are joined through
 // the Battery Park Underpass, lane points well below ground). Cars queue behind the player standing or
-// driving in their lane. Within HWY_NEAR_LOD m of the camera they use the full model and cast shadows, further out a
-// coarse lofted proxy (~500 triangles, wheels included); beyond HWY_FAR_CULL m (or well behind the camera) they aren't drawn.
+// driving in their lane. Those further than HWY_NEAR_LOD m out & behind the camera aren't drawn, nor any beyond HWY_FAR_CULL m.
 const HWY_DRIVER = { a: 1.6, b: 2.8, T: 1.3, s0: 3.0 };
 const HWY_CAR_LEN = 4.6;
 const HWY_NEAR_LOD = 120;
@@ -2583,67 +2351,11 @@ const HWY_FAR_CULL = 1600;
 const HWY_RAMP = 32; // the dip at the lane ends: 2.4 m down over this many metres
 const HWY_BOX_RUN = 16; // lane segments per bounding box of the player test
 
-function createHighwayTraffic(scene, lanes, crunch = () => {}) {
+function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
   const group = new THREE.Group();
   group.name = 'HighwayTraffic';
   scene.add(group);
   const KINDS = Object.keys(CAR_KINDS);
-  const PALETTES = {
-    taxi: [
-      { hex: 0xffbe14, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) },
-      { hex: 0xffbe14, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }
-    ],
-    sedan: [
-      { hex: 0x12151a, style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) },
-      { hex: 0x161a20, style: carStyleCode({ livery: 3, metallic: 1, trim: 2, wheel: 2 }) },
-      { hex: 0xf2f4f7, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) },
-      { hex: 0xe6eaef, style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) },
-      { hex: 0xcfd6de, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0x8a8f96, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) },
-      { hex: 0x52575e, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) },
-      { hex: 0x1c2026, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 3 }) },
-      { hex: 0x1d3b6c, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0x6e1f24, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0x5cae3e, style: carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 }) }
-    ],
-    suv: [
-      { hex: 0x101318, style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) },
-      { hex: 0x16191e, style: carStyleCode({ livery: 3, metallic: 1, trim: 2, wheel: 3 }) },
-      { hex: 0xf0f3f7, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0xe4e8ed, style: carStyleCode({ livery: 4, metallic: 0, trim: 2, wheel: 2 }) },
-      { hex: 0x3a434d, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) },
-      { hex: 0xbec6cf, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0x28382e, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) },
-      { hex: 0x20385c, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0x5b2a2a, style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) },
-      { hex: 0x5cae3e, style: carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 }) }
-    ],
-    minivan: [
-      { hex: 0x111419, style: carStyleCode({ livery: 3, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0xf0f2f5, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0xaab2bb, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) },
-      { hex: 0x4a5058, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) },
-      { hex: 0x26354f, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0x5a1f24, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }
-    ],
-    pickup: [
-      { hex: 0x14171b, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0xf2f3f5, style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 0 }) },
-      { hex: 0x9da4ab, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) },
-      { hex: 0x3d434a, style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) },
-      { hex: 0x1e2f4f, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0x8f1a1d, style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }
-    ],
-    // Vans: fleet white, silver, grey & black, black plastic trim; never two-tone (see the street palettes)
-    van: [
-      { hex: 0xf4f5f6, style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) },
-      { hex: 0xf0f1f2, style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) },
-      { hex: 0xf4f5f6, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) },
-      { hex: 0xb9c0c7, style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 0 }) },
-      { hex: 0x8e959c, style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) },
-      { hex: 0x15181c, style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }
-    ]
-  };
   const rand = minStdRandom(20240917);
 
   // Lanes: arc length and heading at every centre-line vertex, bounds for the player test, cars every 24-74 m
@@ -2671,10 +2383,8 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       const h = rand();
       // Fewer vans than in town: commercial vehicles are barred from the parkways
       const kind = h < 0.2 ? 'taxi' : h < 0.56 ? 'sedan' : h < 0.82 ? 'suv' : h < 0.89 ? 'minivan' : h < 0.95 ? 'pickup' : 'van';
-      const entry = PALETTES[kind][Math.floor(rand() * PALETTES[kind].length)];
-      const col = new THREE.Color(entry.hex);
+      const paint = kind === 'taxi' ? TAXI_YELLOW : PAINTS[kind][Math.floor(rand() * PAINTS[kind].length)];
       const spec = BODY_SPECS[kind];
-      // (float32 values, so update() can tell whether an instance slot's paint changes by comparing with the buffer)
       const car = {
         lane, kind, u, v: lane.speed, acc: 0, seg: 0, want: lane.speed * (0.92 + 0.14 * Math.random()),
         placed: false, x: 0, y: -1000, z: 0, yaw: 0, yawOffset: 0,
@@ -2682,8 +2392,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
         // spins, and how long its driver stays put (s)
         off: 0, offV: 0, turn: 0, turnV: 0, shaken: 0,
         len: spec.zFront - spec.zRear, engine: CAR_KINDS[kind].engine,
-        col: [Math.fround(col.r), Math.fround(col.g), Math.fround(col.b)],
-        style: withCarSeed(entry.style, cars.length * 97 + 29)
+        paint, dirt: 0.1 + 0.5 * rand() ** 2, spin: 0
       };
       lane.cars.push(car);
       cars.push(car);
@@ -2691,25 +2400,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
     }
   }
 
-  // Per body type: [near (with wheels, casts shadows), mid (wheel-less), far (lofted proxy)] instanced meshes sharing
-  // the traffic's cached car material (per-instance paintColor & carState)
-  const meshes = {};
-  for (const kind of KINDS) {
-    const spec = BODY_SPECS[kind];
-    const n = Math.max(1, counts[kind]);
-    meshes[kind] = [0, 1].map((lod) => {
-      const geo = lod === 1 ? buildCarProxyGeometry(spec) : buildCarGeometry(spec);
-      geo.setAttribute('paintColor', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3));
-      geo.setAttribute('carState', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
-      const mesh = new THREE.InstancedMesh(geo, createLoftedCarMaterial(spec), n);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.castShadow = lod === 0;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-      return mesh;
-    });
-  }
+  fleet.grow(counts);
 
   // Night lamp flares: a soft glow on every head- and tail-lamp, at least a couple of pixels wide, so the highways read
   // as streams of white and red lights from across the river once the lamp geometry shrinks below a pixel.
@@ -2762,8 +2453,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
   const pos = new THREE.Vector3();
   const ONE = new THREE.Vector3(1, 1, 1);
   const fwd = new THREE.Vector3();
-  const carAttributes = createCarAttributes();
-  let updates = 0;
+  const lamps = [0, 0, 0];
 
   // The player's arc position and speed along `lane` if they are in it (within 2 m of the centre line and near
   // its road height, not on its underground stretches), else null
@@ -2901,7 +2591,6 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
     // 2. Instances: LOD by distance, far cars well behind the camera skipped; lamp flares at dusk & night
     const cam = camera.position;
     camera.getWorldDirection(fwd);
-    for (const kind of KINDS) for (const mesh of meshes[kind]) mesh.count = 0;
     const flaresOn = cityUniforms.uInteriorGlow.value > 0.65;
     const pxAt1m = (2 * Math.tan(((camera.fov || 55) * Math.PI) / 360)) / Math.max(360, window.innerHeight || 800);
     flareCount = 0;
@@ -2944,25 +2633,20 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       const dy = y - cam.y;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > HWY_FAR_CULL * HWY_FAR_CULL) continue;
-      const lod = d2 < HWY_NEAR_LOD * HWY_NEAR_LOD ? 0 : 1;
-      if (lod > 0 && dx * fwd.x + dz * fwd.z < -40) continue;
+      if (d2 > HWY_NEAR_LOD * HWY_NEAR_LOD && dx * fwd.x + dz * fwd.z < -40) continue;
       if (y < -3.6) continue; // in the Battery Park Underpass, out of sight behind the portals' screens
       const slope = (b.y - a.y) / segLen + 2.4 * easeSlope(dip) * (c.u < toEnd ? 1 : -1);
-      euler.set(-Math.atan(slope), yaw, 0);
-      q.setFromEuler(euler);
-      m4.compose(pos.set(x, y, z), q, ONE);
-      const mesh = meshes[c.kind][lod];
-      const slot = mesh.count++;
-      m4.toArray(mesh.instanceMatrix.array, slot * 16);
       // Paint & brake lights (no turn signals on the highway)
-      carAttributes.write(mesh, slot, c.col, c.acc < -1.2 ? 1 : 0, 0, 0, c.style);
+      const pitch = -Math.atan(slope);
+      lamps[0] = c.acc < -1.2 ? 1 : 0;
+      c.spin = (c.spin + (c.v * dt) / BODY_SPECS[c.kind].wheelRadius) % (Math.PI * 2);
+      fleet.add(c.kind, Math.sqrt(d2), x, y, z, yaw, 0, 0, pitch, c.spin, 0, c.paint, lamps, c.dirt);
 
       if (d2 < HWY_LIGHT_DIST_SQ && dip > 1) {
         const effDist = headlightDistance(Math.sqrt(d2), dx * fwd.x + dz * fwd.z);
         if (effDist < HWY_LIGHT_DIST) {
           c._effDist = effDist;
-          c._mesh = mesh;
-          c._slot = slot;
+          c._pitch = pitch;
           hwyLitCars[hwyLitCount++] = c;
         }
       }
@@ -2981,26 +2665,15 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
         const front = e === 0;
         const w = k * (0.3 + 0.7 * flareFacing(front ? facing : -facing));
         const lz = front ? spec.zFront + 0.3 : spec.zRear - 0.3;
-        const ly = y + (front ? spec.lamps[0] : spec.lamps[1]);
+        const ly = y + (front ? spec.headlight[1] : spec.taillight[1]);
         for (let s = -1; s <= 1; s += 2) {
-          const lx = s * spec.lampX[front ? 0 : 1];
+          const lx = s * (front ? spec.headlight : spec.taillight)[0];
           if (front) addFlare(x + lx * cy + lz * sy, ly, z - lx * sy + lz * cy, size, 4.4 * w, 4.1 * w, 3.6 * w);
           else addFlare(x + lx * cy + lz * sy, ly, z - lx * sy + lz * cy, size, 3.4 * w, 0.16 * w, 0.1 * w);
         }
       }
     }
-    // Upload just the instances in use (the buffers hold every car of the kind), and nothing for empty meshes, which
-    // are hidden too (an empty instanced mesh still costs a render object update in every pass). They stay visible
-    // for the first couple of frames so that the shader precompile & warm-up frame (shader-warmup.js) see all of them.
-    const hideEmpty = ++updates > 2;
-    for (const kind of KINDS) {
-      for (const mesh of meshes[kind]) {
-        const n = mesh.count;
-        mesh.visible = n > 0 || !hideEmpty;
-        if (n > 0) carAttributes.upload(mesh, n);
-      }
-    }
-    carAttributes.clear();
+    fleet.end();
     flares.visible = flareCount > 0;
     flares.count = flareCount;
     if (flareCount > 0) {
@@ -3029,7 +2702,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
         const spec = BODY_SPECS[c.kind];
         const baseInt = HEADLIGHTS.intensity * beamScale * fade;
         // Reuse the exact rendered transform, including the road slope and underpass dip.
-        c._mesh.getMatrixAt(c._slot, m4);
+        m4.compose(pos.set(c.x, c.y, c.z), q.setFromEuler(euler.set(c._pitch, c.yaw, 0)), ONE);
         for (let side = -1; side <= 1; side += 2) {
           const spot = hwySpotPool[spotUsed++];
           placeVehicleHeadlight(spot, spec, side, m4);
