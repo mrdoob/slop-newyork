@@ -164,7 +164,7 @@ function createCarMaterial({ player = null } = {}) {
   // (no paint is as white as 0xffffff)
   const coat = paint.mul(mix(float(0.8), float(0.62), smoothstep(0.35, 0.92, dot(paint, vec3(0.299, 0.587, 0.114)))));
   // (seams thinner than a pixel would be dashes: they fade away with the distance)
-  const seam = step(12.5, finish.z.mul(15)).mul(smoothstep(2, 8, positionView.z.negate()));
+  const seam = step(12.5, finish.z.mul(15)).mul(smoothstep(4, 12, positionView.z.negate()));
   const own = mix(tint.xyz.mul(tint.xyz).mul(mix(vec3(1), coat, tint.w)), coat, seam);
   // Street dust, thickest along the sills
   const dust = smoothstep(0.75, 0.15, p.y).mul(0.75).add(0.08).mul(dirt).mul(tint.w.mul(0.5).add(0.5));
@@ -277,7 +277,7 @@ class CarBatch {
 }
 
 // Up to how far from the camera (m) each level of detail but the last is used
-const REACH = [13, 38, 90];
+const REACH = [11, 32, 80];
 
 /** All the traffic's cars: begin(), add() with their distance from the camera, end() */
 class CarFleet {

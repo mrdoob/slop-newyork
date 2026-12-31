@@ -110,8 +110,8 @@ const mirrored = (points) => [...points, ...points.filter(([x]) => x > 1e-6).map
 
 // How finely each level is made: cells round & along, the bend & length at which edges split, rounds, size at cuts
 const DETAIL = [
-  { nu: 40, nv: 66, bend: 0.24, least: 0.016, rounds: 3, cut: 0.06 },
-  { nu: 18, nv: 30, bend: 0.3, least: 0.07, rounds: 3, cut: 0.12 },
+  { nu: 24, nv: 40, bend: 0.28, least: 0.028, rounds: 3, cut: 0.1 },
+  { nu: 14, nv: 24, bend: 0.4, least: 0.09, rounds: 3, cut: 0.16 },
   { nu: 11, nv: 20, bend: 0.4, least: 0.12, rounds: 2, cut: 0.22 },
   { nu: 7, nv: 14, bend: 0.6, least: 0.25, rounds: 1, cut: 0.4 }
 ];
@@ -301,7 +301,7 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
   const c = s.cabin, half = level ? 0.0035 : 0.0024, from = [0, 'clad'];
   // A panel inside g < 0: its edge becomes a gap, from the outside in
   const line = (g, name, within = from) => {
-    skin.fine(g, level ? 0.16 : 0.07);
+    skin.fine(g, level ? 0.2 : 0.11);
     skin.cut((x, y, z) => g(x, y, z) - half, 'gap', within);
     skin.cut((x, y, z) => g(x, y, z) + half, name, ['gap']);
   };

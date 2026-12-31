@@ -16,7 +16,7 @@ function regionsOf(s, level) {
   const bar = grille.dark ? GLOSS : CHROME;
   const r = {
     0: { m: PAINT }, under: { m: UNDER }, bumperF: { m: PAINT }, bumperR: { m: PAINT }, hood: { m: PAINT }, lid: { m: PAINT }, lid2: { m: PAINT }, fuel: { m: PAINT },
-    gap: { m: body.SEAM, sink: level ? 0 : 0.007 },
+    gap: { m: body.SEAM },
     frame: { m: GLOSS, sink: 0.002 * deep }, frit: { m: GLOSS, sink: 0.004 * deep }, frit2: { m: GLOSS, sink: 0.004 * deep },
     arch: { open: 0.035, m: UNDER, wall: PAINT }, arch2: { open: 0.035, m: UNDER, wall: PAINT },
     clad: { m: PLASTIC }, bumper: { m: s.chrome ? CHROME : PLASTIC },
