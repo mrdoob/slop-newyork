@@ -149,10 +149,11 @@ test('mode changes clear touches and expose the relevant actions', () => {
   assert.equal(input.up, 1);
   controls.setMode('cyclist');
   assert.equal(input.up, 0);
-  assert.equal(buttons.up.hidden, true);
+  assert.equal(labels.up.textContent, 'Skid');
+  assert.equal(buttons.up.hidden, false);
   assert.equal(buttons.down.hidden, true);
-  buttons.up.dispatch('pointerdown', { pointerId: 4 });
-  assert.equal(input.up, 0, 'hidden actions cannot receive input');
+  buttons.down.dispatch('pointerdown', { pointerId: 4 });
+  assert.ok(!input.down, 'hidden actions cannot receive input');
 });
 
 test('disabling controls clears held input and blocks new input until enabled', () => {
