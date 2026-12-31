@@ -1,116 +1,81 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
 const test = require('node:test');
+const { block, box, sidewalks, junction } = require('./helpers/sidewalks.cjs');
 
-const source = readFileSync(join(__dirname, '../js/pedestrian-routes.js'), 'utf8');
-const createPedestrianRoutes = new Function('CROSSWALK', source.replace(/^import .*$/m, '').replace(/export \{ createPedestrianRoutes \};/, '') + '\nreturn createPedestrianRoutes;')(3.35);
+const length = (way) => { let sum = 0; for (let i = 1; i <= way.n; i++) sum += Math.hypot(way.x[i] - way.x[i - 1], way.z[i] - way.z[i - 1]); return sum; };
 
-function fixture(obstacles = [], angle = 0) {
-  const cs = Math.cos(angle), sn = Math.sin(angle);
-  const world = (x, z) => ({ x: x * cs - z * sn, z: x * sn + z * cs });
-  const local = (x, z) => ({ x: x * cs + z * sn, z: -x * sn + z * cs });
-  const block = { poly: [world(0, 5), world(200, 5), world(200, 40), world(0, 40)] };
-  const blockAt = (x, z) => { const p = local(x, z); return p.x >= 0 && p.x <= 200 && p.z >= 5 && p.z <= 40 ? block : null; };
-  const walkable = (minX, maxX, minZ, maxZ) => {
-    const p = local((minX + maxX) / 2, (minZ + maxZ) / 2);
-    const hx = (maxX - minX) / 2, hz = (maxZ - minZ) / 2;
-    const ex = Math.abs(cs) * hx + Math.abs(sn) * hz, ez = Math.abs(sn) * hx + Math.abs(cs) * hz;
-    return ![...obstacles, [0, 200, 9.4, 40]].some(([x0, x1, z0, z1]) =>
-      p.x + ex > x0 && p.x - ex < x1 && p.z + ez > z0 && p.z - ez < z1);
-  };
-  const nodes = Array.from({ length: 3 }, () => ({ in: [], out: [], road: [] }));
-  const edges = [0, 1].map((i) => {
-    const start = world(5 + i * 90, 0);
-    const edge = { from: nodes[i], to: nodes[i + 1], sx: start.x, sz: start.z, dx: cs, dz: sn,
-      rx: -sn, rz: cs, half: 5, len: 90 };
-    nodes[i].out.push(edge); nodes[i + 1].in.push(edge);
-    return edge;
-  });
-  const routes = createPedestrianRoutes({ walkable, onSidewalk: (x, z) => !!blockAt(x, z) }, blockAt);
-  return { routes, edges, block, blockAt, walkable, world };
-}
-
-const endpoint = (track, end) => ({ x: track.ax + track.ux * track.len * end, z: track.az + track.uz * track.len * end });
-function touching(a, b) { assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 1e-8); }
-
-test('unobstructed sidewalk lines stay straight', () => {
-  const f = fixture(), tracks = f.routes.along(f.edges[0]);
-  assert.equal(tracks.length, 2);
-  assert.ok(tracks.every((t) => t.len === 90 && !t.before && !t.after));
-});
-
-for (const angle of [0, Math.PI / 6]) {
-  test(`pedestrians bypass an obstruction within the curb island (${angle})`, () => {
-    const f = fixture([[35, 42, 6.5, 8.1]], angle), tracks = f.routes.along(f.edges[0]);
-    const starts = tracks.filter((t) => !t.before), goal = f.world(500, 7);
-    assert.equal(starts.length, 2);
-    assert.ok(starts.every((t) => t.after));
-    for (const start of starts) {
-      touching(endpoint(start, 0), f.world(5, start === starts[0] ? 6.7 : 7.8));
-      let tail = start;
-      for (let t = start; t; t = t.after) {
-        tail = t;
-        for (let s = 0; s <= t.len; s += 0.1) {
-          const x = t.ax + t.ux * s, z = t.az + t.uz * s;
-          assert.equal(f.blockAt(x, z), f.block);
-          assert.ok(f.walkable(x - 0.4, x + 0.4, z - 0.4, z + 0.4));
-        }
-        for (const [dir, neighbor] of [[1, t.after], [-1, t.before]]) {
-          if (!neighbor) continue;
-          const plan = f.routes.next(t, dir, goal.x, goal.z);
-          assert.equal(plan.length, 1);
-          assert.equal(plan[0].track, neighbor);
-          assert.equal(plan[0].dir, dir);
-          touching(endpoint(t, dir > 0 ? 1 : 0), endpoint(neighbor, dir > 0 ? 0 : 1));
-        }
-      }
-      touching(endpoint(tail, 1), f.world(95, start === starts[0] ? 6.7 : 7.8));
-      const exit = f.routes.next(tail, 1, goal.x, goal.z);
-      assert.equal(exit.at(-1).track.edge, f.edges[1]);
-    }
-  });
-}
-
-test('a blocked sidewalk does not send pedestrians into the road or through a lot', () => {
-  const f = fixture([[35, 42, 5, 9.4]]);
-  assert.deepEqual(f.routes.along(f.edges[0]), []);
-});
-
-test('a cached route can weave between obstacles on opposite sides of the sidewalk', () => {
-  const f = fixture([[30, 36, 5, 7.35], [56, 62, 7.15, 9.4]]);
-  const tracks = f.routes.along(f.edges[0]);
-  assert.equal(tracks.filter((t) => !t.before).length, 2);
-  assert.ok(tracks.length >= 6);
-  for (const t of tracks) {
-    for (let s = 0; s <= t.len; s += 0.1) {
-      const x = t.ax + t.ux * s, z = t.az + t.uz * s;
-      assert.equal(f.blockAt(x, z), f.block);
-      assert.ok(f.walkable(x - 0.4, x + 0.4, z - 0.4, z + 0.4));
-    }
+test('one way leads all the way round a block, down the middle of its sidewalk', () => {
+  const b = block(0, 80, 0, 50), { routes, map, wayOf } = sidewalks({ blocks: [b], obstacles: [box(4, 76, 4, 46)] });
+  assert.equal(routes.known(b).length, 1);
+  const way = wayOf(b);
+  assert.equal(way.closed, true);
+  assert.ok(length(way) > 200 && length(way) < 250);
+  for (let s = 0; s < way.len; s += 0.5) {
+    const o = routes.at(way, s, {});
+    assert.ok(map.free(o.x, o.z), 'on the sidewalk');
+    assert.ok(o.left + o.right > 1.2, 'with room to spread across it');
+    assert.ok(o.x < 4 || o.x > 76 || o.z < 4 || o.z > 46);
   }
 });
 
-test('both directions of a two-way road share one set of sidewalks, which still lead on at its junctions', () => {
-  const f = fixture();
-  // the opposite direction of the first road, along the same centreline
-  const [a, b] = [f.edges[0].from, f.edges[0].to];
-  const end = f.world(95, 0);
-  const back = { from: b, to: a, sx: end.x, sz: end.z, dx: -f.edges[0].dx, dz: -f.edges[0].dz,
-    rx: -f.edges[0].rx, rz: -f.edges[0].rz, half: 5, len: 90 };
-  b.out.push(back); a.in.push(back);
-  const tracks = f.routes.along(back); // laid out along the opposite direction first
-  assert.equal(tracks.length, 2);
-  assert.equal(f.routes.along(f.edges[0]), tracks);
-  assert.equal(f.routes.share(back), 0.5);
-  assert.equal(f.routes.share(f.edges[0]), 0.5);
-  assert.equal(f.routes.share(f.edges[1]), 1);
-  // walking on towards the second road from the end of either line
-  const goal = f.world(500, 7);
-  for (const t of tracks) {
-    const dir = t.ux * f.edges[0].dx + t.uz * f.edges[0].dz > 0 ? 1 : -1;
-    const plan = f.routes.next(t, dir, goal.x, goal.z);
-    assert.ok(plan, 'a way on from the shared sidewalk');
-    assert.equal(plan.at(-1).track.edge, f.edges[1]);
+test('ways weave between things on either side of the sidewalk', () => {
+  const things = [box(30, 34, 0, 2.2), box(40, 44, 2, 4)];
+  const b = block(0, 80, 0, 50), { routes, map, wayOf } = sidewalks({ blocks: [b], obstacles: [box(4, 76, 4, 46), ...things] });
+  const way = wayOf(b);
+  assert.equal(way.closed, true);
+  for (let s = 0; s < way.len; s += 0.3) {
+    const o = routes.at(way, s, {});
+    // (it may cut a corner by a few centimetres, between two of its points)
+    assert.ok([[0, 0], [0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]].some(([x, z]) => map.free(o.x + x, o.z + z)), `clear at ${o.x.toFixed(1)}, ${o.z.toFixed(1)}`);
   }
+});
+
+test('a closed sidewalk ends the way: nobody is led into the road or through a lot', () => {
+  const b = block(0, 80, 0, 50), { routes, wayOf } = sidewalks({ blocks: [b], obstacles: [box(4, 76, 4, 46), box(30, 34, -1, 5)] });
+  const way = wayOf(b);
+  assert.equal(way.closed, false);
+  for (let s = 0; s <= way.len; s += 0.5) {
+    const o = routes.at(way, s, {});
+    assert.ok(!(o.z < 4 && o.x > 30 && o.x < 34));
+  }
+});
+
+// Two blocks either side of a 10 m road along x, with crosswalks at x = 10 and x = 70
+const street = () => {
+  const north = block(0, 80, -55, -5), south = block(0, 80, 5, 55);
+  const nodes = [junction(10, 5), junction(70, 5)];
+  return { north, south, nodes, ...sidewalks({ blocks: [north, south], obstacles: [box(4, 76, -51, -9), box(4, 76, 9, 51)], nodes }) };
+};
+
+test('a crosswalk joins the sidewalks on either side of the road', () => {
+  const { routes, wayOf, north, south } = street();
+  assert.equal(wayOf(north).ports.length, 2);
+  assert.equal(wayOf(south).ports.length, 2);
+  const c = wayOf(north).ports[0].crossing;
+  assert.ok(Math.abs(c.len - 14) < 0.5, 'from 2 m before one curb to 2 m past the other');
+  assert.equal(c.ends[0].way, wayOf(north));
+  assert.equal(c.ends[1].way, wayOf(south));
+  assert.ok(routes.nearest(wayOf(north), c.ax, c.az).distance < 3);
+});
+
+test('the shortest way over the road is by the nearer crosswalk, or another if that one is red', () => {
+  const { routes, wayOf, north, south, nodes } = street();
+  const from = routes.nearest(wayOf(north), 14, -7), to = { way: wayOf(south), s: routes.nearest(wayOf(south), 44, 7).s };
+  const legs = routes.plan(wayOf(north), from.s, to);
+  assert.equal(legs.length, 3);
+  assert.equal(legs[1].crossing.node, nodes[0]);
+  assert.equal(legs[1].dir, 1);
+  assert.equal(legs[0].way, wayOf(north));
+  assert.equal(legs[2].way, wayOf(south));
+  const walked = legs.reduce((sum, leg) => sum + (leg.crossing ? leg.crossing.len : Math.abs(leg.to - leg.from)), 0);
+  assert.ok(walked < 70, `${walked.toFixed(0)} m`);
+  const red = routes.plan(wayOf(north), from.s, { way: wayOf(south), s: routes.nearest(wayOf(south), 60, 7).s }, { red: (c) => c.node === nodes[0] });
+  assert.equal(red[1].crossing.node, nodes[1]);
+});
+
+test('along the same sidewalk, the shorter way round', () => {
+  const { routes, wayOf, north } = street(), way = wayOf(north);
+  const legs = routes.plan(way, 2, { way, s: way.len - 5 });
+  assert.equal(legs.length, 1);
+  assert.ok(Math.abs(legs[0].to - legs[0].from + 7) < 1e-6, 'back over its start');
 });
