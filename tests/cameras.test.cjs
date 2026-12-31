@@ -302,3 +302,27 @@ test('on foot the whole person is in view, and a building behind them brings the
   for (let i = 0; i < 240; i++) h.camera.update(1 / 60, 1 + i / 60);
   assert.ok(Math.abs(100 - position.z - free) < 0.02, 'and goes back once the way is clear');
 });
+
+test('the follow cameras fit a taxi on a phone held upright and leave wide screens alone', () => {
+  const view = (preset, width, height) => {
+    const h = cameraHarness();
+    h.camera.setCameraPreset(preset, true);
+    h.camera.onResize(width, height);
+    for (let i = 0; i < 120; i++) h.camera.update(1 / 60, i / 60);
+    const { position, target, fov, aspect } = h.camera.camera;
+    // how far across the view (1 is its edge) the corners of the rear bumper are
+    const yaw = Math.atan2(target.x - position.x, target.z - position.z);
+    const across = [-1, 1].map((side) => {
+      const x = side - position.x, z = h.entity.position.z - 2.91 - position.z;
+      const right = x * Math.cos(yaw) - z * Math.sin(yaw), depth = x * Math.sin(yaw) + z * Math.cos(yaw);
+      return Math.abs(right / depth) / (Math.tan(fov * Math.PI / 360) * aspect);
+    });
+    return { fov, across: Math.max(...across) };
+  };
+  assert.ok(view('chase', 390, 844).across < 0.7);
+  for (const [width, height] of [[844, 390], [1600, 900], [800, 800]]) {
+    assert.equal(view('chase', width, height).fov, 56);
+    assert.equal(view('action', width, height).fov, 60);
+  }
+  assert.equal(view('drone', 390, 844).fov, 50);
+});

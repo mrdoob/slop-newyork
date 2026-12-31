@@ -22,6 +22,9 @@ const CAMERA_PRESETS = [
 // over the taxi's top speed)
 const SPEED_FOV = 0.35;
 const SPEED_FOV_MAX = 14;
+// How the chase & action cameras fit a screen taller than it is wide (a phone held upright), which would crop the sides
+// of what they follow: both their distance and their view grow by the aspect ratio to this power
+const UPRIGHT_FIT = -0.3;
 const NEAR = 0.35;
 const COCKPIT_NEAR = 0.14; // the helicopter has an inside, close to the pilot's eyes
 
@@ -202,12 +205,14 @@ class CameraSystem {
     // opens as the entity speeds up (and narrows as it slows down)
     this.smoothedSpeed += (Math.abs(entity.speed) - this.smoothedSpeed) * (1 - Math.exp(-dt * 3.0));
     const preset = this.getActivePreset();
-    const speedFov = this.activePresetId === 'chase' || this.activePresetId === 'action'
-      ? Math.min(SPEED_FOV_MAX, this.smoothedSpeed * SPEED_FOV) : 0;
+    const chasing = this.activePresetId === 'chase' || this.activePresetId === 'action';
+    const fit = chasing ? Math.min(1, this.camera.aspect) ** UPRIGHT_FIT : 1;
+    const fov = fit === 1 ? preset.fov : Math.atan(Math.tan(preset.fov * Math.PI / 360) * fit) * 360 / Math.PI;
+    const speedFov = chasing ? Math.min(SPEED_FOV_MAX, this.smoothedSpeed * SPEED_FOV) : 0;
     const cockpit = this.activePresetId === 'pov' && entity.cockpit;
     const near = cockpit ? COCKPIT_NEAR : NEAR;
-    if (Math.abs(this.camera.fov - (preset.fov + speedFov)) > 0.02 || this.camera.near !== near) {
-      this.camera.fov = preset.fov + speedFov;
+    if (Math.abs(this.camera.fov - (fov + speedFov)) > 0.02 || this.camera.near !== near) {
+      this.camera.fov = fov + speedFov;
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
@@ -216,8 +221,9 @@ class CameraSystem {
 
     switch (this.activePresetId) {
       case 'chase': {
-        const dist = entity.chaseDistance * this.zoomMultiplier;
-        const height = entity.chaseHeight * this.zoomMultiplier + Math.sin(this.orbitPitchOffset) * dist * 0.85;
+        const zoom = this.zoomMultiplier * fit;
+        const dist = entity.chaseDistance * zoom;
+        const height = entity.chaseHeight * zoom + Math.sin(this.orbitPitchOffset) * dist * 0.85;
         const horizDist = Math.cos(this.orbitPitchOffset) * dist;
 
         desiredPos.set(
@@ -238,8 +244,11 @@ class CameraSystem {
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.95 : (entity.type === 'helicopter' ? 5.6 : 0.95);
-        const backDist = entity.type === 'car' ? 4.4 : (entity.type === 'helicopter' ? 12 : 2.8);
+        // Beside the entity there is no room on an upright screen: go round behind it and further back
+        const round = fit * fit;
+        const sideOffset = (entity.type === 'car' ? 2.95 : (entity.type === 'helicopter' ? 5.6 : 0.95)) / round;
+        const backDist = (entity.type === 'car' ? 4.4 : (entity.type === 'helicopter' ? 12 : 2.8)) * round;
+        const ahead = 3.2 / round;
         const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
 
         desiredPos.set(
@@ -248,9 +257,9 @@ class CameraSystem {
           entity.position.z - Math.cos(entity.heading) * backDist - Math.sin(entity.heading) * sideOffset
         );
         desiredLook.set(
-          entity.position.x + Math.sin(entity.heading) * 3.2,
+          entity.position.x + Math.sin(entity.heading) * ahead,
           entity.position.y + 1.05,
-          entity.position.z + Math.cos(entity.heading) * 3.2
+          entity.position.z + Math.cos(entity.heading) * ahead
         );
         break;
       }
@@ -371,7 +380,7 @@ class CameraSystem {
       this.currentLookAt.copy(desiredLook);
       this.initialized = true;
       this.followEntity = null; // the follow cameras re-anchor from here
-    } else if (this.activePresetId === 'chase' || this.activePresetId === 'action') {
+    } else if (chasing) {
       // Smoothed in the followed entity's frame rather than in world space. A world-space follower trails a moving
       // target by a distance that depends on the frame time (about speed x dt), so with uneven frame times the camera
       // surged back and forth behind an accelerating or fast car. Relative to the entity a steady drive keeps the
