@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, If, Loop, Break, float, int, vec3, vec4, max, exp, smoothstep, dot, cross, normalize, positionView, directPointLight } from 'three/tsl';
+import { Fn, If, Loop, Break, float, int, vec3, vec4, max, exp, smoothstep, dot, cross, normalize, positionView, normalView, mix, directPointLight } from 'three/tsl';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import ClusteredLightsNode from 'three/addons/tsl/lighting/ClusteredLightsNode.js';
 
@@ -11,6 +11,7 @@ const LOW_BEAM = {
   intensity: 2300, // where it is strongest, just under the cutoff
   busIntensity: 2800,
   softness: 60, // m²: how much less it gets close by, where the exposure for the street would burn out what it hits
+  road: 20, // how much more the road shows of it: what stands in the beam would burn out at the strength that lights a dark street
   distance: 42,
   angle: 0.66, // half of its width, for the culling
   warm: 0xffdfb0, // halogen
@@ -89,10 +90,14 @@ class VehicleLightsNode extends ClusteredLightsNode {
               share.assign(smoothstep(0, 1, dot(l, spotDirection).sub(spotOffset)));
             });
             If(share.greaterThan(0), () => {
-              const before = directSpecular.toVar();
+              const before = directSpecular.toVar(), matte = directDiffuse.toVar();
               builder.lightsNode.setupDirectLight(builder, this, directPointLight({
                 color: color.mul(share), lightVector, cutoffDistance: distance, decayExponent: isLens.select(decay.sub(4), decay.abs())
               }));
+              If(isPair, () => {
+                const level = smoothstep(0.8, 0.97, normalView.dot(up));
+                directDiffuse.assign(mix(matte, directDiffuse, mix(1, LOW_BEAM.road, level)));
+              });
               If(isLens, () => {
                 const glint = directSpecular.sub(before).toConst();
                 const peak = max(max(glint.r, glint.g), max(glint.b, 1e-5));
