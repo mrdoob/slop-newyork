@@ -17,6 +17,7 @@ import {
   buildBicycleWheelGeometry,
   buildBicycleCrankGeometry,
   buildBicyclePedalGeometry,
+  buildBicycleShadeGeometry,
   createBicycleMaterial
 } from './bicycle.js';
 import { createCourier, dressCourier } from './courier.js';
@@ -642,15 +643,23 @@ class ThirdPersonControllerManager {
     });
     leanPivot.add(crankPivot);
 
+    // (simpler shapes cast their shadow)
+    const shade = buildBicycleShadeGeometry();
+    leanPivot.traverse((child) => { if (child.isMesh) child.userData.shadedBy = shade; });
+    leanPivot.add(castOnly(new THREE.Mesh(shade.frame, bikeMat)));
+    steerPivot.add(castOnly(new THREE.Mesh(shade.front, bikeMat)));
+
     // The rider, posed every frame with its hands on the grips and feet on the pedals, and what it wears
     const riderCrowd = new PersonCrowd(1, { farDistance: Infinity });
     riderCrowd.meshes.forEach((m) => this.scene.add(m));
     const { rig: riderRig, gear } = createCourier(bikeMat);
     this.scene.add(gear);
 
-    const bikeShadowGeo = new THREE.PlaneGeometry(0.75, 1.95);
-    bikeShadowGeo.rotateX(-Math.PI * 0.5);
-    const bikeShadow = new THREE.Mesh(bikeShadowGeo, createContactShadowMaterial());
+    const shadowSize = new THREE.Vector2(1.9, 2.3);
+    const bikeShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(shadowSize.x, shadowSize.y).rotateX(-Math.PI * 0.5),
+      createContactShadowMaterial({ bicycle: { size: shadowSize, axle: BICYCLE.axle.z } })
+    );
     bikeShadow.position.set(0, 0.02, 0.0);
     bikeShadow.renderOrder = 998;
     root.add(bikeShadow);
@@ -675,6 +684,7 @@ class ThirdPersonControllerManager {
       riderCrowd,
       riderRig,
       gear,
+      shadow: bikeShadow,
       headLight,
       position: new THREE.Vector3(5.2, 0.0, SPAWN_Z - 8),
       heading: 0,
@@ -1581,6 +1591,10 @@ class ThirdPersonControllerManager {
     settle('tuck', smoothstep(14, 22, b.speed), 2);
     posture.sway = -0.13 * Math.sin(b.pedalPhase) * posture.stand * (1 - posture.brace) * smoothstep(0, 2, pace);
     b.leanPivot.rotation.z = b.leanAngle + posture.sway;
+    if (b.shadow) {
+      b.shadow.rotation.x = b.leanPivot.rotation.x;
+      b.shadow.material.userData.lean.value = -0.85 * Math.sin(b.leanPivot.rotation.z);
+    }
   }
 
   updateHelicopter(dt, elapsed) {

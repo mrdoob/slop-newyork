@@ -164,6 +164,31 @@ function buildBicyclePedalGeometry() {
 
 const createBicycleMaterial = (paint = 0x1d2024) => createCarMaterial({ player: { name: 'bicycle', paint } });
 
+/**
+ * What casts the bicycle's shadow: its wheels & tubes alone, thick enough for the shadow map, which would lose the real
+ * ones between its texels. The front turns with the bars, about `BICYCLE.steering.point` like the front it stands for.
+ */
+function buildBicycleShadeGeometry({ seat, bars, gripHalf, bracket, steering: { point } } = BICYCLE) {
+  const R = 0.038, frame = new Builder(), front = new Builder();
+  const wheel = (b, z) => {
+    const ring = Array.from({ length: 28 }, (_, i) => { const a = (i / 28) * 2 * PI; return [0, AXLE_Y + cos(a) * (AXLE_Y - R), z + sin(a) * (AXLE_Y - R)]; });
+    b.tube(ring, R, 5, PAINT, { up: [1, 0, 0], close: true });
+  };
+  const hub = [0, bracket.y, bracket.z], top = [0, seat.y - 0.03, seat.z];
+  const tube = (b, from, to) => b.tube([from, to], R, 5, PAINT, { up: [1, 0, 0] });
+  wheel(frame, -AXLE_Z);
+  tube(frame, hub, top);
+  tube(frame, [0, 0.79, seat.z + 0.05], HEAD_TOP);
+  tube(frame, hub, HEAD_BOTTOM);
+  tube(frame, hub, [0, AXLE_Y, -AXLE_Z]);
+  tube(frame, [0, 0.79, seat.z + 0.05], [0, AXLE_Y, -AXLE_Z]);
+  frame.box([0, seat.y - 0.02, seat.z], [0.045, 0.02, 0.13], PAINT, 0.01, 1);
+  wheel(front, AXLE_Z);
+  tube(front, [0, AXLE_Y, AXLE_Z], HEAD_TOP);
+  front.tube([[-gripHalf, bars.y, bars.z], [gripHalf, bars.y, bars.z]], R, 5, PAINT, { up: UP });
+  return { frame: pack([[frame]]), front: pack([[front]]).translate(-point.x, -point.y, -point.z) };
+}
+
 export {
   BICYCLE,
   buildBicycleFrameGeometry,
@@ -171,5 +196,6 @@ export {
   buildBicycleWheelGeometry,
   buildBicycleCrankGeometry,
   buildBicyclePedalGeometry,
+  buildBicycleShadeGeometry,
   createBicycleMaterial
 };

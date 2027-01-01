@@ -145,6 +145,7 @@ function createCourier(material) {
   gear.name = 'CourierGear';
   for (const [bone, geometry] of [[BONE.HEAD, buildHelmetGeometry()], [BONE.CHEST, buildBagGeometry()], [BONE.PELVIS, buildChainGeometry()]]) {
     const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.bone = bone;
     gear.add(mesh);
   }

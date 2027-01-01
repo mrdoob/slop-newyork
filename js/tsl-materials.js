@@ -56,6 +56,7 @@ import {
   reflect,
   pow,
   log2,
+  exp,
   exp2,
   sign,
   fwidth,
@@ -3903,17 +3904,27 @@ function createSteamMaterial() {
 
 /**
  * Soft Rounded-Rectangle Under-Vehicle Contact Shadow (Ambient Occlusion) TSL Material
+ * That of a bicycle ({ size, axle }, in m) is two thin tires and, fainter, the rider above, who leans to
+ * a side (userData.lean, in m).
  */
-function createContactShadowMaterial({ person = false } = {}) {
+function createContactShadowMaterial({ person = false, bicycle = null } = {}) {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     fog: false
   });
 
+  const lean = bicycle && (mat.userData.lean = uniform(0));
   const shadowOpacity = Fn(() => {
     const uvCentered = uv().sub(vec2(0.5, 0.5)).mul(2.0);
     if (person) return smoothstep(1.0, 0.05, length(uvCentered)).mul(0.38); // Two feet, not four tires & a chassis
+    if (bicycle) {
+      const p = uvCentered.mul(bicycle.size).div(2).toConst(); // m
+      const tires = exp(length(vec2(p.x.div(0.06), abs(p.y).sub(bicycle.axle).div(0.2))).pow(2).negate());
+      const rider = exp(length(vec2(p.x.sub(lean).div(0.24), p.y.div(0.48))).pow(2).negate());
+      const edge = smoothstep(1.0, 0.7, max(abs(uvCentered.x), abs(uvCentered.y)));
+      return float(1.0).sub(tires.mul(0.7).oneMinus().mul(rider.mul(0.3).oneMinus())).mul(edge);
+    }
     const p = abs(uvCentered);
     // Rounded-box SDF in normalized [-1, 1]^2 quad coords with smooth falloff to 0 before quad edges
     const q = p.sub(vec2(0.64, 0.70));
