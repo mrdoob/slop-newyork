@@ -39,6 +39,7 @@ function keyboardHarness(nyc = {}) {
       './cars.js': {},
       './helicopter.js': {},
       './bicycle.js': {},
+      './courier.js': {},
       './pedestrians.js': {},
       './vehicle-lights.js': { lampScale: () => 0 },
       './landmarks.js': {},
@@ -158,8 +159,8 @@ test('the bicycle turns as sharply as it leans: tightly at walking pace, wide at
   };
   assert.equal(ride(0, { left: true }, 1).heading, 0, 'it does not turn on the spot');
   const slow = ride(3, { left: true }, 1), fast = ride(15, { left: true }, 1);
-  assert.ok(slow.heading > 1 && fast.heading > 0.25 && fast.heading < 0.5, `turned ${slow.heading} and ${fast.heading}`);
-  assert.ok(fast.leanAngle < -0.3 && fast.leanAngle > -0.45, `leans into the turn as a city rider does, by ${fast.leanAngle}`);
+  assert.ok(slow.heading > 1 && fast.heading > 0.35 && fast.heading < 0.65, `turned ${slow.heading} and ${fast.heading}`);
+  assert.ok(fast.leanAngle < -0.5 && fast.leanAngle > -0.7, `leans into the turn as a courier does, by ${fast.leanAngle}`);
   assert.ok(slow.steerAngle > 0.35 && fast.steerAngle > 0 && fast.steerAngle < 0.1, 'the bars hardly turn at speed');
   // The same ride at any frame rate
   const a = ride(10, { left: true, forward: true }, 2, 30), b = ride(10, { left: true, forward: true }, 2, 120);
@@ -178,17 +179,27 @@ test('Space swings the tail out in a turn, and the bicycle rolls straight on whe
   assert.ok(Math.hypot(cyclist.vx, cyclist.vz) < 1e-6 && cyclist.speed > 1 && cyclist.skid === 0);
 });
 
-test('the rider changes gear to pedal at a steady pace, and coasts with the pedals level', () => {
+test('the pedals of a fixed gear turn with the wheels, forwards & backwards, and stop level in a skid', () => {
   const { controller, cyclist } = bikeHarness(0);
-  controller.keys.forward = true;
-  for (let i = 0; i < 600; i++) {
-    controller.updateCyclist(1 / 60);
-    if (i > 60) assert.ok(cyclist.cadence > 0.9 && cyclist.cadence < 1.8, `${cyclist.cadence} turns a second at ${cyclist.speed} m/s`);
-  }
-  assert.equal(cyclist.gear, 4);
-  controller.keys.forward = false;
-  for (let i = 0; i < 180; i++) controller.updateCyclist(1 / 60);
-  assert.ok(cyclist.cadence < 0.01 && Math.abs(Math.cos(cyclist.pedalPhase)) < 0.45);
+  const turns = () => [cyclist.pedalPhase, cyclist.rearWheel.rotation.x];
+  const ratio = (keys, seconds) => {
+    Object.assign(controller.keys, { forward: false, backward: false, up: false }, keys);
+    const [pedals, wheel] = turns();
+    for (let i = 0; i < seconds * 60; i++) controller.updateCyclist(1 / 60);
+    return [turns()[0] - pedals, turns()[1] - wheel];
+  };
+  const [a, b] = ratio({ forward: true }, 8), [c, d] = ratio({}, 1);
+  assert.ok(cyclist.speed > 22, `fast: ${cyclist.speed} m/s`);
+  assert.ok(a > 0 && c > 0 && Math.abs(a / b - c / d) < 1e-9, 'coasting too');
+  assert.ok(cyclist.posture.stand < 0.05 && cyclist.posture.tuck > 0.9, 'low in the saddle flat out');
+  ratio({ up: true }, 0.8);
+  assert.ok(cyclist.speed > 5 && cyclist.skid === 1 && cyclist.posture.brace > 0.9);
+  assert.ok(cyclist.cadence < 0.05 && Math.abs(Math.cos(cyclist.pedalPhase)) < 0.45, 'locked, with the feet level');
+  cyclist.speed = 0;
+  assert.ok(ratio({ backward: true }, 1)[0] < 0, 'backwards the pedals turn back');
+  cyclist.speed = 0;
+  ratio({ forward: true }, 0.6);
+  assert.ok(cyclist.posture.stand > 0.8, 'out of the saddle to get going');
 });
 
 test('each wheel climbs a curb by itself', () => {
@@ -943,13 +954,13 @@ function bikeHarness(speed = 0, colliders = []) {
 }
 
 test('cyclist braking stops briskly, pauses at zero before reversing, and Space never reverses', () => {
-  // Holding S from cruising speed (12 m/s) stops in ~6.5 m and pauses cleanly at 0 before backing up
+  // Holding S from cruising speed (12 m/s) stops in ~8 m and pauses cleanly at 0 before backing up
   const sBrake = bikeHarness(12);
   sBrake.controller.keys.backward = true;
-  for (let i = 0; i < 72; i++) sBrake.controller.updateCyclist(1 / 60); // 1.2 s
+  for (let i = 0; i < 84; i++) sBrake.controller.updateCyclist(1 / 60); // 1.4 s
   assert.equal(sBrake.cyclist.speed, 0, 'S brake brings the bicycle to a clean stop without immediately reversing');
-  assert.ok(sBrake.cyclist.position.z > 5.5 && sBrake.cyclist.position.z < 7.5,
-    `bicycle stops within ~6.5 m from 12 m/s (got ${sBrake.cyclist.position.z.toFixed(2)} m)`);
+  assert.ok(sBrake.cyclist.position.z > 7 && sBrake.cyclist.position.z < 9,
+    `bicycle stops within ~8 m from 12 m/s (got ${sBrake.cyclist.position.z.toFixed(2)} m)`);
 
   // Continuing to hold S past the brief stop hold engages gentle reverse
   for (let i = 0; i < 30; i++) sBrake.controller.updateCyclist(1 / 60);

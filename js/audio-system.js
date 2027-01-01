@@ -14,13 +14,13 @@ const GLIDE = 0.09;
 // Reference distance and range (m) of the one-shot sounds
 const EVENT_REACH = {
   crash: [4, 50], horn: [8, 140], chirp: [6, 110], airbrake: [4, 45], talk: [2, 30], footstep: [1.8, 22], breath: [2, 14], signal: [1.8, 35],
-  bell: [5, 70], shift: [4, 20], bump: [4, 35]
+  bell: [5, 70], bump: [4, 35]
 };
 
 // Felt under the rider or right behind them: panning them in detail would add nothing
-const PLAIN_EVENTS = new Set(['footstep', 'breath', 'signal', 'shift', 'bump']);
+const PLAIN_EVENTS = new Set(['footstep', 'breath', 'signal', 'bump']);
 // What the player's vehicle does, from audio-sources.js to its voice
-const DRIVE_PARAMS = ['speed', 'load', 'sliding', 'slideSpeed', 'locked', 'cadence', 'braking', 'soft'];
+const DRIVE_PARAMS = ['speed', 'load', 'sliding', 'slideSpeed', 'locked', 'cadence', 'soft'];
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const smooth = (param, value, now, time = 0.035, immediate = false) => {
@@ -184,7 +184,7 @@ class CityAudioSystem {
     this.collisionSystems = [simulation.controllerManager, simulation.trafficSystem];
     this.onCollision = (impact) => this.crash(impact);
     for (const system of this.collisionSystems) system.setCollisionListener?.(this.onCollision);
-    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, cadence: 0, braking: 0, soft: false, blocked: false, acceleration: 0, rotor: 1, bank: 0, inside: false };
+    this.motorParams = { speed: 0, load: 0, verticalSpeed: 0, doppler: 1, seed: 0, sliding: 0, slideSpeed: 0, locked: 0, cadence: 0, soft: false, blocked: false, acceleration: 0, rotor: 1, bank: 0, inside: false };
     this.ambienceParams = { speed: 0, altitude: 0, night: 0, traffic: 0, enclosure: 0, park: 0, water: 0 };
     this.nextFarHorn = 0;
     this.footPosition = { x: 0, y: 0, z: 0, seed: 0 };
@@ -548,20 +548,19 @@ class CityAudioSystem {
     this.farHornNodes = [filter, gain];
   }
 
-  // The bicycle's gears change with a clack, and curbs thump and rattle it, first one wheel and then the other
+  // Curbs thump and rattle the bicycle, first one wheel and then the other
   updateRide() {
     const bike = this.sources.controllers.getActiveEntity();
     if (bike.type !== 'cyclist' || !this.haveListener) return;
     const { x, y, z } = bike.position;
-    const { gear = 0, bumps = 0 } = bike;
+    const { bumps = 0 } = bike;
     const known = this.ride?.bike === bike;
     const ride = this.ride ??= {};
-    if (known && gear !== ride.gear && bike.effort > 0 && bike.speed > 1) this.emit('shift', { id: bike, x, y: y + 0.35, z, seed: gear + 1 });
     if (known && bumps !== ride.bumps) {
       const intensity = clamp(0.25 + (bike.bumpSpeed || 0) / 14, 0.3, 1);
       this.emit('bump', { id: bike, x, y: y + 0.3, z, seed: bumps }, { intensity, priority: true });
     }
-    Object.assign(ride, { bike, gear, bumps });
+    Object.assign(ride, { bike, bumps });
   }
 
   // Ten updates a second are too slow for the throttle and the slides of the car or bicycle the player rides

@@ -58,15 +58,8 @@ test('tires and sirens loop without a click', () => {
   for (const [name, buffer] of Object.entries({ ...tireBuffers(context), ...sirenBuffers(context) })) assertLoop(buffer.channels[0], name);
 });
 
-test('the freewheel clicks at each speed in the same tone, and loops without a click of its own', () => {
-  const { freewheel, ...loops } = bicycleBuffers(context);
-  for (const [name, buffer] of Object.entries(loops)) assertLoop(buffer.channels[0], name);
-  for (const { rate: clicks, buffer } of freewheel) {
-    const data = buffer.channels[0];
-    assertLoop(data, `${clicks} clicks a second`);
-    const teeth = data.length / rate * clicks;
-    assert.ok(Math.abs(teeth / 24 - Math.round(teeth / 24)) < 1e-6, 'whole turns of the hub, so that neighbours blend in step');
-  }
+test('the bicycle loops without a click', () => {
+  for (const [name, buffer] of Object.entries(bicycleBuffers(context))) assertLoop(buffer.channels[0], name);
 });
 
 test('the siren wails up and down between 690 and 1720 Hz every five seconds', () => {

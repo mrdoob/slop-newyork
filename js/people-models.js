@@ -679,8 +679,9 @@ function sleeve({ from = -0.05, to = 0.545, fit = 0.008, cuff = 0, kind = KIND.T
   });
 }
 
-/** Hands, relaxed: a palm with four fingers & a thumb on it, or a mitten from further away */
-function hand(female) {
+/** Hands, relaxed: a palm with four fingers & a thumb on it, or a mitten from further away. or, for who rides a bicycle, a
+ * `fist` round a bar in gloves without fingers */
+function hand(female, fist = false) {
   const k = female ? 0.88 : 1, wrist = 0.545;
   const palm = curve([[0, 0.023], [0.03, 0.018], [0.06, 0.0155], [0.085, 0.0118], [0.1, 0.0095], [0.13, 0.0105], [0.165, 0.008], [0.178, 0.002]]);
   const width = curve([[0, 0.0275], [0.03, 0.0335], [0.06, 0.0395], [0.085, 0.0395], [0.1, 0.0365], [0.13, 0.035], [0.165, 0.024], [0.178, 0.006]]);
@@ -690,12 +691,13 @@ function hand(female) {
   // across the palm (+ forward, where the thumb is), out from it (+ the back of the hand)
   const place = (d, across, out) => alongArm(female, wrist + d * k, 0, 0, 0, (out * c + across * s) * k, (across * c - out * s) * k + 0.002);
   const bones = (x, y, z, u, v) => [BONE.HAND, BONE.FOREARM, 0.4 * ease(0.1, 0, v)];
-  const part = (nu, nv, at, lods, share = false) => sheet({ nu, nv, mirror: true, soft: !share, kind: KIND.SKIN, tile: share ? ['finger', 32, 64] : ['hand', 64, 96], bones: share ? () => [BONE.HAND, BONE.HAND, 0] : bones, lods, at });
+  const part = (nu, nv, at, lods, share = false) => sheet({ nu, nv, mirror: true, soft: !share, kind: share || !fist ? KIND.SKIN : KIND.BAG, tile: share ? ['finger', 32, 64] : ['hand', 64, 96], bones: share ? () => [BONE.HAND, BONE.HAND, 0] : bones, lods, at });
   // (round at the knuckles, where the fingers come out)
   const rings = [[-0.014, 0.72, 0.72], [0.022, 0.95, 0.97], [0.044, 1, 1], [0.067, 1, 1], [0.087, 1, 1], [0.098, 0.95, 0.8], [0.102, 0.78, 0.3]];
   part(13, 7, (u, v, i, j) => {
-    const a = -PI + u * 2 * PI, [d, w, h] = rings[j];
-    return place(d, pow(Math.cos(a), 0.85) * width(d) * w, Math.sin(a) * palm(d) * h + curl(d));
+    const a = -PI + u * 2 * PI, [d, narrow, flat] = rings[j], w = fist && !j ? 1 : narrow, h = fist && !j ? 1 : flat;
+    const off = fist ? [0.009, 0.004][j] ?? 0.0015 : 0;
+    return place(d, pow(Math.cos(a), 0.85) * (width(d) * w + off), Math.sin(a) * (palm(d) * h + off) + curl(d));
   }, [[10, 6], null, null]);
   part(9, 7, (u, v) => {
     const a = -PI + u * 2 * PI, d = v * 0.178;
@@ -703,13 +705,23 @@ function hand(female) {
   }, [null, [6, [0, 2, 3, 5, 6]], [4, 2]]);
   const finger = (root, dir, length, r, bend) => part(7, 6, (u, v, i, j) => {
     const a = -PI + u * 2 * PI, t = [0, 0.25, 0.5, 0.75, 0.93, 1][j], radius = r * [1, 0.97, 0.98, 0.88, 0.68, 0.05][j], b = bend * t * t;
+    if (fist) { // (round a bar)
+      const turned = t * length / 0.0235, out = 0.0235 + Math.sin(a) * radius;
+      return place(0.088 + Math.sin(turned) * out, root[1] * 0.94 + Math.cos(a) * radius, -0.0235 + Math.cos(turned) * out);
+    }
     const d = root[0] + length * t * dir[0], across = root[1] + length * t * dir[1], out = root[2] + length * (t * dir[2] - b);
     return place(d + Math.sin(a) * radius * bend * t, across + Math.cos(a) * radius, out + Math.sin(a) * radius);
   }, [[5, 4], null, null], true);
   [[0.029, 0.074, 0.0088, 0.3], [0.0098, 0.081, 0.009, 0.4], [-0.0098, 0.075, 0.0086, 0.48], [-0.0275, 0.06, 0.0076, 0.52]].forEach(([across, length, r, bend]) =>
     finger([0.084, across, curl(0.09) + 0.0012], [0.95, across * 0.8, -0.18], length, r, bend));
-  const thumb = finger;
-  thumb([0.018, 0.02, -0.003], [0.84, 0.44, -0.24], 0.078, 0.0118, 0.16);
+  if (fist) { // the thumb comes round from below to meet them
+    part(7, 6, (u, v, i, j) => {
+      const a = -PI + u * 2 * PI, t = [0, 0.25, 0.5, 0.75, 0.93, 1][j], r = 0.0115 * [1, 1, 0.98, 0.9, 0.68, 0.05][j], turned = -0.5 - t * 1.9, out = 0.026 + Math.sin(a) * r;
+      return place(0.088 + Math.sin(turned) * out, lerp(0.03, 0.047, Math.min(1, t * 2)) + Math.cos(a) * r, -0.0235 + Math.cos(turned) * out);
+    }, [[5, 4], null, null], true);
+    return;
+  }
+  finger([0.018, 0.02, -0.003], [0.84, 0.44, -0.24], 0.078, 0.0118, 0.16);
 }
 
 // Thighs & hips are lit as one where they meet, & the crotch as if it didn't face the ground
@@ -736,12 +748,13 @@ function hips(o, female) {
 
 /**
  * Trouser legs, stockings or bare legs from y `from` to `to`, `fit` metres off the skin at the top; `wide`: the least half
- * width below the knee (so 0 is tight); stack: how much cloth piles up over the shoes
+ * width below the knee (so 0 is tight); stack: how much cloth piles up over the shoes;
+ * `rows`: which of its 25 rings are kept, if not the usual ones
  */
-function legs({ from = 0.92, to = 0.055, fit = 0.007, wide = 0.06, kind = KIND.LEGS, folds = 1, stack = 1, tile }, female) {
+function legs({ from = 0.92, to = 0.055, fit = 0.007, wide = 0.06, kind = KIND.LEGS, folds = 1, stack = 1, rows, tile }, female) {
   const [rx, rf, rb, fz] = LEG[female], nv = 25;
   sheet({
-    nu: 17, nv, kind, tile, mirror: true, face: from > 0.8 ? asHips : undefined, lods: [[10, [0, 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 23, 24]], [7, [0, 3, 6, 9, 11, 13, 16, 20, 23, 24]], [5, [0, 4, 8, 12, 17, kind === KIND.SKIN ? 24 : 23]]],
+    nu: 17, nv, kind, tile, mirror: true, face: from > 0.8 ? asHips : undefined, lods: rows ? [[10, rows], [7, rows], [5, rows]] : [[10, [0, 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 23, 24]], [7, [0, 3, 6, 9, 11, 13, 16, 20, 23, 24]], [5, [0, 4, 8, 12, 17, kind === KIND.SKIN ? 24 : 23]]],
     bones: (x, y) => (y > 0.7 ? [BONE.PELVIS, BONE.THIGH, thighShare(x, y)] : y > 0.3 ? [BONE.THIGH, BONE.SHIN, ease(0.56, 0.44, y)] : [BONE.SHIN, BONE.FOOT, 0.55 * ease(0.15, 0.07, y)]),
     at: (u, v, i, j) => {
       const a = -PI + u * 2 * PI, last = j === nv - 1 && kind !== KIND.SKIN, y = lerp(from, to, last ? 1 : Math.min(1, v * (kind === KIND.SKIN ? 1 : 1.043))), s = Math.sin(a), c = Math.cos(a);
@@ -863,9 +876,15 @@ const TROUSERS = {
     hips({ fit: 0.01, tile: ['chinosHips', 256, 128] }, f);
     legs({ to: 0.51, fit: 0.02, wide: 0.08, folds: 0.6, stack: 0, tile: ['shorts', 192, 192] }, f);
     bareLegs(f);
+  },
+  rolled: (f) => { // (narrow jeans, turned up below the calf to stay out of a chain)
+    hips({ tile: ['jeansHips', 256, 128] }, f);
+    legs({ to: 0.25, wide: 0.05, fit: 0.006, tile: ['jeans', 256, 384], stack: 0 }, f);
+    legs({ from: 0.292, to: 0.244, wide: 0.054, fit: 0.012, folds: 0, rows: [0, 12, 23, 24], tile: ['jeans', 256, 384] }, f);
+    bareLegs(f, 0.34, [0, 6, 12, 18, 24]);
   }
 };
-const bareLegs = (f, from = 0.62) => legs({ from, to: 0.07, fit: 0, wide: 0, folds: 0, kind: KIND.SKIN, tile: ['bareLeg', 128, 192] }, f);
+const bareLegs = (f, from = 0.62, rows) => legs({ from, rows, to: 0.07, fit: 0, wide: 0, folds: 0, kind: KIND.SKIN, tile: ['bareLeg', 128, 192] }, f);
 const SHOES = {
   dress: (f) => shoe({ tile: ['dressShoe', 128, 128], sole: 0.009, heel: 0.014, point: 0.7, slim: 0.94 }, f),
   sneaker: (f) => shoe({ tile: ['sneaker', 128, 128], sole: 0.024, heel: 0.006 }, f),
@@ -943,7 +962,7 @@ const TOPS = {
 const SKIRT = (f) => { skirt({ tile: ['skirt', 384, 192], hem: 0.52, flare: 0.012, folds: 0.12 }, f); bareLegs(f, 0.72); };
 const DRESSED = (f) => bareLegs(f, 0.72);
 
-// name, top, bottom, shoes
+// name, top, bottom, shoes & { own: nobody else wears it, fist }
 const OUTFITS = [[
   ['suit', TOPS.suit, TROUSERS.suit, SHOES.dress],
   ['tee', TOPS.tee, TROUSERS.jeans, SHOES.sneaker],
@@ -955,7 +974,8 @@ const OUTFITS = [[
   ['coat', TOPS.coat, TROUSERS.suit, SHOES.dress],
   ['shorts', TOPS.tee, TROUSERS.shorts, SHOES.sneaker],
   ['striped', TOPS.striped, TROUSERS.chinos, SHOES.sneaker],
-  ['flannel', TOPS.flannel, TROUSERS.jeans, SHOES.ankleBoot]
+  ['flannel', TOPS.flannel, TROUSERS.jeans, SHOES.ankleBoot],
+  ['courier', TOPS.tee, TROUSERS.rolled, SHOES.sneaker, { own: true, fist: true }]
 ], [
   ['suit', TOPS.suit, TROUSERS.suit, SHOES.dress],
   ['tee', TOPS.tee, TROUSERS.jeans, SHOES.sneaker],
@@ -1023,12 +1043,12 @@ function sculptPeople() {
         }
       });
     }
-    for (const [name, over, under, shoes] of OUTFITS[female]) {
-      add({ type: 'outfit', name, female }, () => {
+    for (const [name, over, under, shoes, { own = false, fist } = {}] of OUTFITS[female]) {
+      add({ type: 'outfit', name, female, own }, () => {
         over(female);
         under(female);
         shoes(female);
-        hand(female);
+        hand(female, fist);
       });
     }
   }
@@ -1044,4 +1064,4 @@ const faceHeight = (() => {
   };
 })();
 
-export { EAR_RINGS, earPoint, earHeight, KIND, EYE_X, EYE_Y, NOSE_Y, MOUTH_Y, MOUTH_X, LEAN, HEAD_NU, HEAD_NV, faceRelief, eyeOpening, EYE_WIDE, lipEdges, sameOnAverage, vNeck, openFront, faceHeight, sculptPeople };
+export { EAR_RINGS, earPoint, earHeight, KIND, EYE_X, EYE_Y, NOSE_Y, MOUTH_Y, MOUTH_X, LEAN, HEAD_NU, HEAD_NV, faceRelief, eyeOpening, EYE_WIDE, lipEdges, sameOnAverage, vNeck, openFront, faceHeight, trunk, sculptPeople };

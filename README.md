@@ -1,6 +1,6 @@
 # Slop New York
 
-A New York City simulation built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore Manhattan on foot, by car, by bicycle, or by helicopter.
+A New York City simulation built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore Manhattan on foot, as a bicycle courier, by car, or by helicopter.
 
 [Try it live](https://mrdoob.github.io/slop-newyork/)
 

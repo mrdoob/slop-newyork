@@ -196,20 +196,21 @@ const unpackColor = (f) => {
 };
 
 const HEADS = [], OUTFITS = []; // by sex, the numbers of the models
-PEOPLE.models.forEach(({ type, female }, i) => ((type === 'head' ? HEADS : OUTFITS)[female] ??= []).push(i));
+PEOPLE.models.forEach(({ type, female, own }, i) => { if (!own) ((type === 'head' ? HEADS : OUTFITS)[female] ??= []).push(i); });
 
 /**
  * Who a person is, from the seed: the models of the head & outfit, the dye of each KIND (packed) and, with `extras`, what
- * they carry. `outfit` names one instead
+ * they carry. `outfit` & `hair` name one instead, `dyed` has colours of its own by KIND
  */
-function personAppearance(seed, female, extras, outfit) {
+function personAppearance(seed, female, extras, { outfit, hair: cut, dyed }) {
   const lane = (salt) => prand(seed + salt);
   const pick = (list, t) => list[Math.min(list.length - 1, Math.floor(t * list.length))];
-  const models = PEOPLE.models, head = pick(HEADS[female], lane(17));
-  const wears = outfit ? OUTFITS[female].find((i) => models[i].name === outfit) : pick(OUTFITS[female], lane(23));
+  const models = PEOPLE.models, named = (kind, name) => models.findIndex((m) => m.type === kind && m.female === female && m.name === name);
+  const head = cut ? named('head', cut) : pick(HEADS[female], lane(17));
+  const wears = outfit ? named('outfit', outfit) : pick(OUTFITS[female], lane(23));
   const { skin: [lightest, darkest], grey } = models[head];
   const tone = lerp(lightest, darkest, lane(41));
-  const [tops = female ? TOP_COLORS_F : TOP_COLORS, below, shoes] = DYED[models[wears].name];
+  const [tops = female ? TOP_COLORS_F : TOP_COLORS, below, shoes] = DYED[models[wears].name] ?? DYED.tee;
   const topColor = pick(tops, lane(31)), carry = extras ? lane(107) : 1;
   // (fair hair on fair skin only)
   const hair = grey ? pick(GREY, lane(43)) : pick(HAIR_COLORS, lane(43) * (tone < 2.5 ? 1 : tone < 4 ? 0.45 : 0.25));
@@ -222,6 +223,7 @@ function personAppearance(seed, female, extras, outfit) {
   dyes[KIND.INNER] = 0xd9d7d1;
   dyes[KIND.BAG] = pick(BAG_COLORS, lane(59));
   dyes[KIND.PLAIN] = 0xffffff;
+  Object.assign(dyes, dyed);
   return { head, outfit: wears, dyes: dyes.map(packColor), prop: carry < 0.24 ? PROP.PHONE : carry < 0.33 ? PROP.CUP : PROP.NONE };
 }
 
@@ -508,6 +510,23 @@ const reachTop = (ax, ay, az, hx, hz, reach) => {
   return ay + Math.sqrt(Math.max(0, reach * reach - (dx * dx + dz * dz)));
 };
 
+// How the courier's fists hold a bar: each hand's turn from the bind pose, and how far above & behind the
+// bar its wrist is then
+let _grip = null;
+const fistGrip = () => _grip ??= (() => {
+  const down = 0.5, twist = 0.45, tilt = ARM_BIND_ABDUCTION;
+  // the thumb's way, the way back up the arm & a third square to both, in the bind pose & on the bar
+  const frame = (thumb, up) => new THREE.Matrix4().makeBasis(thumb, up, new THREE.Vector3().crossVectors(thumb, up));
+  const turn = SIDES.map((side) => {
+    const lean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * tilt);
+    const from = frame(new THREE.Vector3(side * Math.sin(twist), 0, Math.cos(twist)).applyQuaternion(lean), new THREE.Vector3(0, 1, 0).applyQuaternion(lean));
+    return new THREE.Quaternion().setFromRotationMatrix(frame(new THREE.Vector3(-side, 0, 0), new THREE.Vector3(0, Math.sin(down), -Math.cos(down))).multiply(from.invert()));
+  });
+  // (the bar runs 9 cm down the hand & 2.4 cm under its middle)
+  const along = 0.078, under = 0.0235;
+  return { turn, up: along * Math.sin(down) + under * Math.cos(down), back: along * Math.cos(down) - under * Math.sin(down) };
+})();
+
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _qa = new THREE.Quaternion();
@@ -515,6 +534,7 @@ const _qPelvis = new THREE.Quaternion();
 const _qChest = new THREE.Quaternion();
 const _qUpper = new THREE.Quaternion();
 const _qRoot = new THREE.Quaternion();
+const _qUpright = new THREE.Quaternion();
 const _qHand = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -578,11 +598,11 @@ function ankleAt(px, py, pz, yaw, pitch, pivot, s, out) {
 class PersonRig {
   /**
    * @param {object} o - seed (who they are & how their clothes are dyed), scale (height / 1.8 m), female, outfit (the name
-   *   of the one they wear, instead of one by the seed), armSwing & stride (gait personality, ~1), extras (may carry a
+   *   of the one they wear, instead of one by the seed), hair (likewise) & dyed (colours by KIND), armSwing & stride (gait personality, ~1), extras (may carry a
    *   phone or a cup, and use their hands for more than swinging), slouch (rad, upper back forward) & hips (how much
    *   the pelvis moves, ~1), athletic (walks & runs by js/gait.js from head to foot) & jump (m/s it leaves the ground with)
    */
-  constructor({ seed = 0, scale = 1, female = false, outfit = null, armSwing = 1, stride = 1, extras = false,
+  constructor({ seed = 0, scale = 1, female = false, outfit = null, hair = null, dyed = null, armSwing = 1, stride = 1, extras = false,
     slouch = 0, hips = 1, athletic = false, jump = 5.2 } = {}) {
     this.jump = jump * scale; // speed it leaves the ground with (m/s)
     this.exertion = 0; // how far out of breath (0 to 1)
@@ -663,9 +683,10 @@ class PersonRig {
     this.waiting = false;
     this.posed = false; // lying or getting up, off the gait: the next walking update stands it afresh
     this.feet = [makeFoot(1), makeFoot(-1)];
+    this.pedalling = [0, 0]; // each foot's pitch on a bicycle's pedals
     this.pose = new Float32Array(STRIDE * 4);
     this.extras = extras;
-    const look = personAppearance(seed, this.female, extras, outfit);
+    const look = personAppearance(seed, this.female, extras, { outfit, hair, dyed });
     this.pose.set(look.dyes, APPEARANCE * 4);
     this.head = look.head;
     this.outfit = look.outfit;
@@ -1449,6 +1470,14 @@ class PersonRig {
     a[o + 7] = s;
   }
 
+  /** Puts `object`, made to fit the bind pose, on bone `b` */
+  wear(b, object) {
+    const a = this.pose, o = b * 8;
+    object.quaternion.set(a[o], a[o + 1], a[o + 2], a[o + 3]);
+    object.position.set(a[o + 4], a[o + 5], a[o + 6]);
+    object.scale.setScalar(a[o + 7]);
+  }
+
   // Hand straight out from the forearm, whose elbow is at `elbow`
   writeHand(forearm, q, elbow) {
     const hand = forearm === BONE.FOREARM_L ? BONE.HAND_L : BONE.HAND_R;
@@ -1911,50 +1940,58 @@ class PersonRig {
 
   /**
    * Riding a bicycle: `root` (Object3D) is the bike frame (pose in its parent's space, e.g. the scene), `crank` the
-   * pedal crank angle. Seat, bars and bottom bracket in the frame's space (metres, +Z forward).
+   * pedal crank angle. Seat, bars and bottom bracket in the frame's space (metres, +Z forward). `stand`: how far out of the
+   * saddle (0 to 1), `brace`: weight over the bars, to skid, `tuck`: how low over them, out of the wind, `sway`: how far the
+   * bicycle rocks under the rider (rad)
    */
-  ride(root, crank, { seat, bars, gripHalf = 0.22, bracket, crankLength = 0.17, steering }, steer = 0) {
+  ride(root, crank, { seat, bars, gripHalf = 0.22, bracket, crankLength = 0.17, steering }, steer = 0, { stand = 0, brace = 0, tuck = 0, sway = 0 } = {}) {
     const s = this.s;
     this.gait = 0;
     this.run = 0;
     root.updateWorldMatrix(true, false);
     root.matrixWorld.decompose(_rootPos, _qRoot, _v);
     const toWorld = (local) => local.applyQuaternion(_qRoot).add(_rootPos);
+    const up = Math.max(stand, brace);
 
-    // Pelvis on the saddle, leaning forward; chest further forward, head up looking ahead
-    qX(_qPelvis, 0.42).premultiply(_qRoot);
-    toWorld(_pelvis.set(0, seat.y + 0.055 * s, seat.z + 0.03));
+    // Pelvis on the saddle, leaning forward, or over the pedals, rising & falling with them and staying upright as the
+    // bicycle rocks; chest further forward, head up looking ahead
+    _qUpright.copy(_qRoot).multiply(qZ(_q, -sway));
+    qX(_qPelvis, lerp(0.66 + 0.14 * tuck, 0.66 - 0.1 * brace, up)).premultiply(_qUpright);
+    _pelvis.set(-0.022 * Math.sin(crank) * stand * (1 - brace), lerp(seat.y + 0.055 * s, bracket.y + (0.765 + 0.014 * Math.cos(2 * crank)) * s - 0.05 * brace, up),
+      lerp(seat.z + 0.03, bracket.z + 0.07 + 0.1 * brace, up)).applyQuaternion(_qUpright).add(_rootPos);
     this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
-    _qChest.copy(_qPelvis).multiply(qX(_q, 0.2));
+    _qChest.copy(_qPelvis).multiply(qX(_q, 0.3 + 0.12 * tuck * (1 - up) + 0.06 * up)).multiply(qZ(_q, sway * 0.3));
     this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
     // The head stays nearly level as the bicycle leans, and looks into the turn
     _fwd.set(0, 0, 1).applyQuaternion(_qRoot);
-    const lean = Math.asin(Math.max(-1, Math.min(1, _v.set(1, 0, 0).applyQuaternion(_qRoot).y)));
-    _qa.setFromAxisAngle(_fwd, -lean * 0.75).multiply(_qRoot).multiply(qY(_q, Math.max(-0.35, Math.min(0.35, steer * 0.4 - lean * 0.5)))).multiply(qX(_q, -0.12));
+    const lean = Math.asin(Math.max(-1, Math.min(1, _v.set(1, 0, 0).applyQuaternion(_qUpright).y)));
+    _qa.setFromAxisAngle(_fwd, -lean * 0.7).multiply(_qUpright).multiply(qY(_q, Math.max(-0.45, Math.min(0.45, steer * 0.4 - lean * 0.6)))).multiply(qX(_q, 0.06 + 0.06 * tuck));
     this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v);
     this.writeBone(BONE.HEAD, _qa, _v);
-    this.headPosition = (this.headPosition || new THREE.Vector3()).copy(_v);
-    this.headQuaternion = (this.headQuaternion || new THREE.Quaternion()).copy(_qa);
 
     // Hands on the grips (elbows out & down, the arms' front kept towards the bike's front), feet on the pedals
     // (knees over the feet)
-    _fwd.set(0, 0, 1).applyQuaternion(_qRoot);
     this.yaw = Math.atan2(_fwd.x, _fwd.z);
+    const grip = fistGrip();
     for (let i = 0; i < 2; i++) {
       const side = SIDES[i];
       this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
-      _target.set(side * gripHalf, bars.y + 0.02, bars.z - 0.07);
-      if (steer) _target.sub(steering.point).applyAxisAngle(steering.axis, steer).add(steering.point);
+      // (fists over the grips, thumbs inwards)
+      _target.set(side * gripHalf, bars.y + grip.up * s, bars.z - 0.018 - grip.back * s);
+      _qHand.copy(grip.turn[i]);
+      if (steer) {
+        _q.setFromAxisAngle(steering.axis, steer);
+        _target.sub(steering.point).applyQuaternion(_q).add(steering.point);
+        _qHand.premultiply(_q);
+      }
       toWorld(_target);
-      _pole.set(side * 0.6, -1, -0.4).applyQuaternion(_qRoot);
-      this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _fwd, side * ARM_BIND_ABDUCTION);
-      // (palms down over the grips)
-      this.jointFrom(LIMB.forearm[i], LIMB.hand[i], _q2, _knee, _ra);
-      this.writeBone(LIMB.hand[i], _q2.multiply(qY(_q, -side * 1.3)).multiply(qX(_q, 0.25)), _ra);
+      _pole.set(side * (0.75 + 0.35 * tuck), -1, -0.4).applyQuaternion(_qRoot);
+      this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, FOREARM * s, _pole, _fwd, side * ARM_BIND_ABDUCTION);
+      this.writeBone(LIMB.hand[i], _qHand.premultiply(_qRoot), _ankle);
 
       // pedals go round bottom, back, top, front as `crank` grows (pedalling forwards)
       const a = crank + (i === 0 ? 0 : Math.PI);
-      const footPitch = 0.16 + 0.16 * Math.cos(a) - 0.1 * Math.sin(a);
+      const footPitch = this.pedalling[i] = 0.16 + 0.16 * Math.cos(a) - 0.1 * Math.sin(a);
       qX(_q2, footPitch);
       // ball of the foot on the pedal: ankle = pedal - R * (ball offset from the ankle)
       _v2.set(0, TOE_JOINT.y * s - 0.012, TOE_JOINT.z * s * 0.85).applyQuaternion(_q2);

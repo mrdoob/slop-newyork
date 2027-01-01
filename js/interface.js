@@ -35,7 +35,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
 
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
     onCycleMode: (step) => {
-      const modes = ['person', 'car', 'cyclist', 'helicopter'];
+      const modes = ['person', 'cyclist', 'car', 'helicopter'];
       selectMode(modes[(modes.indexOf(controllerManager.activeMode) + step + modes.length) % modes.length]);
     },
     onCycleCamera: cycleCamera,
@@ -51,7 +51,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   const controlHints = {
     person: [['W S', 'Run'], ['A D', 'Turn'], ['Shift', 'Sprint'], ['C', 'Walk'], ['Space', 'Jump']],
     car: [['W S', 'Drive'], ['A D', 'Steer'], ['Space', 'Handbrake'], ['B', 'Horn']],
-    cyclist: [['W S', 'Pedal & brake'], ['A D', 'Steer'], ['Space', 'Skid'], ['B', 'Bell']],
+    cyclist: [['W S', 'Pedal & stop'], ['A D', 'Steer'], ['Space', 'Skid'], ['B', 'Bell']],
     helicopter: [['W S', 'Pitch'], ['A D', 'Turn'], ['E', 'Up'], ['Q', 'Down']]
   };
   const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['T', 'Time of day'], ['M', 'Map'], ['Esc', 'Options']];
@@ -390,7 +390,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
 
   // ---- Shortcuts while playing ------------------------------------------------------------------------------------
 
-  const modeKeys = { Digit1: 'person', Digit2: 'car', Digit3: 'cyclist', Digit4: 'helicopter' };
+  const modeKeys = { Digit1: 'person', Digit2: 'cyclist', Digit3: 'car', Digit4: 'helicopter' };
   const cameraKeys = { Digit5: 'chase', Digit6: 'action', Digit7: 'pov', Digit8: 'fifthAve', Digit9: 'timesSquare', Digit0: 'chryslerGCT' };
   window.addEventListener('keydown', (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || isTypingInField(e)) return;
