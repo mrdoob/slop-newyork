@@ -5,8 +5,8 @@ import { GamepadControls } from './gamepad-controls.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { Compass, formatDistance } from './compass.js';
 
-// The interface over the city: a compass, the street and the speed while playing, everything else in one menu (map,
-// vehicle, time, camera, options), and the keyboard shortcuts, touch & gamepad controls.
+// The interface over the city: a compass, the street and the speed while playing, the vehicle and the time of day in
+// the corner, the map and the options, and the keyboard shortcuts, touch & gamepad controls.
 // It only uses safe DOM APIs: textContent, classList, addEventListener.
 
 // The landmarks that the menu's destinations stand for (Manhattanhenge is a view, not a landmark)
@@ -41,7 +41,8 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     onCycleCamera: cycleCamera,
     onToggleMenu: () => (menuOpen ? closeMenu() : openMenu('map')),
     onCloseMenu: () => closeMenu(),
-    onMenuTab: (step) => stepTab(step),
+    onStepTime: (step) => stepTime(step),
+    onOpenOptions: () => openMenu('options'),
     onMenuAction: (action) => (action === 'choose' ? document.activeElement?.click() : moveFocus(action))
   });
 
@@ -53,7 +54,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     cyclist: [['W S', 'Pedal & brake'], ['A D', 'Steer'], ['Space', 'Skid'], ['B', 'Bell']],
     helicopter: [['W S', 'Pitch'], ['A D', 'Turn'], ['E', 'Up'], ['Q', 'Down']]
   };
-  const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['M', 'Map'], ['Esc', 'Menu']];
+  const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['T', 'Time of day'], ['M', 'Map'], ['Esc', 'Options']];
   const travelVerbs = { person: 'Walk', car: 'Drive', cyclist: 'Cycle', helicopter: 'Fly' };
 
   // A line at the bottom that fades by itself: the keys of a mode, or what a shortcut has just changed
@@ -80,7 +81,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   function showControls() {
     if (menuOpen) return;
     if (touchControls.available) elHint?.classList.remove('visible');
-    else showHint([...controlHints[controllerManager.activeMode], ['Esc', 'Menu']], HINT_SECONDS);
+    else showHint([...controlHints[controllerManager.activeMode], ['Esc', 'Options']], HINT_SECONDS);
   }
   touchControls.onAvailabilityChange = showControls;
 
@@ -138,6 +139,17 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     markActive(timeButtons, 'data-time', timeId);
   }
 
+  function changeTime(timeId) {
+    selectTime(timeId);
+    notify(document.querySelector(`.quick-group [data-time='${timeId}']`).ariaLabel);
+  }
+
+  // The next or last time of day (T, D-pad)
+  function stepTime(step = 1) {
+    const times = [...document.querySelectorAll('.quick-group [data-time]')].map((btn) => btn.dataset.time);
+    changeTime(times[(times.indexOf(lightingSystem.activePresetId) + step + times.length) % times.length]);
+  }
+
   modeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       selectMode(btn.getAttribute('data-mode'));
@@ -150,10 +162,28 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
       closeMenu();
     });
   });
-  // The menu stays open over the changing light
   timeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => selectTime(btn.getAttribute('data-time')));
+    btn.addEventListener('click', () => changeTime(btn.getAttribute('data-time')));
   });
+
+  // The corner's vehicle & time of day: a mouse over a group unfolds it, a tap on what is on does too
+  const quickGroups = document.querySelectorAll('.quick-group');
+  quickGroups.forEach((group) => {
+    group.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') group.classList.add('open'); });
+    group.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') group.classList.remove('open'); });
+    group.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const isOn = btn.classList.contains('active');
+      if (e.pointerType !== 'mouse') group.classList.toggle('open', isOn && !group.classList.contains('open'));
+      if (!isOn) return;
+      e.stopPropagation(); // nothing to change
+      if (e.detail > 0) btn.blur();
+    }, true);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    for (const group of quickGroups) if (!group.contains(e.target)) group.classList.remove('open');
+  }, true);
 
   // A mouse click mustn't leave the focus on a button, or Space (jump / ascend) and Enter would press it again
   document.addEventListener('click', (e) => {
@@ -165,12 +195,11 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
 
   const menu = byId('menu');
   const panes = [...menu.querySelectorAll('[data-pane]')];
-  const tabs = [...menu.querySelectorAll('.menu-tabs [data-tab]')];
   let menuOpen = false;
 
-  function showTab(name) {
-    menu.dataset.tab = name;
-    for (const tab of tabs) tab.setAttribute('aria-current', String(tab.dataset.tab === name));
+  function showPane(name) {
+    menu.dataset.shown = name;
+    menu.ariaLabel = name === 'map' ? 'Map' : 'Options';
     for (const pane of panes) pane.hidden = pane.dataset.pane !== name;
     mapSystem.toggleFullMap(menuOpen && name === 'map');
     showPlace();
@@ -178,12 +207,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     (pane.querySelector('.active') || pane.querySelector('button:not([hidden])'))?.focus({ preventScroll: true });
   }
 
-  function stepTab(step) {
-    const i = tabs.findIndex((tab) => tab.dataset.tab === menu.dataset.tab);
-    showTab(tabs[(i + step + tabs.length) % tabs.length].dataset.tab);
-  }
-
-  function openMenu(tab = menu.dataset.tab) {
+  function openMenu(name) {
     if (!menuOpen) {
       menuOpen = true;
       menu.classList.remove('hidden');
@@ -193,7 +217,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
       touchControls.setEnabled(false);
       gamepadControls.setEnabled(false);
     }
-    showTab(tab);
+    showPane(name);
   }
 
   function closeMenu() {
@@ -235,8 +259,8 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     best?.focus();
   }
 
-  tabs.forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
-  byId('btn-menu').addEventListener('click', () => openMenu());
+  byId('btn-menu').addEventListener('click', () => openMenu('options'));
+  byId('btn-map').addEventListener('click', () => openMenu('map'));
   byId('menu-close').addEventListener('click', closeMenu);
 
   // While the menu is open its keys come before the game's, which don't hear them (capture phase)
@@ -254,10 +278,8 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     } else if (e.repeat) {
       return;
     } else if (e.code === 'Escape') closeMenu();
-    else if (e.code === 'KeyM') menu.dataset.tab === 'map' ? closeMenu() : showTab('map');
-    else if (e.code === 'KeyQ') stepTab(-1);
-    else if (e.code === 'KeyE') stepTab(1);
-    else if (e.code === 'KeyT' && menu.dataset.tab === 'map') teleportToPlace();
+    else if (e.code === 'KeyM') menu.dataset.shown === 'map' ? closeMenu() : showPane('map');
+    else if (e.code === 'KeyT' && menu.dataset.shown === 'map') teleportToPlace();
     else toggleKey(e.code);
   }, true);
 
@@ -369,9 +391,10 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     if (modeKeys[e.code]) selectMode(modeKeys[e.code]);
     else if (cameraKeys[e.code]) selectCamera(cameraKeys[e.code], true);
     else if (e.code === 'KeyV') cycleCamera(e.shiftKey ? -1 : 1);
+    else if (e.code === 'KeyT') stepTime();
     else if (e.code === 'KeyB') audioSystem.honk(controllerManager.getActiveEntity());
     else if (e.code === 'KeyM') openMenu('map');
-    else if (e.code === 'Escape') openMenu();
+    else if (e.code === 'Escape') openMenu('options');
     else toggleKey(e.code);
   });
 

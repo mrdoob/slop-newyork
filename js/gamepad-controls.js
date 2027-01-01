@@ -118,7 +118,8 @@ class GamepadControls {
     // Capture edges before callbacks: changing mode or opening the menu may synchronously call reset().
     const toggleMenu = edge(9), closeMenu = edge(1);
     const cycleMode = Number(Boolean(edge(5))) - Number(Boolean(edge(4)));
-    const cycleCamera = edge(3), recenter = edge(11);
+    const cycleCamera = edge(3), recenter = edge(11), openOptions = edge(8);
+    const stepTime = Number(Boolean(edge(15))) - Number(Boolean(edge(14)));
     const menuAction = edge(0) ? 'choose' : edge(12) ? 'up' : edge(13) ? 'down' : edge(14) ? 'left' : edge(15) ? 'right' : null;
     this.previousButtons = pressed;
 
@@ -136,17 +137,22 @@ class GamepadControls {
       this.callbacks.onToggleMenu?.();
       return;
     }
+    if (openOptions && this.enabled) {
+      this.controller.clearGamepadInput();
+      this.callbacks.onOpenOptions?.();
+      return;
+    }
     if (!this.enabled) {
       this.controller.clearGamepadInput();
       // Buttons still held when the menu closes must not act on the game
       for (let i = 0; i < BUTTON_COUNT; i++) if (i !== 1 && i !== 9) this.suppressedButtons[i] = pressed[i];
       if (closeMenu) this.callbacks.onCloseMenu?.();
-      else if (cycleMode) this.callbacks.onMenuTab?.(cycleMode);
       else if (menuAction) this.callbacks.onMenuAction?.(menuAction);
       return;
     }
     if (cycleMode) this.callbacks.onCycleMode?.(cycleMode);
     if (revision !== this.revision) return;
+    if (stepTime) this.callbacks.onStepTime?.(stepTime);
     if (cycleCamera) this.callbacks.onCycleCamera?.(1);
     if (revision !== this.revision) return;
     if (recenter) this.camera.resetOrbit();

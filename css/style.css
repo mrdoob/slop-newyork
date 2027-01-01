@@ -1,6 +1,6 @@
 /* css/style.css */
-/* While playing: a compass, the street and the speed, in white over the city. One accent, taxi yellow, marks where you
-   are going and whatever is active. Everything else is in the menu.
+/* While playing: a compass, the street, the speed, and icons for the vehicle, the time of day, the map and the options,
+   in white over the city. One accent, taxi yellow, marks where you are going and whatever is active.
    Sizes are in rem: designed at 1920 px wide (16 px), scaled down with the window to 12 px. */
 
 :root {
@@ -14,6 +14,7 @@
   --right: max(var(--edge), env(safe-area-inset-right));
   --top: max(var(--edge), env(safe-area-inset-top));
   --bottom: max(var(--edge), env(safe-area-inset-bottom));
+  --compass: max(5.4rem, 72px);
   --font: 'Barlow Semi Condensed', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
 }
 
@@ -199,8 +200,8 @@ body.hud-off:not(.touch-enabled) #btn-menu { visibility: hidden; }
   position: absolute;
   top: max(1.5rem, env(safe-area-inset-top));
   left: 50%;
-  width: min(70rem, 100vw - 2 * var(--edge) - 7rem);
-  height: 8.125rem;
+  width: min(46rem, 100vw - 2 * var(--edge) - 7rem);
+  height: var(--compass);
   transform: translateX(-50%);
 }
 
@@ -292,10 +293,52 @@ body.menu-open #hud-fps { visibility: hidden; }
   place-items: center;
 }
 
-#btn-menu .icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+#btn-menu .icon,
+#quick .icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+
+/* Under the options button. What is on stays at the right end, so nothing moves under the pointer as a group unfolds */
+#quick {
+  position: fixed;
+  top: calc(var(--top) + 40px);
+  right: calc(var(--right) - 10px);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+body.hud-off #quick,
+body.menu-open #quick { visibility: hidden; }
+
+.quick-group {
+  display: flex;
+  border-radius: 22px;
+}
+
+.quick-group button,
+#btn-map {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+
+.quick-group:not(.open) button:not(.active) { display: none; }
+
+.quick-group .active { order: 1; }
+
+.quick-group.open { background: rgba(11, 13, 16, 0.88); }
+.quick-group.open .active { color: var(--taxi); }
+
+@media (hover: hover) {
+  #btn-menu:hover,
+  #btn-map:hover,
+  .quick-group button:hover { color: var(--taxi); }
+}
 
 /* ------------------------------------------------------------------------------------------------------------------
-   Menu: the city carries on behind every tab but the map
+   The map & the options, over the city
    ------------------------------------------------------------------------------------------------------------------ */
 #menu {
   position: fixed;
@@ -311,38 +354,9 @@ body.menu-open #hud-fps { visibility: hidden; }
   pointer-events: none;
 }
 
-.menu-tabs {
-  position: absolute;
-  top: calc(var(--top) - 10px);
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 2 * var(--edge) - 80px);
-  display: flex;
-  gap: 4rem;
-  overflow-x: auto;
-  scrollbar-width: none;
-  font-size: max(2.4rem, 20px);
-}
-
-.menu-tabs button {
-  flex: none;
-  min-height: 44px;
-  padding: 0.2em 0;
-  color: var(--text-2);
-  border-bottom: 3px solid transparent;
-}
-
-.menu-tabs button:hover { color: var(--text); }
-
-.menu-tabs button[aria-current='true'] {
-  color: var(--text);
-  font-weight: 700;
-  border-color: var(--taxi);
-}
-
 .menu-pane {
   position: absolute;
-  inset: calc(var(--top) + 5rem) var(--right) var(--bottom) var(--left);
+  inset: calc(var(--top) + 3rem) var(--right) var(--bottom) var(--left);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -356,7 +370,7 @@ body.menu-open #hud-fps { visibility: hidden; }
 .choice {
   min-height: 48px;
   padding: 0.3rem 0;
-  font-size: 2.8rem;
+  font-size: 2.4rem;
   color: var(--text-2);
   border-bottom: 3px solid transparent;
   white-space: nowrap;
@@ -381,19 +395,6 @@ body.menu-open #hud-fps { visibility: hidden; }
   cursor: default;
 }
 
-.menu-vehicle .choice {
-  width: 14rem;
-  padding: 1.4rem 0 1rem;
-}
-
-.menu-vehicle .icon {
-  display: block;
-  width: 7rem;
-  height: 7rem;
-  margin: 0 auto 0.8rem;
-  stroke-width: 1.3;
-}
-
 .choice-row {
   flex: 0 0 100%;
   display: flex;
@@ -402,14 +403,18 @@ body.menu-open #hud-fps { visibility: hidden; }
   gap: 1rem 4rem;
 }
 
-.menu-camera { row-gap: 4rem; }
+.menu-options { row-gap: 2rem; }
 
-.menu-camera .choice-row + .choice-row {
-  max-width: 80rem;
-  margin-inline: auto;
+.menu-options .choice-row { max-width: 72rem; }
+
+.menu-heading {
+  flex: 0 0 100%;
+  margin: 2.6rem 0 -1rem;
+  text-align: center;
+  font-size: max(1.5rem, 16px);
+  font-weight: 600;
+  color: var(--text-2);
 }
-
-.menu-options { row-gap: 4rem; }
 
 .menu-options .value {
   margin-left: 0.4rem;
@@ -420,6 +425,7 @@ body.menu-open #hud-fps { visibility: hidden; }
 
 .menu-keys {
   flex: 0 1 60rem;
+  margin-top: 3rem;
   columns: 3;
   column-gap: 4rem;
   font-size: max(1.5rem, 16px);
@@ -445,7 +451,6 @@ body.menu-open #hud-fps { visibility: hidden; }
 
 .repo-link:hover { color: var(--text); }
 
-.menu-tabs button:focus-visible,
 .menu-pane .choice:focus-visible,
 .menu-pane .place:focus-visible {
   outline: none;
@@ -458,9 +463,6 @@ body.menu-open #hud-fps { visibility: hidden; }
   display: block;
   overflow: hidden;
 }
-
-/* Fades out behind the tabs */
-.map-canvas { mask-image: linear-gradient(to bottom, transparent 5rem, #000 10rem); }
 
 .map-canvas,
 .fullmap-canvas-wrap {
@@ -488,7 +490,7 @@ body.menu-open #hud-fps { visibility: hidden; }
 }
 
 .map-places {
-  top: calc(var(--top) + 6rem);
+  top: calc(var(--top) - 1rem);
   pointer-events: none; /* the map can be dragged between the names */
   font-size: max(1.7rem, 17px);
 }
@@ -673,7 +675,7 @@ body.touch-enabled kbd,
 body.touch-enabled .menu-keys { display: none; }
 
 body.touch-enabled .location {
-  top: calc(max(1.5rem, env(safe-area-inset-top)) + 9rem);
+  top: calc(max(1.5rem, env(safe-area-inset-top)) + var(--compass) + 0.5rem);
   bottom: auto;
   left: 50%;
   transform: translateX(-50%);
@@ -694,34 +696,26 @@ body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
    Small windows
    ------------------------------------------------------------------------------------------------------------------ */
 @media (max-width: 900px) {
-  .menu-tabs { left: var(--left); transform: none; gap: 1.8rem; }
   .menu-pane { gap: 1rem 3rem; }
   .menu-keys { columns: 2; }
   .location-streets { font-size: 1.7rem; }
 }
 
 @media (max-width: 620px) {
-  .menu-tabs { font-size: 17px; gap: 1.1rem; max-width: calc(100vw - var(--edge) - 60px); }
   /* Altitude over speed, clear of the joystick */
   body.touch-enabled .readout { flex-direction: column; align-items: flex-end; gap: 1rem; }
   body[data-mode='helicopter'] .touch-actions { padding-bottom: 10rem; }
   .map-place h2 { font-size: 24px; }
   .place-list { display: none; }
-  .menu-pane:not(.menu-map) { flex-direction: column; flex-wrap: nowrap; }
-  .menu-vehicle .choice { width: auto; padding: 0.4rem 0; }
-  .menu-vehicle .icon { width: 4.5rem; height: 4.5rem; margin-bottom: 0.2rem; }
-  .choice-row { flex: none; flex-direction: column; align-items: center; gap: 0; }
-  .menu-pane.menu-camera,
-  .menu-pane.menu-options { row-gap: 1.6rem; }
-  .menu-pane .choice { font-size: 24px; min-height: 44px; }
-  .repo-link { flex: none; }
+  .choice-row { gap: 0.6rem 2.2rem; }
+  .choice { font-size: 21px; }
 }
 
 @media (max-height: 500px) {
   .place-list { display: none; }
   .map-place h2 { font-size: 2.2rem; }
-  .menu-pane.menu-camera,
-  .menu-pane.menu-options { row-gap: 1.2rem; }
+  .menu-options { row-gap: 0.8rem; }
+  .menu-heading { margin: 1rem 0 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
