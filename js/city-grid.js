@@ -132,6 +132,82 @@ function createFlatPolygonMesh(pts, y, material, receiveShadow = true, holes = [
   return mesh;
 }
 
+const GROUND_SQUARE = 200; // metres
+
+/**
+ * Cuts the level triangles of a shape or extrusion along a grid of `size` metre squares. GPUs lose precision inside
+ * triangles kilometres long: the depth of a road made of them wanders by more than the height of the paint on it, and
+ * hides it.
+ */
+function cutIntoSquares(source, size) {
+  const geo = source.index ? source.toNonIndexed() : source;
+  const { position, normal, uv } = geo.attributes;
+  const points = [], normals = [], uvs = [], index = [];
+  const ids = new Map();
+  // The parts of a convex polygon between each pair of neighbouring grid lines across `axis`. Triangles that share an
+  // edge cut it at the very same points, which leaves no cracks between them.
+  const slice = (pts, axis, other) => {
+    const values = pts.map((p) => p[axis]);
+    const end = Math.max(...values);
+    const parts = [];
+    let rest = pts;
+    for (let line = (Math.floor(Math.min(...values) / size) + 1) * size; line < end; line += size) {
+      const below = [], above = [];
+      rest.forEach((a, i) => {
+        const b = rest[(i + 1) % rest.length];
+        if (a[axis] <= line) below.push(a);
+        if (a[axis] >= line) above.push(a);
+        if ((a[axis] - line) * (b[axis] - line) < 0) {
+          const [p, q] = a[axis] < b[axis] ? [a, b] : [b, a];
+          const at = { [axis]: line, [other]: Math.fround(p[other] + (q[other] - p[other]) * (line - p[axis]) / (q[axis] - p[axis])) };
+          below.push(at);
+          above.push(at);
+        }
+      });
+      if (below.length > 2) parts.push(below);
+      rest = above;
+    }
+    if (rest.length > 2) parts.push(rest);
+    return parts;
+  };
+  for (let i = 0; i < position.count; i += 3) {
+    const y = Math.round(position.getY(i) * 1e4) / 1e4;
+    const up = normal.getY(i);
+    if (Math.abs(up) < 0.999) {
+      for (let j = i; j < i + 3; j++) {
+        index.push(points.length / 3);
+        points.push(position.getX(j), position.getY(j), position.getZ(j));
+        normals.push(normal.getX(j), normal.getY(j), normal.getZ(j));
+        uvs.push(uv.getX(j), uv.getY(j));
+      }
+      continue;
+    }
+    const id = (p) => {
+      const key = `${p.x},${y},${p.z}`;
+      if (!ids.has(key)) {
+        ids.set(key, points.length / 3);
+        points.push(p.x, y, p.z);
+        normals.push(0, Math.sign(up), 0);
+        uvs.push(p.x, -p.z); // as three.js maps a shape
+      }
+      return ids.get(key);
+    };
+    const triangle = [i, i + 1, i + 2].map((j) => ({ x: position.getX(j), z: position.getZ(j) }));
+    for (const column of slice(triangle, 'x', 'z')) {
+      for (const part of slice(column, 'z', 'x')) {
+        const corners = part.map(id);
+        for (let j = 2; j < corners.length; j++) index.push(corners[0], corners[j - 1], corners[j]);
+      }
+    }
+  }
+  const cut = new THREE.BufferGeometry();
+  cut.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  cut.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  cut.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  cut.setIndex(index);
+  return cut;
+}
+
 /**
  * Sutherland-Hodgman clip of polygon [{x, z}] to the half-plane nx * x + nz * z >= c.
  */
@@ -1393,11 +1469,13 @@ function buildCityGrid(scene) {
     z: p.z + (p.z > 1350 ? 6 : (p.z < -1550 ? -6 : 0))
   }));
   const seawallMesh = createExtrudedPolygonMesh(seawallPolygon, -2.35, 2.31, seawallMat, true, false, [cpOutline]);
+  seawallMesh.geometry = cutIntoSquares(seawallMesh.geometry, GROUND_SQUARE); // its top runs on 4 cm under the road
   group.add(seawallMesh);
 
   // Unified Manhattan Roadway Asphalt Deck (Y = 0.0) following true Manhattan coastline
   const roadMat = createRoadSurfaceMaterial();
   const roadMesh = createFlatPolygonMesh(MANHATTAN_COASTLINE, 0.0, roadMat, true, [cpOutline]);
+  roadMesh.geometry = cutIntoSquares(roadMesh.geometry, GROUND_SQUARE);
   group.add(roadMesh);
 
   // =========================================================================
