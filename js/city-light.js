@@ -119,7 +119,7 @@ function* sweepShade(map, sun, out) {
   }
 }
 
-const shade = { map: null, texture: null, sun: new THREE.Vector3(), sweep: null, reach: uniform(220).setGroup(renderGroup) };
+const shade = { map: null, clouds: null, texture: null, sun: new THREE.Vector3(), sweep: null, reach: uniform(220).setGroup(renderGroup) };
 
 /** 1 where the sun reaches past the buildings, at any distance */
 const distantSunlight = Fn(() => {
@@ -144,12 +144,14 @@ class CitySunLightNode extends SunLightNode {
 
   setupDirect() {
     const lightDirection = cameraViewMatrix.transformDirection(lightPosition(this.light));
-    return { lightDirection, lightColor: shade.texture ? this.colorNode.mul(distantSunlight()) : this.colorNode };
+    return { lightDirection, lightColor: shade.texture ? this.colorNode.mul(distantSunlight()).mul(shade.clouds.sunlightAt(positionWorld)) : this.colorNode };
   }
 }
 
-function setupDistantShadows(map) {
+/** `clouds`: from createClouds(), whose shade the sunlight gets too */
+function setupDistantShadows(map, clouds) {
   shade.map = map;
+  shade.clouds = clouds;
   const data = new Uint16Array(map.width * map.depth);
   shade.texture = new THREE.DataTexture(data, map.width, map.depth, THREE.RedFormat, THREE.HalfFloatType);
   shade.texture.minFilter = shade.texture.magFilter = THREE.LinearFilter;

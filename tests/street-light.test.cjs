@@ -30,7 +30,7 @@ test('the street light is traced while the camera or the sun moves, all around, 
   const light = { position: new Vector(0, 1, 0), color: new Vector(1, 1, 1), intensity: 1 };
   let count = 0;
   const renderer = { compute: () => count++ };
-  const { update } = createStreetLight({ data: [], width: 0, depth: 0 }, shade);
+  const { update } = createStreetLight({ data: [], width: 0, depth: 0 }, shade, { setShadeTexture() {}, sunlightAt: () => node });
   const frames = (n, x = 0) => { count = 0; for (let i = 0; i < n; i++) update(renderer, { x, z: 0 }, light); return count; };
 
   assert.equal(frames(1), 32); // everything at first
