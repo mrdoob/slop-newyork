@@ -3,6 +3,7 @@ import { buildCityGrid } from './city-grid.js';
 import { buildBoroughs } from './boroughs.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildCityBlocks } from './buildings.js';
+import { REAL_BUILDINGS } from './building-geodata.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
 import { carsModelled } from './cars.js';
@@ -58,6 +59,13 @@ async function initApp() {
   }
   loading.mark('renderer');
 
+  // Optional companion to the footprint pack. Fetch it while building the rest of the city.
+  let downloaded = false;
+  const survey = new URLSearchParams(location.search).get('roofs') === 'survey'
+    ? import('./setbacks.js').then(m => m.loadSetbacks(REAL_BUILDINGS, () => { downloaded = true; })).catch(error => {
+      console.warn('Using standard roofs:', error);
+    }) : null;
+
   // 2. Scene, atmosphere and lighting
   await loading.show('Creating sky and environment lighting...', 'lighting');
   const scene = new THREE.Scene();
@@ -75,7 +83,19 @@ async function initApp() {
   const { colliders: landmarkColliders } = buildLandmarks(scene);
   loading.mark('landmarks');
   await loading.show('Generating building footprints and facades...', 'blocks');
-  const cityBlocks = buildCityBlocks(scene, landmarkColliders);
+  // Bound network wait, not CPU time. Even cached bytes can take a while to
+  // unpack on a busy machine. A decoder error still takes the fallback above.
+  let profiles = null;
+  if (survey) {
+    let timer;
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => resolve(downloaded ? survey : null), 3000);
+    });
+    profiles = await Promise.race([survey, deadline]);
+    clearTimeout(timer);
+    if (profiles === null) console.warn('Using standard roofs: survey download timed out.');
+  }
+  const cityBlocks = buildCityBlocks(scene, landmarkColliders, profiles);
   loading.mark('blocks');
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
   const heightMap = createHeightMap(allColliders);

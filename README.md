@@ -4,6 +4,8 @@ A New York City simulation built with [three.js](https://threejs.org/), WebGPURe
 
 [Try it live](https://mrdoob.github.io/slop-newyork/)
 
+Try `?roofs=survey` for [additional Manhattan setbacks](PORTING.md#optional-manhattan-survey-roofs) from NYC Open Data (about 80 kB extra). The normal URL skips this download.
+
 ## Make it your own
 
 Fork it, remix it, improve it, break it. Make games, animations, films, experiments, or something completely different. Use it as a starting point and take it wherever you want. Have fun!

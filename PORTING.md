@@ -21,6 +21,7 @@ All geographic data is generated ahead of time into `js/`. Each file names its g
 | File | Generator | Source | Format |
 |---|---|---|---|
 | `js/building-geodata.js` + `.bin` | `tools/build-buildings.py` or `tools/build-osm.mjs` | NYC building footprints (NYC Open Data) | **City-agnostic.** Footprints with courtyards, roof height (m) and construction decade, on a 0.5 m grid |
+| `js/setbacks.js` + `.bin` | `tools/build-setbacks.py` | NYC OTI 3-D Building Model and Building Footprints | Optional Manhattan roof plates, linked to the exact base pack |
 | `js/tree-geodata.js` + `.bin` | `tools/build-trees.py` or `tools/build-osm.mjs` | NYC Parks tree points | **City-agnostic.** Tree positions on a 0.5 m grid |
 | `js/tower-geodata.js` + `.bin` | `tools/build-towers.py` | OpenStreetMap building parts through Overture Maps | City-agnostic: setbacks and roofs of the tall buildings, matched to `js/building-geodata.js`. `js/towers.js` names the landmarks and their facades |
 | `js/park-geodata.js` + `.bin` | `tools/build-park.py` | USGS 3DEP 1 m lidar, and OpenStreetMap through Overture Maps | **Central Park only.** Terrain, paths, bridges, water, rocks, trees and benches; `js/park-landmarks.js` places its monuments by hand |
@@ -135,3 +136,72 @@ Replace or remove these:
 
 The code is MIT licensed. Keep the license and attribution of any data you use; OpenStreetMap data, for example, is
 © OpenStreetMap contributors under the ODbL and must be credited.
+
+## Optional Manhattan survey roofs
+
+Open `/?roofs=survey` to add flat setbacks to ordinary buildings. The default URL skips both
+survey files. No change is needed to a city port. A missing file, footprint mismatch or rejected
+profile falls back to the regular buildings. After the rest of the city is ready, start-up waits
+at most 3 s for the optional download. Decoding an already downloaded pack can take longer.
+
+The pack uses the [NYC Office of Technology and Innovation's 3-D Building Model](https://data.cityofnewyork.us/d/tnru-abg2)
+and [Building Footprints](https://data.cityofnewyork.us/d/5zhs-2jue), adapted under the
+[NYC Open Data terms](https://opendata.cityofnewyork.us/overview/#termsofuse).
+The [2014 survey](https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_3DBuildingModel.md)
+predates many projects. Treat these as approximate silhouettes. No imagery, addresses or
+OpenStreetMap building parts are in the companion file. Other layers retain their original terms.
+
+1. Match a current OTI outline and height to the exact shipped half-metre rings, including holes.
+   Join to the older CityGML by BIN and DOITT_ID. Skip later construction, sloping roofs, ambiguous
+   matches, dissimilar lots and inconsistent elevations. Coordinates are NAD83 / New York Long
+   Island (EPSG:2263), with US survey feet converted to metres.
+2. Preserve the original street plan and total roof height. Reconstruct levels using differences
+   between surveyed roof elevations. Simplify each plate and clip to its support. Snapping may
+   move an edge by up to 0.4 m. Store only integer deltas from the existing plan.
+3. Keep authored landmarks, Central Park grades and detailed towers. Use the same facade seed,
+   storefront, material and 1 km batch as the base. Keep the full collision stack. Only terraces in
+   the last 8 m can disappear, by shortening the existing index range. A batch re-enters full
+   detail within 1,250 m of its bounds and drops back beyond 1,450 m.
+
+### Cost on the supplied city
+
+On the original footprint order in `83b9a95`, this provides 5,579 matches with 8,083 extra
+levels. After park, landmark and tower exclusions, 5,505 buildings change. With the same
+material and cell partition the surveyed building group has 360 meshes in either mode.
+These are building index counts before visibility culling, not whole-scene or postprocessing
+draw counts.
+
+| Metric | Default | Survey |
+| --- | ---: | ---: |
+| Compressed increase over unmodified main | 1,112 B | 81,107 B |
+| Triangles allocated in the building group | 1,249,844 | 1,410,327 |
+| Triangles enabled near the starting street | 1,249,844 | 1,324,419 |
+
+Sizes use level-6 gzip per changed JavaScript file and original bytes for the 78,807 B
+companion data file. The street sample uses the camera at (0, 2.4, 62) and the existing
+streaming focus. Measurements used Chromium with software WebGPU. They describe geometry
+and transfer only, with no physical device speed claim.
+
+### Rebuild
+
+Use a temporary folder outside the repo. Tested with Node 24 and Python 3.12. The two raw files
+are about 947 MB together. Their SHA-256 digests are in `js/setbacks.js`. The OTI API is live,
+so check the hashes before comparing bytes. Regenerate after changing the base footprint pack.
+
+```sh
+work=$(mktemp -d)
+python3 -m venv "$work/env"
+"$work/env/bin/python" -m pip install shapely==2.2.0 numpy==2.3.5 pyproj==3.8.0 lxml==6.1.1
+curl -fsSL 'https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip' -o "$work/city.zip"
+curl -fsSLG 'https://data.cityofnewyork.us/resource/5zhs-2jue.geojson' \
+  --data-urlencode '$select=the_geom,height_roof,bin,doitt_id,ground_elevation,construction_year' \
+  --data-urlencode '$where=within_box(the_geom, 40.884, -74.0204, 40.696, -73.908) AND bin >= 1000000 AND bin <2000000' \
+  --data-urlencode '$limit=50000' --data-urlencode '$order=bin,doitt_id' -o "$work/oti.geojson"
+"$work/env/bin/python" tools/build-setbacks.py "$work/oti.geojson" "$work/city.zip"
+node --test tests/*.test.*
+```
+
+To check the browser path, serve the root with `python3 -m http.server` and compare the same
+street at `/` and `/?roofs=survey` on localhost in a WebGPU browser. Check the Network panel for
+the optional module and binary. Blocking the binary should give standard buildings. Use the
+console's `[init]` timing to distinguish the blocks stage from shader warm-up and GPU work.

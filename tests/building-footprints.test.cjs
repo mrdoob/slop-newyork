@@ -258,3 +258,22 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
   }
   assert.ok(checked > 20, 'exercise actual awnings');
 });
+
+test('survey steps share a cell, keep the lower geometry, and use hysteresis', () => {
+  const base = record(square(), { height: 40 });
+  const shaft = record(square(), { from: 40, height: 60, storefronts: false });
+  const crown = record(square(), { from: 60, height: 63, nearOnly: true, storefronts: false });
+  const group = build([base, shaft, crown]);
+  assert.equal(group.children.length, 1);
+  const { geometry } = group.children[0];
+  const coarse = build([base, shaft]).children[0].geometry.index;
+  assert.deepEqual(geometry.index.slice(0, coarse.length), coarse);
+  geometry.boundingSphere = { center: { x: 5, z: 5 }, radius: 100 };
+  geometry.drawRange = { count: Infinity };
+  geometry.setDrawRange = (start, count) => { geometry.drawRange = { start, count }; };
+  for (const [distance, near] of [[2000, false], [1400, false], [1300, true], [1500, true], [1600, false]]) {
+    group.updateSetbacks(5, 5 + distance);
+    assert.equal(geometry.drawRange.start, 0);
+    assert.equal(geometry.drawRange.count, near ? geometry.index.length : coarse.length);
+  }
+});

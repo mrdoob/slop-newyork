@@ -59,6 +59,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
   };
   const cellKey = record => Math.floor(record.cx / 1000) + ',' + Math.floor(record.cz / 1000);
   const shopCells = new Map();
+  const stepped = [];
 
   for (const { material, records, getNeighbours, groundFloor = Infinity } of buckets) {
     const cells = new Map();
@@ -67,6 +68,8 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       const key = cellKey(record);
       let cell = cells.get(key);
       if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [] }));
+      // Shallow steps are a suffix of the same index buffer, so LOD needs no extra draws.
+      if (record.nearOnly && cell.cut === undefined) cell.cut = cell.indices.length;
       const height = record.height, foot = 0.22 + (record.base ?? 0), top = height + foot;
       const seed = Math.floor(record.seed ?? index * 29) % 1000 + 0.1 + 0.8 * (record.tone ?? 0.5);
       const neighbours = getNeighbours && height <= 60 && record.from === undefined ? getNeighbours(record) : [];
@@ -143,8 +146,9 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     });
     for (const cell of cells.values()) {
       if (!cell.indices.length) continue;
-      addChunk('SurveyedBuildingChunk', material, { position: [cell.positions, 3], normal: [cell.normals, 3],
+      const mesh = addChunk('SurveyedBuildingChunk', material, { position: [cell.positions, 3], normal: [cell.normals, 3],
         box: [cell.boxes, 4], facadeWall: [cell.walls, 3] }, cell.indices);
+      if (cell.cut !== undefined) stepped.push({ geometry: mesh.geometry, cut: cell.cut, full: cell.indices.length });
     }
   }
 
@@ -154,6 +158,14 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     // Shop floors line every street at eye level: drawn before the rest, they hide the walls behind them early
     mesh.renderOrder = -1;
   }
+  group.updateSetbacks = (x, z) => {
+    for (const { geometry, cut, full } of stepped) {
+      const { center, radius } = geometry.boundingSphere;
+      const reach = radius + (geometry.drawRange.count === cut ? 1250 : 1450);
+      const near = (x - center.x) ** 2 + (z - center.z) ** 2 <= reach ** 2;
+      geometry.setDrawRange(0, near ? full : cut);
+    }
+  };
   return group;
 }
 
