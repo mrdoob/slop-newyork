@@ -1,6 +1,6 @@
 import { PI, clamp, lerp, ease, curve } from './modelling.js';
 import {
-  EYE_X, EYE_Y, NOSE_Y, MOUTH_Y, MOUTH_X, EYE_WIDE, sameOnAverage, vNeck, openFront, faceHeight, faceRelief, eyeOpening, lipEdges
+  EYE_X, EYE_Y, NOSE_Y, MOUTH_Y, MOUTH_X, EYE_WIDE, sameOnAverage, vNeck, openFront, faceHeight, faceRelief, eyeOpening, lipEdges, EAR_RINGS, earPoint, earHeight
 } from './people-models.js';
 import { TONES } from './people-tones.js';
 
@@ -161,7 +161,7 @@ function face(q, s) {
   const up = Math.atan2(s.y - 1.7, Math.hypot(s.x, s.z + 0.004)), beyond = f.roots(Math.abs((round * 180) / PI)) - (up * 180) / PI;
   if (beyond < 9) {
     const hairs = 0.7 * noise(round * 160 + 0.15 * beyond, up * 14) + 0.3 * noise(round * 330, up * 30);
-    tint(q, 0.93 * clamp(ease(4.5, 0.5, beyond) * (0.7 + 0.9 * hairs) - 0.4 * ease(0, 6, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.15, 0.115, 0.1]));
+    tint(q, 0.6 * clamp(ease(6.5, 0, beyond) * (0.7 + 0.9 * hairs) - 0.4 * ease(0, 6, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.15, 0.115, 0.1]));
   }
 }
 const skin = (q, s) => dark(q, 0.93 + 0.1 * fbm(s.x * 60, s.y * 60) + 0.05 * (grain(s.i, s.j) - 0.5));
@@ -306,7 +306,7 @@ const WORN = {
 };
 const wornAs = (name) => (/^bare|^cuff/.test(name) ? null : /Sleeve$/.test(name) ? WORN.arm : /^(suit|blazer|coat|shirt|striped|flannel|blouse|tee|hoodie|knit|jacket|dress)$/.test(name) ? WORN.trunk : /^(trousers|chinos|jeans|joggers|leggings|shorts)(Hips)?$/.test(name) ? WORN.legs : null);
 
-const EAR_RING = curve([[0, 0], [0.143, 0.3], [0.286, 0.52], [0.429, 0.7], [0.571, 0.84], [0.714, 0.95], [0.857, 1], [1, 0.8]]); // (as sculpted)
+const LOCKS = strands({ wave: 1.1, ragged: 0.16 });
 const PAINT = {
   face,
   skin,
@@ -323,27 +323,27 @@ const PAINT = {
   },
   ear: (q, s) => {
     skin(q, s);
-    // (x: backwards, y: up, r: how far out; 1 at the rim)
-    const a = s.u * 2 * PI, r = EAR_RING(s.v), x = r * Math.sin(a), y = r * Math.cos(a), over = s.v > 0.87, high = ease(-0.75, -0.2, y);
-    tint(q, 0.6, 0.97, 0.78, 0.73);
-    if (over) return dark(q, 0.8);
-    tint(q, 0.75 * bell(r, 0.79, 0.085) * high * ease(-0.75, -0.3, x + 0.6 * y), 0.55, 0.36, 0.33); // under the rim
-    tint(q, 0.55 * bell(Math.hypot((x - 0.02) / 1.2, y - 0.5), 0, 0.17), 0.6, 0.42, 0.4); // where the ridge forks
-    const bowl = Math.hypot((x + 0.02) / 0.42, (y + 0.1 + 0.25 * x) / 0.44);
-    tint(q, 0.8 * ease(1.1, 0.55, bowl), 0.58, 0.38, 0.35);
-    tint(q, 0.85 * ease(0.2, 0.06, Math.hypot(x + 0.23, (y + 0.1) * 0.8)), 0.22, 0.12, 0.11); // the way in
-    tint(q, 0.5 * bell(x, -0.12, 0.07) * bell(y, -0.5, 0.1), 0.45, 0.28, 0.27); // the notch under it
-    dark(q, 1 + 0.16 * bell(r, 0.6, 0.06) * high * ease(0, 0.4, x) + 0.12 * bell(r, 0.95, 0.05) * high);
-    tint(q, 0.5 * ease(-0.55, -0.9, y), 1.03, 0.9, 0.88);
+    const k = Math.min(7, Math.floor(s.v * 8)), r = lerp(EAR_RINGS[k], EAR_RINGS[k + 1], s.v * 8 - k), [x, y] = earPoint(s.u, Math.min(r, 1)), on = ease(-12.5, -7, x);
+    tint(q, 1, 0.84, 0.82, 0.8); // (as the side of the face)
+    if (r > 1) return dark(q, lerp(1, 0.75, on));
+    const h = earHeight(x, y), near = (earHeight(x - 2, y) + earHeight(x + 2, y) + earHeight(x, y - 2) + earHeight(x, y + 2)) / 4;
+    dark(q, clamp(1 + 0.3 * (earHeight(x, y - 0.7) - earHeight(x, y + 0.7)) + 0.16 * (h - near), 0.45, 1.3));
+    const deep = ease(0.5, -6, h);
+    tint(q, on * 0.75, 1.02, 0.84, 0.8); // (thin & full of blood)
+    tint(q, 0.85 * deep, 0.5, 0.33, 0.3);
+    tint(q, 0.9 * bell(Math.hypot((x + 6.3) / 2.4, (y + 4) / 3.2), 0, 1), 0.2, 0.11, 0.1); // (the way in)
+    tint(q, 0.4 * on * ease(-16, -26, y), 1.06, 0.9, 0.88);
   },
+  // where hair gets shorter & thinner into the skin
+  hairFade: (q, s) => { const hairs = 0.62 * noise(s.u * 560 + 1.2 * noise(s.u * 60, s.v * 4), s.v * 5) + 0.38 * grain(s.i, s.j >> 1); dark(q, 0.52 + 0.3 * noise(s.u * 300, s.v * 3)); q.m = clamp(0.5 + (hairs - lerp(0, 0.86, ease(0.55, 1, s.v))) * 5, 0, 1); },
   hairBuzz: (q, s) => { const k = noise(s.u * 330, s.v * 150); dark(q, 0.55 + 0.5 * k); q.m = clamp(0.5 + (0.35 * k + 0.65 * grain(s.i, s.j) - 0.9 * ease(0.92, 1, s.v)) * 4, 0, 1); },
-  hairShort: strands({ wave: 0.8, short: 1, ragged: 0.06, many: 190 }), hairShortWisps: strands({ wave: 1.1, gaps: 0.45, ragged: 0.13, short: 1, many: 190 }),
+  hairShort: strands({ wave: 0.8, short: 1, ragged: 0.035, many: 240 }),
   hairLong: strands({ wave: 0.5, many: 260, edge: 1 }), hairLongWisps: strands({ wave: 0.5, gaps: 0.42, ragged: 0.2, many: 260 }),
   hairWaves: strands({ wave: 3, many: 260, edge: 1 }), hairWavesWisps: strands({ wave: 2.6, gaps: 0.42, ragged: 0.2, many: 260 }),
-  hairWavy: strands({ wave: 1.9, ragged: 0.09, short: 0.7 }), hairWavyWisps: strands({ wave: 2.3, gaps: 0.42, ragged: 0.19, short: 0.7 }),
-  hairCurly: strands({ curl: 1, ragged: 0.05 }), hairCurlyWisps: strands({ curl: 1, gaps: 0.5, ragged: 0.2 }),
+  hairWavy: strands({ wave: 1.9, ragged: 0.09, short: 0.7 }),
+  hairCurly: strands({ curl: 1, ragged: 0.05 }),
   hairAfro: strands({ curl: 1, ragged: 0.012 }), hairFringe: strands({ wave: 0.5, short: 0.4, ragged: 0.07, many: 260 }),
-  hairBack: strands({ wave: 0.4, ragged: 0.05, many: 210 }), hairKnot: strands({ wave: 1 }), hairLocks: strands({ wave: 1.1, gaps: 0.05, ragged: 0.3 }),
+  hairBack: strands({ wave: 0.4, ragged: 0.02, many: 210 }), hairKnot: strands({ wave: 1 }), hairLocks: (q, s) => { LOCKS(q, s); cover(q, ease(0.17, 0.155, s.v) * ease(0.085, 0.1, s.v), 0.16, 0.16, 0.18, 1); },
   knitHat: (q, s) => { dark(q, 0.92 + 0.12 * grain(s.i, s.j)); ribs(q, s.u * 210); seam(q, s.v - 0.72, 0.4); q.h += 0.004 * ease(0.71, 0.74, s.v); },
   cap: (q, s) => {
     weave(q, s);
