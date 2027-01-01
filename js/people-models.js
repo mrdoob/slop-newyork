@@ -232,7 +232,7 @@ const HEAD_LODS = [
   [bothSides([0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 23]),
     [0, 2, 4, 6, 9, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 42, 44, 45, 47, 49, 50, 51, 52]],
   [bothSides([0, 2, 4, 6, 8, 11, 14, 17, 19, 21, 23]), [0, 4, 6, 9, 11, 13, 15, 17, 20, 23, 25, 27, 30, 32, 34, 36, 39, 42, 45, 48, 49, 51, 52]],
-  [bothSides([0, 2, 5, 8, 14, 23]), [0, 4, 6, 11, 20, 25, 28, 36, 40, 45, 49, 52]]
+  [bothSides([0, 2, 5, 8, 14, 23]), [0, 4, 6, 11, 20, 25, 28, 36, 40, 45, 51, 52]]
 ];
 // (nobody sees the skull: every head has hair or a hat on)
 const UNDER_HAIR = (us, vs) => vs[1] <= 2 || (Math.abs(us[0] - us[1]) < 9 && Math.min(COLUMNS[Math.min(us[1], HEAD_NU - 1 - us[1])], COLUMNS[Math.min(us[0], HEAD_NU - 1 - us[0])]) >= 130 && vs[1] < 19);
@@ -456,7 +456,7 @@ function longHair(f, { table, tile, thick = 0.013, open = 52, front = 29, wave =
         const from = [lead * 0.7, Math.sin(e0), Math.cos(e0)], to = [Math.sin(a1), 0.02, Math.cos(a1)];
         const w = Math.min(1, v / split), sideways = 1 - (1 - w) ** 2.5; // (round the head first, then down)
         const d = [0, 1, 2].map((k) => lerp(from[k], to[k], k === 1 ? w : sideways)), l = Math.hypot(...d) || 1;
-        const edge = lerp(0.14, 1, ease(0, 0.16, half)), over = (thick * (0.3 + 0.7 * ease(0, 0.6, w)) * edge + layer * 0.003) * (1 + wide * w);
+        const edge = lerp(0.3, 1, ease(0, 0.16, half)), over = (thick * (0.3 + 0.7 * ease(0, 0.6, w)) * edge + layer * 0.003) * (1 + wide * w);
         const round = Math.atan2(d[0], d[2]), up = Math.asin(d[1] / l), p = overSkull(f, round, up, over);
         if (v <= split) return p;
         const k = (v - split) / (1 - split), a2 = a1 + sign * turn * Math.sin(k * 4.6 + 0.3) * k * (1 - 0.7 * half), y = lerp(p[1], low + layer * 0.025 + 0.014 * Math.sin(u * 23 + layer) * k, k), s = Math.sin(a2), c = Math.cos(a2);
@@ -483,7 +483,7 @@ function tuft(f, tied, table, tile) {
 const crop = (top, sides, wild = 0) => (a, e) => lerp(sides, top, ease(12, 50, e)) * (1 + wild * Math.sin(a * 0.13 + e * 0.07) * Math.sin(e * 0.11 + a * 0.05));
 const ROOTS = { thin: HIGH_HAIRLINE, mop: LOW_HAIRLINE, curls: SOFT_HAIRLINE, afro: SOFT_HAIRLINE, tail: TIED_HAIRLINE, bun: TIED_HAIRLINE }; // (HAIRLINE otherwise)
 const BOB = [[1.72, 0.09, 0.07, 0.1], [1.65, 0.096, 0.08, 0.103], [1.61, 0.098, 0.086, 0.103], [1.58, 0.095, 0.085, 0.097], [1.555, 0.086, 0.079, 0.088]];
-const FRONT = (step) => [Array.from({ length: 16 / step + 1 }, (_, i) => 16 + i * step), step > 1 ? [0, 5, 10, 14] : [0, 3, 6, 9, 12, 14]]; // (only the third that shows)
+const FRONT = (step) => [Array.from({ length: 16 / step + 1 }, (_, i) => 16 + i * step), step > 2 ? [0, 7, 14] : step > 1 ? [0, 5, 10, 14] : [0, 3, 6, 9, 12, 14]]; // (only the third that shows)
 const HAIR = {
   buzz: (f) => scalpHair(f, { layers: 2, tile: 'hairBuzz', thick: () => 0.0058, rim: 0.7 }),
   short: (f) => scalpHair(f, { tile: 'hairShort', thick: crop(0.015, 0.004, 0.15), layers: 2 }),
@@ -498,7 +498,7 @@ const HAIR = {
   bob: (f) => longHair(f, { tile: 'hairLong', part: 0.45, turn: 0.03, thick: 0.017, wide: 0.15, table: BOB }),
   fringe: (f) => {
     longHair(f, { tile: 'hairLong', turn: 0.03, thick: 0.015, table: BOB });
-    scalpHair(f, { tile: 'hairFringe', line: FRINGE, tilt: 12, thick: (a, e) => lerp(0.019, 0.004, Math.max(ease(30, 72, Math.abs(a)), 0.3 * ease(50, 15, e), 0.7 * ease(62, 88, e))), rim: 0.4, lods: [FRONT(1), FRONT(2), null] });
+    scalpHair(f, { tile: 'hairFringe', line: FRINGE, tilt: 12, thick: (a, e) => lerp(0.019, 0.004, Math.max(ease(30, 72, Math.abs(a)), 0.3 * ease(50, 15, e), 0.7 * ease(62, 88, e))), rim: 0.4, lods: [FRONT(1), FRONT(2), FRONT(4)] });
   },
   tail: (f) => {
     scalpHair(f, { tile: 'hairBack', thick: crop(0.009, 0.005), line: TIED_HAIRLINE, tilt: 88, layers: 2, rim: 0.4 });
@@ -604,7 +604,7 @@ function trunkCloth(o, female) {
   sheet({
     lined: lining ? 3 : false,
     nu: 41, nv, kind, tile, bones: trunkBones,
-    lods: [[[0, 3, 6, 9, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 29, 31, 34, 37, 40], [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28]], [[0, 4, 8, 12, 15, 17, 19, 20, 21, 23, 25, 28, 32, 36, 40], [0, 2, 3, 4, 6, 9, 12, 16, 20, 24, 26, 28]], [8, 6]],
+    lods: [[[0, 3, 6, 9, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 29, 31, 34, 37, 40], [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28]], [[0, 4, 8, 12, 15, 17, 19, 20, 21, 23, 25, 28, 32, 36, 40], [0, 2, 3, 4, 6, 9, 12, 16, 20, 24, 26, 28]], [8, [0, 2, 5, 10, 17, 27]]],
     at: (u, v, i, j) => {
       const t = u * 2 - 1, a = (0.72 * t + 0.28 * t * t * t) * PI, c = Math.cos(a); // (closer together at the front)
       const last = j === nv - 1, k = last ? 1 : v * 1.0357;
@@ -639,7 +639,7 @@ function trunkCloth(o, female) {
 function chestSkin(female) {
   sheet({
     nu: 17, nv: 7, kind: KIND.SKIN, tile: ['skin', 64, 64], bones: trunkBones, lods: [[16, 5], [8, 2], null],
-    at: (u, v) => { const a = -PI + u * 2 * PI, y = lerp(1.494, 1.36, v); return trunk(female, y, a, -0.002 - 0.008 * ease(0.35, 0, Math.cos(a)) * lerp(0.5, 1, ease(1.494, 1.48, y))); }
+    at: (u, v) => { const a = -PI + u * 2 * PI, y = lerp(1.494, 1.36, v); return trunk(female, y, a, -0.002 - 0.012 * ease(0.35, 0, Math.cos(a)) * lerp(0.5, 1, ease(1.494, 1.48, y))); }
   });
 }
 
@@ -655,7 +655,7 @@ function sleeve({ from = -0.05, to = 0.545, fit = 0.008, cuff = 0, kind = KIND.T
   const [rx, rz, inward] = ARM[female], nv = 19, long = to > 0.4;
   sheet({
     nu: 15, nv, kind, tile, mirror: true, bones: (x, y, z, u, v) => armBones(lerp(from, to, v)),
-    lods: [[10, [0, 1, 2, 3, 6, 8, 9, 10, 11, 13, 15, 16, 17, 18]], [6, [0, 1, 3, 6, 9, 12, 15, 17, 18]], [4, [0, 2, 6, 10, 18]]],
+    lods: [[10, [0, 1, 2, 3, 6, 8, 9, 10, 11, 13, 15, 16, 17, 18]], [6, [0, 1, 3, 6, 9, 12, 15, 17, 18]], [4, [0, 2, 6, 10, kind === KIND.SKIN ? 18 : 17]]],
     at: (u, v, i, j) => {
       const last = j === nv - 1 && kind !== KIND.SKIN, d = lerp(from, to, last ? 1 : v * (kind === KIND.SKIN ? 1 : 1.058)), a = -PI + u * 2 * PI;
       const on = ease(-0.03, 0.02, d);
@@ -738,7 +738,7 @@ function hips(o, female) {
 function legs({ from = 0.92, to = 0.055, fit = 0.007, wide = 0.06, kind = KIND.LEGS, folds = 1, stack = 1, tile }, female) {
   const [rx, rf, rb, fz] = LEG[female], nv = 25;
   sheet({
-    nu: 17, nv, kind, tile, mirror: true, face: from > 0.8 ? asHips : undefined, lods: [[10, [0, 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 23, 24]], [7, [0, 3, 6, 9, 11, 13, 16, 20, 23, 24]], [5, [0, 4, 8, 12, 17, 24]]],
+    nu: 17, nv, kind, tile, mirror: true, face: from > 0.8 ? asHips : undefined, lods: [[10, [0, 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 23, 24]], [7, [0, 3, 6, 9, 11, 13, 16, 20, 23, 24]], [5, [0, 4, 8, 12, 17, kind === KIND.SKIN ? 24 : 23]]],
     bones: (x, y) => (y > 0.7 ? [BONE.PELVIS, BONE.THIGH, thighShare(x, y)] : y > 0.3 ? [BONE.THIGH, BONE.SHIN, ease(0.56, 0.44, y)] : [BONE.SHIN, BONE.FOOT, 0.55 * ease(0.15, 0.07, y)]),
     at: (u, v, i, j) => {
       const a = -PI + u * 2 * PI, last = j === nv - 1 && kind !== KIND.SKIN, y = lerp(from, to, last ? 1 : Math.min(1, v * (kind === KIND.SKIN ? 1 : 1.043))), s = Math.sin(a), c = Math.cos(a);
@@ -835,7 +835,7 @@ const COLLARS = {
 /** A skirt or the lower part of a dress, from the waist */
 function skirt({ from = 1.07, hem = 0.55, flare = 0.03, folds = 0.4, kind = KIND.LEGS, tile }, female) {
   sheet({
-    nu: 33, nv: 14, kind, tile, lods: [[32, 13], [16, 6], [8, 3]], bones: (x, y) => trunkBones(x, y),
+    nu: 33, nv: 14, kind, tile, lods: [[32, 13], [16, 6], [8, [0, 4, 8, 12]]], bones: (x, y) => { const b = trunkBones(x, y); b[2] *= y < 1 ? ease(-0.03, 0.1, Math.abs(x)) : 1; return b; }, // (spread out between the legs)
     at: (u, v, i, j) => {
       const a = -PI + u * 2 * PI, last = j === 13, y = lerp(from, hem, last ? 1 : Math.min(1, v * 1.08)), p = trunk(female, Math.max(y, 0.935), a, 0.012);
       const down = ease(0.96, hem - 0.05, y), out = (last ? -0.012 : 0) + flare * down + folds * 0.03 * down * Math.sin(a * 9 + 0.6 * Math.sin(a * 2)), l = Math.hypot(p[0], p[2]);
@@ -867,6 +867,7 @@ const SHOES = {
   dress: (f) => shoe({ tile: ['dressShoe', 128, 128], sole: 0.009, heel: 0.014, point: 0.7, slim: 0.94 }, f),
   sneaker: (f) => shoe({ tile: ['sneaker', 128, 128], sole: 0.024, heel: 0.006 }, f),
   boot: (f) => shoe({ tile: ['bootFoot', 128, 128], sole: 0.017, heel: 0.012, opening: [0.104, 0.0455, 0.051, -0.008], shaft: 0.25 }, f),
+  ankleBoot: (f) => shoe({ tile: ['bootFoot', 128, 128], sole: 0.017, heel: 0.012, opening: [0.104, 0.0455, 0.051, -0.008] }, f), // (under trousers)
   tallBoot: (f) => shoe({ tile: ['bootFoot', 128, 128], sole: 0.011, heel: 0.022, point: 0.6, slim: 0.92, opening: [0.104, 0.0455, 0.051, -0.008], shaft: 0.46 }, f),
   flat: (f) => {
     shoe({ tile: ['flat', 128, 128], sole: 0.006, heel: 0.005, point: 0.5, slim: 0.94, opening: [0.042, 0.034, 0.088, 0.03], lods: [[16, [0, 1, 2, 3, 4, 7]], [8, [1, 2, 4, 7]], [4, [1, 2, 7]]] }, f);
@@ -945,21 +946,21 @@ const OUTFITS = [[
   ['tee', TOPS.tee, TROUSERS.jeans, SHOES.sneaker],
   ['shirt', TOPS.shirt, TROUSERS.chinos, SHOES.dress],
   ['hoodie', TOPS.hoodie, TROUSERS.jeans, SHOES.sneaker],
-  ['puffer', TOPS.puffer, TROUSERS.jeans, SHOES.boot],
+  ['puffer', TOPS.puffer, TROUSERS.jeans, SHOES.ankleBoot],
   ['knit', TOPS.knit, TROUSERS.chinos, SHOES.dress],
   ['jacket', TOPS.jacket, TROUSERS.jeans, SHOES.sneaker],
   ['coat', TOPS.coat, TROUSERS.suit, SHOES.dress],
   ['shorts', TOPS.tee, TROUSERS.shorts, SHOES.sneaker],
   ['striped', TOPS.striped, TROUSERS.chinos, SHOES.sneaker],
-  ['flannel', TOPS.flannel, TROUSERS.jeans, SHOES.boot]
+  ['flannel', TOPS.flannel, TROUSERS.jeans, SHOES.ankleBoot]
 ], [
   ['suit', TOPS.suit, TROUSERS.suit, SHOES.dress],
   ['tee', TOPS.tee, TROUSERS.jeans, SHOES.sneaker],
   ['blouse', TOPS.blouse, SKIRT, SHOES.flat],
   ['hoodie', TOPS.hoodie, TROUSERS.leggings, SHOES.sneaker],
-  ['puffer', TOPS.puffer, TROUSERS.jeans, SHOES.boot],
+  ['puffer', TOPS.puffer, TROUSERS.jeans, SHOES.ankleBoot],
   ['knit', TOPS.knit, TROUSERS.leggings, SHOES.tallBoot],
-  ['jacket', TOPS.jacket, TROUSERS.jeans, SHOES.boot],
+  ['jacket', TOPS.jacket, TROUSERS.jeans, SHOES.ankleBoot],
   ['coat', TOPS.coat, TROUSERS.leggings, SHOES.tallBoot],
   ['dress', TOPS.dress, DRESSED, SHOES.flat],
   ['striped', TOPS.striped, TROUSERS.jeans, SHOES.flat],

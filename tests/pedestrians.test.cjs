@@ -307,7 +307,7 @@ test('PersonCrowd draws each head, outfit & prop once for all the people who hav
 
 test('sculpted people: every head goes on every outfit, on bones that exist, within its budget of triangles', () => {
   assert.ok(sculpted.position.every(Number.isFinite) && sculpted.normal.every(Number.isFinite));
-  const budget = { head: [4600, 1550, 370], outfit: [4600, 1600, 560] }, bones = Object.keys(PERSON_BONES).length;
+  const budget = { head: [4600, 1550, 380], outfit: [4600, 1600, 560] }, bones = Object.keys(PERSON_BONES).length;
   PEOPLE.models.forEach(({ type, name, ranges }, m) => ranges.forEach(([start, count], level) => {
     assert.ok(count > 0 && count / 3 <= budget[type][level], `${type} ${name} has ${count / 3} triangles at level ${level}`);
     let low = Infinity, high = -Infinity;
@@ -966,4 +966,13 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   assert.equal(p.fall, null, 'back on its way');
   assert.ok(map.free(p.x, p.z), `on its sidewalk again (${p.x.toFixed(2)}, ${p.z.toFixed(1)})`);
   assert.ok(highest < 2.5, `no launch (pelvis at most ${highest.toFixed(2)} m)`);
+});
+
+test('the painters share out the whole picture, & no point is kept that nothing draws', () => {
+  for (const count of [3, 6]) {
+    const shares = peoplePicture.shareOut(PEOPLE.tiles, count);
+    assert.equal(shares.length, count);
+    assert.deepEqual(shares.flat().map((t) => t.name).sort(), PEOPLE.tiles.map((t) => t.name).sort());
+  }
+  assert.equal(new Set(PEOPLE.index.flat()).size, PEOPLE.skin.length / 4);
 });

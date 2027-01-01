@@ -5,7 +5,7 @@ import { WIDTH, packPeople } from './people-picture.js';
 // Everybody's bodies & clothes, made on load: the models, sculpted here, and the picture they wear, which workers paint
 // while the rest of the game loads
 
-const PAINTERS = 3;
+const PAINTERS = Math.min(6, Math.max(3, navigator.hardwareConcurrency >> 1)); // (undefined >> 1 is 0)
 
 const PEOPLE = packPeople(sculptPeople());
 const PEOPLE_TEXTURE = new THREE.DataTexture(new Uint8Array(WIDTH * PEOPLE.height * 4), WIDTH, PEOPLE.height);

@@ -78,7 +78,7 @@ function face(q, s) {
   const under = ease(1.574, 1.56, y) * ease(1.5, 1.54, y); // (the chin's shade on the neck)
   tint(q, under * ease(0.95, 0.4, a), 0.62, 0.55, 0.52);
   if (!woman) tint(q, 0.45 * ease(1.63, 1.612, y) * ease(1.55, 1.565, y) * ease(0.6, 0.4, a), 0.88, 0.93, 0.95);
-  if (freckles && front > 0) tint(q, freckles * front * ease(0.7, 0.78, noise(s.x * 620, y * 620)) * bell(y, 1.652, 0.02) * ease(0.065, 0.045, x), 0.74, 0.58, 0.46);
+  if (freckles && front > 0) tint(q, freckles * front * spots(s.x * 330, y * 330) * bell(y, 1.652, 0.02) * ease(0.065, 0.045, x), 0.74, 0.58, 0.46);
   if (front > 0) {
     q.h += 0.4 * faceRelief(x, y, f);
     tint(q, front * (0.1 + 0.3 * age) * bell(x - 0.0185 - 0.5 * (NOSE_Y - 0.002 - y), 0, 0.003) * ease(NOSE_Y - 0.001, NOSE_Y - 0.01, y) * ease(MOUTH_Y - 0.002, MOUTH_Y + 0.006, y), 0.6, 0.48, 0.48);
@@ -165,6 +165,9 @@ function face(q, s) {
   }
 }
 const skin = (q, s) => dark(q, 0.93 + 0.1 * fbm(s.x * 60, s.y * 60) + 0.05 * (grain(s.i, s.j) - 0.5));
+
+// Freckles: one in every other square, each somewhere else in it, larger & darker or less
+const spots = (x, y) => { const i = Math.floor(x), j = Math.floor(y), r = grain(i + 31, j + 400); return r < 0.5 ? 0 : 1.6 * (r - 0.3) * ease(0.1 + 0.28 * r, 0.1, Math.hypot(x - i - 0.35 - 0.3 * grain(j, i + 9), y - j - 0.35 - 0.3 * grain(i, j + 77))); };
 
 // ---- Hair ----
 // Locks `n` round the head: how close to the middle of one u is (0 to 1), & a number of its own
@@ -343,7 +346,7 @@ const PAINT = {
   hairShort: strands({ wave: 0.8, short: 1, ragged: 0.035, many: 240 }),
   hairLong: strands({ wave: 0.5, many: 260, edge: 1 }), hairLongWisps: strands({ wave: 0.5, gaps: 0.42, ragged: 0.2, many: 260 }),
   hairWaves: strands({ wave: 3, many: 260, edge: 1 }), hairWavesWisps: strands({ wave: 2.6, gaps: 0.42, ragged: 0.2, many: 260 }),
-  hairWavy: strands({ wave: 1.9, ragged: 0.09, short: 0.7 }),
+  hairWavy: strands({ wave: 1.9, ragged: 0.06, short: 0.7 }),
   hairCurly: strands({ curl: 1, ragged: 0.05 }),
   hairAfro: strands({ curl: 1, ragged: 0.012 }), hairFringe: strands({ wave: 0.5, short: 0.4, ragged: 0.07, many: 260 }),
   hairBack: strands({ wave: 0.4, ragged: 0.02, many: 210 }), hairKnot: strands({ wave: 1 }), hairLocks: (q, s) => { LOCKS(q, s); cover(q, ease(0.17, 0.155, s.v) * ease(0.085, 0.1, s.v), 0.16, 0.16, 0.18, 1); },
@@ -572,21 +575,34 @@ function paintTile(t) {
 /** Where in a picture this tall the point (u, v) of a tile is */
 const place = (t, u, v, height) => [(t.x + GUTTER + 0.5 + u * (t.w - 2 * GUTTER - 1)) / WIDTH, (t.y + GUTTER + 0.5 + v * (t.h - 2 * GUTTER - 1)) / height];
 
-/** Turns what sculptPeople() made into the arrays a crowd draws */
-function packPeople({ position, normal, uv, skin, index, models, tiles }) {
-  const height = layOut(tiles), n = skin.length / 4;
-  const out = { position: new Int16Array(n * 4), normal: new Int8Array(n * 4), uv: new Uint16Array(n * 2), skin: Uint8Array.from(skin) };
-  for (let i = 0; i < n; i++) {
+/** Shares the tiles out among `count` painters, so that they finish together (faces take three times as long as the rest) */
+function shareOut(tiles, count) {
+  const work = Array.from({ length: count }, () => ({ tiles: [], time: 0 })), time = (t) => t.w * t.h * (t.f ? 3 : 1);
+  for (const t of [...tiles].sort((a, b) => time(b) - time(a))) {
+    const least = work.reduce((a, b) => (b.time < a.time ? b : a));
+    least.tiles.push(t);
+    least.time += time(t);
+  }
+  return work.map((w) => w.tiles);
+}
+
+/** Turns what sculptPeople() made into the arrays a crowd draws, without the points that no level of detail uses */
+function packPeople({ position, normal, uv, skin, index: all, models, tiles }) {
+  const height = layOut(tiles), used = [], at = new Int32Array(skin.length / 4).fill(-1);
+  const index = all.map((level) => level.map((i) => (at[i] < 0 ? (at[i] = used.push(i) - 1) : at[i]))), n = used.length;
+  const out = { position: new Int16Array(n * 4), normal: new Int8Array(n * 4), uv: new Uint16Array(n * 2), skin: new Uint8Array(n * 4) };
+  used.forEach((from, i) => {
+    for (let k = 0; k < 4; k++) out.skin[i * 4 + k] = skin[from * 4 + k];
     for (let k = 0; k < 3; k++) {
-      out.position[i * 4 + k] = Math.round((position[i * 4 + k] / 2) * 32767);
-      out.normal[i * 4 + k] = Math.round(normal[i * 3 + k] * 127);
+      out.position[i * 4 + k] = Math.round((position[from * 4 + k] / 2) * 32767);
+      out.normal[i * 4 + k] = Math.round(normal[from * 3 + k] * 127);
     }
-    out.position[i * 4 + 3] = position[i * 4 + 3];
-    const [s, t] = place(uv[i * 3], uv[i * 3 + 1], uv[i * 3 + 2], height);
+    out.position[i * 4 + 3] = position[from * 4 + 3];
+    const [s, t] = place(uv[from * 3], uv[from * 3 + 1], uv[from * 3 + 2], height);
     out.uv[i * 2] = Math.round(s * 65535);
     out.uv[i * 2 + 1] = Math.round(t * 65535);
-  }
+  });
   return { ...out, index, models, tiles, height };
 }
 
-export { WIDTH, packPeople, DYE_RANGE, layOut, place, paintTile };
+export { WIDTH, packPeople, DYE_RANGE, layOut, place, paintTile, shareOut };
