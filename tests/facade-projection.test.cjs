@@ -37,10 +37,12 @@ const frame = source.match(/const facadeNormalVertex =[\s\S]*?const facadeAlongZ
 assert.ok(frame, 'the shared camera-independent facade frame must exist');
 const projectionStart = source.indexOf('function facadeCell(');
 const projection = source.slice(source.indexOf('{', projectionStart) + 1, source.indexOf('let bayWidth', projectionStart));
+const tangent = source.match(/const wallTangent =[\s\S]*?;/)[0];
 const interiorStart = source.indexOf('const rayWorld =', source.indexOf('const interiorSlope ='));
 const interior = source.slice(interiorStart, source.indexOf('return', interiorStart));
 const buildFrame = vm.runInNewContext(`(function (normalLocal, modelNormalMatrix, normalWorldGeometry, cameraViewMatrix) {
   ${frame[0]}
+  ${tangent}
   return {
     normal: facadeWorldNormal, axis: facadeAlongZ,
     project(boxLocal, normalGeometry, positionWorld) { ${projection} return { alongZ, uCoord, isRoof }; },
