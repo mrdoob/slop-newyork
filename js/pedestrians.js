@@ -329,7 +329,7 @@ const _geometries = [];
 function buildPeopleGeometry(level) {
   const { indices, attributes } = sharedBuffers();
   const shared = _geometries[level] ??= (() => {
-    const ranges = PEOPLE.models.map((m) => m.ranges[level]), index = PEOPLE.index[level].slice();
+    const ranges = PEOPLE.models.map((m) => m.ranges[level]), index = Array.from(PEOPLE.index[level]);
     for (const own of indices) {
       ranges.push([index.length, own.length]);
       for (const i of own) index.push(i);

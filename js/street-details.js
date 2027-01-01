@@ -196,7 +196,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   const POLE_CELL = 8;
   const poleCells = new Map();
   function addPole(x, z, width) {
-    const key = Math.floor(x / POLE_CELL) + ',' + Math.floor(z / POLE_CELL);
+    const key = Math.floor(x / POLE_CELL) * 100000 + Math.floor(z / POLE_CELL);
     let cell = poleCells.get(key);
     if (!cell) poleCells.set(key, cell = []);
     cell.push({ x, z });
@@ -231,7 +231,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
     const md2 = minDist * minDist;
     for (let ix = Math.floor((x - minDist) / POLE_CELL); ix <= Math.floor((x + minDist) / POLE_CELL); ix++) {
       for (let iz = Math.floor((z - minDist) / POLE_CELL); iz <= Math.floor((z + minDist) / POLE_CELL); iz++) {
-        for (const p of poleCells.get(ix + ',' + iz) || []) {
+        for (const p of poleCells.get(ix * 100000 + iz) || []) {
           if ((p.x - x) ** 2 + (p.z - z) ** 2 < md2) return false;
         }
       }

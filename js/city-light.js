@@ -5,6 +5,7 @@ import {
 } from 'three/tsl';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { SoftSunShadowNode } from './soft-shadows.js';
+import { run } from './workers.js';
 
 // Light worked out from a height map of the city's buildings, on the CPU, and looked up by the lighting:
 // - The shadows past the reach of the shadow maps, at any distance, for one texture fetch: for every 4 m of ground, the
@@ -234,62 +235,17 @@ function createScreenLight(scene, map, screens, channels, radianceOf) {
   const w = Math.ceil((box.max.x + SCREEN_MARGIN - min.x) / SCREEN_CELL);
   const d = Math.ceil((box.max.z + SCREEN_MARGIN - min.z) / SCREEN_CELL);
   const h = Math.ceil(SCREEN_TOP / SCREEN_CELL);
-  const stride = channels * 4;
-  const light = new Float32Array(w * h * d * stride);
-  const inside = new Uint8Array(w * h * d);
-  for (let k = 0; k < d; k++) for (let i = 0; i < w; i++) {
-    const x = min.x + (i + 0.5) * SCREEN_CELL, z = min.z + (k + 0.5) * SCREEN_CELL;
-    const top = map.at(x, z);
-    const near = patches.filter((p) => (p.x - x) * p.nx + (p.z - z) * p.nz < 0 && (p.x - x) ** 2 + (p.z - z) ** 2 < SCREEN_REACH ** 2);
-    for (let j = 0; j < h; j++) {
-      const y = (j + 0.5) * SCREEN_CELL;
-      const cell = i + w * (j + h * k);
-      if (y < top) {
-        inside[cell] = 1;
-        continue;
-      }
-      const o = cell * stride;
-      for (const p of near) {
-        const dx = p.x - x, dy = p.y - y, dz = p.z - z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        const distance = Math.sqrt(d2);
-        const facing = -(dx * p.nx + dy * p.ny + dz * p.nz) / distance;
-        const flux = facing * p.area / (d2 + p.area / Math.PI) * (1 - (distance / SCREEN_REACH) ** 4);
-        if (flux < 0.002) continue;
-        const steps = Math.floor(distance / 6);
-        let blocked = false;
-        for (let s = 1; s < steps && !blocked; s++) {
-          const t = s / steps;
-          blocked = map.at(x + dx * t, z + dz * t) > y + dy * t;
-        }
-        if (blocked) continue;
-        // The irradiance of a light from one direction, as a mean and a direction: 3/4 facing it, none facing away
-        const a = flux * 0.25, b = flux * 0.5 / distance;
-        const c = o + p.channel * 4;
-        light[c] += dx * b;
-        light[c + 1] += dy * b;
-        light[c + 2] += dz * b;
-        light[c + 3] += a;
-      }
-    }
-  }
-  // The cells in the walls take the light of those beside them, which the filtering mixes in
-  for (let k = 1; k < d - 1; k++) for (let j = 0; j < h; j++) for (let i = 1; i < w - 1; i++) {
-    const cell = i + w * (j + h * k);
-    if (!inside[cell]) continue;
-    const open = [cell - 1, cell + 1, cell - w * h, cell + w * h].filter((n) => !inside[n]);
-    for (const n of open) for (let c = 0; c < stride; c++) light[cell * stride + c] += light[n * stride + c] / open.length;
-  }
-  // Of every channel a volume, one behind the other in a single texture
-  const cells = w * h * d;
-  const data = new Uint16Array(cells * stride);
-  for (let i = 0; i < cells; i++) for (let c = 0; c < stride; c++) {
-    data[(Math.floor(c / 4) * cells + i) * 4 + c % 4] = THREE.DataUtils.toHalfFloat(light[i * stride + c]);
-  }
-  const cast = new THREE.Data3DTexture(data, w, h, d * channels);
+  // Of every channel a volume, one behind the other in a single texture, which a worker fills
+  const cast = new THREE.Data3DTexture(null, w, h, d * channels);
   cast.format = THREE.RGBAFormat;
   cast.type = THREE.HalfFloatType;
-  cast.needsUpdate = true;
+  const { data, width, depth, minX, minZ, cell } = map;
+  const baked = run('screenLight', { map: { data, width, depth, minX, minZ, cell }, patches, channels, min: { ...min }, w, h, d, cell: SCREEN_CELL, reach: SCREEN_REACH })
+    .then((light) => {
+      cast.image.data = light;
+      cast.needsUpdate = true;
+    });
+  baked.catch(() => {}); // (whoever waits for it finds out)
   const volume = new THREE.Storage3DTexture(w, h, d * 3);
   volume.type = THREE.HalfFloatType;
 
@@ -320,6 +276,8 @@ function createScreenLight(scene, map, screens, channels, radianceOf) {
       renderer.compute(addUp);
     }
   };
+  /** Settles once it can be added up */
+  screenLight.baked = baked;
   return screenLight;
 }
 

@@ -16,7 +16,7 @@ test('city module preloads start after the import map and before stylesheets', (
     assert.ok(importMap.index < preload.index);
     assert.ok(preload.index < stylesheetIndex);
   }
-  assert.equal(entries.length, 1);
+  assert.equal(entries.length, 2);
   assert.ok(importMap.index < entries[0].index);
   assert.ok(entries[0].index < stylesheetIndex, 'the module graph starts loading early too');
   assert.match(html, /<link rel="preconnect" href="https:\/\/cdn\.jsdelivr\.net" crossorigin\s*\/>/);
@@ -27,10 +27,9 @@ test('city module preloads start after the import map and before stylesheets', (
 test('native module entry and imports share canonical preloaded URLs on GitHub Pages', () => {
   const links = preloads.map((match) => match[1]);
   assert.equal(new Set(links).size, links.length, 'each module is preloaded once');
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0][1], './js/main.js');
-  assert.ok(links.includes(entries[0][1]));
-  assert.equal([...html.matchAll(/<script\b/g)].length, 2, 'only the import map and native entry are needed');
+  assert.deepEqual(entries.map((match) => match[1]), ['./js/head-start.js', './js/main.js'], 'the workers start before the city');
+  for (const [, entry] of entries) assert.ok(links.includes(entry));
+  assert.equal([...html.matchAll(/<script\b/g)].length, 3, 'only the import map and native entries are needed');
   const base = 'https://example.test/slop-newyork/';
   const urls = new Set(links.map((src) => new URL(src, base).href));
   for (const src of links) {
