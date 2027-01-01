@@ -999,7 +999,9 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
   }
 
   scene.add(group);
-  return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, sidewalkObjects, colliders: placed.colliders, update };
+  return {
+    group, footprints, hydrants: hydrantPositions, signalClock, signalIntersections, audioSignals, treeField, sidewalkObjects, colliders: placed.colliders, update
+  };
 }
 
 export { buildStreetDetails };
