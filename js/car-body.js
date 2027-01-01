@@ -20,7 +20,6 @@ const CHROME = stuff(0xd4d8dc, 0.12, { metal: 1 });
 const SATIN = stuff(0x9a9ea3, 0.35, { metal: 1 });
 const STEEL = stuff(0x55585c, 0.5, { metal: 1 });
 const BOWL = stuff(0xb8bcc2, 0.18, { metal: 1 });
-const DARK_GLASS = stuff(0x14181c, 0.04, { metal: 0.004 });
 
 const lamp = (hex, glow, power = 1, rough = 0.12) => stuff(hex, rough, { metal: 0.004, glow, power });
 const HEAD = lamp(0xe8eef4, GLOW.HEAD);
@@ -393,5 +392,5 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 
 export {
   bodyShape, onEnd, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
-  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, FAR_HEAD, farGrille, RUN, AMBER, TAIL, LENS, TAIL_BAR, BRAKE, REVERSE, lamp
+  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, farGrille, RUN, AMBER, TAIL, LENS, TAIL_BAR, BRAKE, REVERSE, lamp
 };

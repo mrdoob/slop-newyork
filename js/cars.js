@@ -10,8 +10,8 @@ import { carArrays, packParts, BODY_SPECS } from './car-models.js';
 import { SIZE, paintDecals } from './car-decals.js';
 
 // Cars, vans & pickups, drawn: the shapes that car-models.js makes at four levels of detail, one draw for all bodies & wheels
-// of a kind at a level (the vertex stage turns the wheels), and one for the glass on the near two, where there is a cabin
-// behind it. Vertices say what they are made of, so that pixels cost next to nothing.
+// of a kind at a level (the vertex stage turns the wheels), and one for the glass.
+// Vertices say what they are made of, so that pixels cost next to nothing.
 
 const LEVELS = 4;
 

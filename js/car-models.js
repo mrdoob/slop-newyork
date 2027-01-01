@@ -2,16 +2,16 @@ import { Builder, clamp } from './modelling.js';
 import { BODY_SPECS } from './car-specs.js';
 import { BUS_SPEC, modelBus } from './bus.js';
 import * as body from './car-body.js';
-import { buildWheel, addWells, addFarBody, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
+import { buildWheel, addWells, addFarBody, addFarCabin, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
 import { addTaxiSigns, addPoliceKit } from './car-parts.js';
 import { DECALS } from './car-decals.js';
 
 // Puts a car together at a level of detail: 0 close by, with a cabin behind clear glass, to 3 far away
 
-const { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, DARK_GLASS, RUN, TAIL, LENS, TAIL_BAR, BRAKE, AMBER, REVERSE } = body;
+const { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, RUN, TAIL, LENS, TAIL_BAR, BRAKE, AMBER, REVERSE } = body;
 
 function regionsOf(s, level) {
-  const clear = level < 2, deep = level === 0 ? 1 : 0;
+  const deep = level === 0 ? 1 : 0;
   const front = s.front, grille = front.grille ?? {};
   const bar = grille.dark ? GLOSS : CHROME;
   const r = {
@@ -34,9 +34,9 @@ function regionsOf(s, level) {
   };
   for (let i = 0; i < 4; i++) {
     r[`door${i}`] = { m: PAINT };
-    for (const name of [`side${i}`, 'front', 'back']) r[name] = clear ? { open: 0.036, m: body.RUBBER } : { m: DARK_GLASS };
+    for (const name of [`side${i}`, 'front', 'back']) r[name] = { open: 0.036, m: body.RUBBER };
   }
-  if (clear && s.blindFrom) for (let i = s.blindFrom; i < 4; i++) r[`side${i}`] = { m: PAINT };
+  if (s.blindFrom) for (let i = s.blindFrom; i < 4; i++) r[`side${i}`] = { m: PAINT };
   return r;
 }
 
@@ -69,12 +69,12 @@ function modelCar(kind, level, { driver = true } = {}) {
   const s = BODY_SPECS[kind], f = body.bodyShape(s);
   const b = new Builder(), glass = new Builder(), wheel = new Builder();
   const skin = level < 3 && remember(`${s.skin}${level}`, () => body.cutSkin(s, f, level).skin);
-  if (skin) b.surface(skin, regionsOf(s, level)); else addFarBody(b, s, f);
-  if (level < 2) {
+  if (skin) b.surface(skin, regionsOf(s, level)); else addFarBody(b, s, f, glass, (i) => (s.privacyGlass && i > 2 ? PRIVACY : GLASS));
+  if (level < 3) {
     // The lining: the skin again, coarser, from inside
     const c = s.cabin;
-    const lining = remember(`${s.skin}lining`, () => {
-    const { skin: lining } = body.cutSkin(s, f, 1, true);
+    const lining = remember(`${s.skin}lining${Math.max(level, 1)}`, () => {
+    const { skin: lining } = body.cutSkin(s, f, Math.max(level, 1), true);
     const keep = [[], []];
     lining.R.forEach((region, i) => {
       const z = [0, 1, 2].reduce((a, k) => a + lining.P[lining.T[i * 3 + k] * 3 + 2] / 3, 0);
@@ -103,9 +103,7 @@ function modelCar(kind, level, { driver = true } = {}) {
   glass.mirror([0, 0]);
   for (const add of b.later ?? []) add();
   addMiddle(b, s, f, level);
-  if (level < 2) {
-    addCabin(b, s, f, level, { driver });
-  }
+  if (level < 3) addCabin(b, s, f, level, { driver }); else addFarCabin(b, s, f, driver);
   addPlate(b, f, s.plates[0], 1, s.zFront - 0.8, DECALS[kind === 'taxi' ? 'plateTaxi' : 'plate0'], 0, undefined, level < 3);
   addPlate(b, f, s.plates[1], -1, s.zRear + 0.8, DECALS[kind === 'taxi' ? 'plateTaxi' : 'plate0'], level || !s.rear.shelf ? 0 : 0.018, undefined, level < 3);
   buildWheel(wheel, s.wheelRadius, { ...s.wheel, out: f.side(f.shoulder(s.wheelZ), s.wheelZ) + 0.03 - s.wheelX }, level);
