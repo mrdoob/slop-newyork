@@ -313,10 +313,11 @@ function createClouds(renderer) {
     drawing.origin.value.copy(eye.value);
     drawing.sun.value.copy(sun);
     drawing.coverage.value = coverage.value;
-    if (castOnCloudsVersion === version || !ready) return;
-    castOnCloudsVersion = version;
-    renderer.compute(castOnClouds);
     origins[layers[2]].copy(eye.value);
+    if (ready && castOnCloudsVersion !== version) {
+      castOnCloudsVersion = version;
+      renderer.compute(castOnClouds);
+    }
   }
 
   /** The time of day: what share of the sky they cover, and the sun's or the moon's direction */
