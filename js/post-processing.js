@@ -32,12 +32,12 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
 // Exposure and white balance belong to the camera, independently of the physical lighting presets.
 // Contrast and saturation make up for AgX, which on its own is flat; bloom stays selective so midtones retain their contrast.
-// Midday is exposed as a camera meters a sunny day ("sunny 16"): an 18% grey card in the sun comes out middle grey
-// (sRGB ~130), so that the materials' physical albedos read true (weathered asphalt a dark grey, concrete a light one).
+// Midday is exposed half a stop over what a camera meters on a sunny day ("sunny 16"), as AgX holds the highlights back:
+// concrete in the sun then comes out a bright grey (sRGB ~190), and weathered asphalt a mid one (~120).
 // `key` is the brightness that the exposure adapts to: that of a typical street, so that it stays as set there.
 const LOOKS = {
   golden:   { exposure: 1.04, key: 0.10, contrast: 1.34, saturation: 1.10, balance: [1.045, 1.00, 0.955], bloom: 0.24, threshold: 1.20 },
-  midday:   { exposure: 0.42, key: 0.10, contrast: 1.32, saturation: 1.08, balance: [1.015, 1.00, 0.985], bloom: 0.18, threshold: 1.35 },
+  midday:   { exposure: 0.58, key: 0.14, contrast: 1.32, saturation: 1.08, balance: [1.015, 1.00, 0.985], bloom: 0.18, threshold: 1.35 },
   twilight: { exposure: 1.06, key: 0.06, contrast: 1.32, saturation: 1.10, balance: [1.025, 0.995, 1.015], bloom: 0.28, threshold: 1.05 },
   midnight: { exposure: 1.04, key: 0.028, contrast: 1.30, saturation: 1.08, balance: [0.985, 1.00, 1.035], bloom: 0.30, threshold: 1.00 }
 };
