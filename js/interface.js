@@ -266,7 +266,8 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   }
 
   tabs.forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
-  byId('btn-menu').addEventListener('click', () => openMenu());
+  byId('btn-menu').addEventListener('click', () => openMenu('options'));
+  byId('btn-map').addEventListener('click', () => openMenu('map'));
   byId('menu-close').addEventListener('click', closeMenu);
 
   // While the menu is open its keys come before the game's, which don't hear them (capture phase)

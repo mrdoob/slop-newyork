@@ -144,7 +144,8 @@
       <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.4"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><path d="M12 2.5v3.1M12 18.4v3.1M2.5 12h3.1M18.4 12h3.1"/></symbol>
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
-      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.2 5.3L10.4 2.8L13.6 2.8L13.8 5.3L15.4 6.0L17.4 4.4L19.6 6.6L18.0 8.6L18.7 10.2L21.2 10.4L21.2 13.6L18.7 13.8L18.0 15.4L19.6 17.4L17.4 19.6L15.4 18.0L13.8 18.7L13.6 21.2L10.4 21.2L10.2 18.7L8.6 18.0L6.6 19.6L4.4 17.4L6.0 15.4L5.3 13.8L2.8 13.6L2.8 10.4L5.3 10.2L6.0 8.6L4.4 6.6L6.6 4.4L8.6 6.0z"/><circle cx="12" cy="12" r="2.9"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4.5 3.5 6.6v13l5.5-2.1 6 2.1 5.5-2.1v-13L15 6.6 9 4.5zM9 4.5v13M15 6.6v13"/></symbol>
       <symbol id="i-handbrake" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6"/><path d="M10.4 15.2V8.8h2a1.9 1.9 0 0 1 0 3.8h-2M4.6 5.2a10 10 0 0 0 0 13.6M19.4 5.2a10 10 0 0 1 0 13.6"/></symbol>
     </defs>
   </svg>
@@ -172,10 +173,10 @@
     </div>
   </div>
   <div id="hud-fps"></div>
-  <button id="btn-menu" type="button" title="Menu [Esc]" aria-label="Menu">
-    <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
+  <button id="btn-menu" type="button" title="Options" aria-label="Options">
+    <svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>
   </button>
-  <!-- How you get around & the time of day: each shows what is on, and unfolds to the rest -->
+  <!-- How you get around & the time of day: each shows what is on, and unfolds to the rest. Then the map -->
   <div id="quick">
     <div class="quick-group" role="group" aria-label="Vehicle">
       <button data-mode="person" type="button" title="Walk [1]" aria-label="Walk"><svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg></button>
@@ -189,6 +190,7 @@
       <button data-time="twilight" type="button" title="Blue hour" aria-label="Blue hour"><svg class="icon" aria-hidden="true"><use href="#i-twilight"/></svg></button>
       <button data-time="midnight" type="button" title="Night" aria-label="Night"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
     </div>
+    <button id="btn-map" type="button" title="Map [M]" aria-label="Map"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg></button>
   </div>
 
   <!-- Touch input stays available in clean view; the menu temporarily suspends it. -->
