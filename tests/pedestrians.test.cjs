@@ -972,7 +972,7 @@ test('the painters share out the whole picture, & no point is kept that nothing 
   for (const count of [3, 6]) {
     const shares = peoplePicture.shareOut(PEOPLE.tiles, count);
     assert.equal(shares.length, count);
-    assert.deepEqual(shares.flat().map((t) => t.name).sort(), PEOPLE.tiles.map((t) => t.name).sort());
+    assert.equal(shares.flat().map((t) => t.name).sort().join(), PEOPLE.tiles.map((t) => t.name).sort().join());
   }
   assert.equal(new Set(PEOPLE.index.flat()).size, PEOPLE.skin.length / 4);
 });
