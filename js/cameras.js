@@ -234,7 +234,7 @@ class CameraSystem {
 
         // Looks past the entity along the camera's own orbit direction, so dragging the camera around keeps the
         // entity centred (without a drag that is straight ahead of it)
-        const lookUpBias = entity.type === 'helicopter' ? 0.2 : (entity.type === 'car' ? 0.52 : entity.type === 'person' ? -0.15 : 1.55);
+        const lookUpBias = entity.type === 'helicopter' ? 0.2 : (entity.type === 'car' ? 0.52 : entity.type === 'person' ? -0.15 : 0.8);
         desiredLook.set(
           entity.position.x + Math.sin(totalYaw) * 5.2,
           entity.position.y + entity.cameraTargetOffset.y + lookUpBias,

@@ -55,9 +55,8 @@ function writeDrive(item, car, keys) {
 // ...and the bicycle, whose controller works out how it is ridden
 function writeRide(item, bike) {
   item.speed = Math.abs(bike.speed) || 0;
-  item.load = unit(bike.effort);
+  item.load = unit(Math.max(bike.effort, bike.braking) || 0);
   item.cadence = bike.cadence || 0;
-  item.braking = unit(bike.braking);
   item.sliding = unit(bike.skid);
 }
 
@@ -76,7 +75,7 @@ function writeMotor(item, id, kind, x, y, z, speed, load, heading, player, seed,
   item.blocked = blocked;
   item.warning = false;
   item.acceleration = acceleration;
-  item.sliding = item.slideSpeed = item.locked = item.cadence = item.braking = 0;
+  item.sliding = item.slideSpeed = item.locked = item.cadence = 0;
   item.soft = false;
   item.gain = gain;
   item.range = range;

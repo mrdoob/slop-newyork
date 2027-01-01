@@ -287,25 +287,14 @@ function knocks(ctx, duration, hits, more = () => 0) {
   });
 }
 
-// The lever clicks, and the chain rattles over to the next sprocket and drops onto it
-function gearShift(ctx, seed) {
-  const random = randomSource(seed), rate = ctx.sampleRate;
-  const small = () => struck(rate, random, 1300, 7500, 0.0018, 40);
-  const hits = [[0.002, small(), 0.35], [0.014 + random() * 0.006, small(), 0.2]];
-  let time = 0.05 + random() * 0.03;
-  for (let link = 0; link < 5; link++, time += 0.011 + random() * 0.009) hits.push([time, small(), 0.15 + random() * 0.3]);
-  hits.push([time, struck(rate, random, 520, 5200, 0.006, 44), 1], [time + 0.017 + random() * 0.01, small(), 0.4]);
-  return knocks(ctx, 0.3, hits);
-}
-
 // A wheel hits a curb: the tire's dull thump, then everything loose on the bicycle clatters
 function bicycleBump(ctx, seed) {
   const random = randomSource(seed), rate = ctx.sampleRate;
   const hits = [[0.004, struck(rate, random, 260, 2600, 0.012, 40), 0.55]];
   let time = 0.02;
   for (let i = 0; i < 11; i++, time += 0.007 + random() * 0.022) {
-    const fender = random() < 0.4;
-    hits.push([time, fender ? struck(rate, random, 380, 3400, 0.008, 34) : struck(rate, random, 1100, 6500, 0.003, 34), (0.2 + random() * 0.4) * Math.exp(-i * 0.24)]);
+    const buckle = random() < 0.4;
+    hits.push([time, buckle ? struck(rate, random, 900, 4200, 0.007, 34) : struck(rate, random, 1100, 6500, 0.003, 34), (0.2 + random() * 0.4) * Math.exp(-i * 0.24)]);
   }
   const coefficient = 1 - Math.exp(-TAU * 260 / rate);
   let low = 0, thump = 0;
@@ -479,7 +468,6 @@ export function createEventResources(ctx, resources) {
     airBrakes: [0, 1].map((i) => airBrake(ctx, i + 601)),
     chirps: [0, 1, 2].map((i) => tireChirp(ctx, i + 701)),
     bell: bicycleBell(ctx),
-    shifts: [0, 1, 2].map((i) => gearShift(ctx, i + 801)),
     bumps: [0, 1, 2].map((i) => bicycleBump(ctx, i + 851)),
     ambience: { wind: windLoop(ctx), city: cityLoop(ctx), water: waterLoop(ctx), birds: birdLoop(ctx) },
     signalTick: signal(ctx, false),
@@ -491,7 +479,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
   const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.3, breath: 0.05, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2, bell: 0.22, shift: 0.13, bump: 0.8 };
+  const levels = { footstep: 0.3, breath: 0.05, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, airbrake: 0.17, chirp: 0.2, bell: 0.22, bump: 0.8 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -569,8 +557,8 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
       (0.94 + random() * 0.12) * (options.bus ? 0.74 : 1));
   } else if (kind === 'bell') {
     play(resources.bell, start);
-  } else if (kind === 'shift' || kind === 'bump') {
-    const buffers = kind === 'shift' ? resources.shifts : resources.bumps;
+  } else if (kind === 'bump') {
+    const buffers = resources.bumps;
     play(buffers[Math.floor(random() * buffers.length)], start, 0.94 + random() * 0.12);
   } else if (kind === 'airbrake' || kind === 'chirp') {
     const buffers = kind === 'chirp' ? resources.chirps : resources.airBrakes;

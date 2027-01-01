@@ -169,7 +169,7 @@ async function initApp() {
     scene.getObjectByName('StoreClusteredLights'),
     scene.getObjectByName('StreetClusteredLights'),
     ...Object.values(controllerManager.entities).map((entity) => entity.mesh),
-    controllerManager.entities.cyclist.helmet
+    controllerManager.entities.cyclist.gear
   ];
   scene.updateMatrixWorld(true);
   scene.matrixWorldAutoUpdate = false;

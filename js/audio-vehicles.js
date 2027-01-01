@@ -496,40 +496,8 @@ function add(data, sound, position, level) {
   }
 }
 
-// A bicycle's rear hub: while it freewheels, spring-loaded pawls scrape up each tooth of a ratchet and drop off it
-export const HUB_TEETH = 24;
-
-function freewheelLoop(context, clicksPerSecond) {
-  const rate = context.sampleRate;
-  const turns = Math.max(2, Math.round(2 * clicksPerSecond / HUB_TEETH)), teeth = turns * HUB_TEETH;
-  const length = Math.round(teeth / clicksPerSecond * rate);
-  const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
-  // The same hub at every speed, no two of its teeth alike
-  const wear = randomSequence(0x7061776c), random = randomSequence(0x636c6963);
-  const drops = Array.from({ length: 12 }, () => struck(rate, wear, 1500, 9500, 0.0016));
-  const spokes = Array.from({ length: 4 }, () => struck(rate, wear, 620, 3800, 0.007, 30));
-  const pawls = Array.from({ length: HUB_TEETH }, () => ({
-    late: (wear() - 0.5) * 0.09, level: 0.5 + wear() * 0.5, drop: Math.floor(wear() * drops.length), second: 0.0004 + wear() * 0.0021 }));
-  for (let tooth = 0; tooth < teeth; tooth++) {
-    const pawl = pawls[tooth % HUB_TEETH], level = pawl.level * (0.65 + random() * 0.35);
-    const position = (tooth + 0.3 + pawl.late + (random() - 0.5) * 0.03) / teeth * length;
-    add(data, drops[pawl.drop], position, level);
-    // The hub's other pawls land a moment later, and the wheel answers quietly
-    add(data, drops[(pawl.drop + 1 + Math.floor(random() * 11)) % drops.length], position + pawl.second * rate, level * (0.25 + random() * 0.4));
-    add(data, spokes[tooth % spokes.length], position, level * 0.16);
-  }
-  const top = lowpass(6500, rate);
-  for (let i = length - 200; i < length; i++) top(data[i]);
-  let peak = 0;
-  for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(data[i] = top(data[i])));
-  // Every click as loud, only a little less so when they run into a buzz
-  const scale = 0.85 * Math.pow(12 / Math.max(12, clicksPerSecond), 0.3) / peak;
-  for (let i = 0; i < length; i++) data[i] *= scale;
-  return { rate: teeth * rate / length, buffer };
-}
-
-// Three turns of the cranks at one a second. An oiled chain mostly whirrs: its links settle onto the teeth with a
-// tick each, too soft and uneven to count, tighter as each leg pushes.
+// Three turns of the cranks at one a second. An oiled chain mostly whirrs, tight on a track bike: its links settle onto the teeth
+// with a tick each, too soft and uneven to count, tighter as each leg pushes.
 function chainLoop(context) {
   const rate = context.sampleRate, turns = 3, teeth = 44 * turns, length = rate * turns;
   const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
@@ -540,8 +508,8 @@ function chainLoop(context) {
   for (let tooth = 0; tooth < teeth; tooth++) {
     const position = (tooth + 0.5 + (random() - 0.5) * 0.3) / teeth * length, level = push(tooth / 44) * (0.25 + random() ** 2 * 0.75);
     add(data, pick(), position, level); // onto the chainring
-    // and, a fraction of a link apart, over the sprocket and the two pulleys behind it
-    for (let wheel = 0; wheel < 3; wheel++) add(data, pick(), position + (0.2 + wheel * 0.27 + random() * 0.12) / teeth * length, 0.1 + random() * 0.22);
+    // and, a fraction of a link apart, over the sprocket
+    add(data, pick(), position + (0.4 + random() * 0.2) / teeth * length, 0.15 + random() * 0.3);
   }
   const noise = Float32Array.from(data, () => random() * 2 - 1);
   const low = lowpass(1100, rate), high = lowpass(3600, rate), uneven = wandering(random, length, 150);
@@ -572,14 +540,14 @@ function bicycleTireLoop(context) {
   return normalizeLoop(buffer, 0.15, 0.92);
 }
 
-// What is loose on a bicycle: fenders, cables and the chain tap against the frame as the road shakes it
+// What is loose on a courier & a bare bicycle: the lock's chain, the toe clips and the bag's buckles jingle as the road shakes them
 function rattleLoop(context) {
   const rate = context.sampleRate, length = Math.round(rate * 7.3);
   const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
   const random = randomSequence(0x72617474);
   const parts = [
-    ...Array.from({ length: 5 }, () => struck(rate, random, 380, 3200, 0.009, 34)), // fender
-    ...Array.from({ length: 5 }, () => struck(rate, random, 1100, 6000, 0.003, 34)) // chain & cables
+    ...Array.from({ length: 5 }, () => struck(rate, random, 900, 4200, 0.007, 34)), // toe clips & buckles
+    ...Array.from({ length: 5 }, () => struck(rate, random, 1100, 6500, 0.0035, 34)) // chains
   ];
   for (let shake = 0; shake < 26; shake++) {
     let position = random() * length;
@@ -591,22 +559,6 @@ function rattleLoop(context) {
     }
   }
   return normalizeLoop(buffer, 0.1, 0.92);
-}
-
-// Rubber pads dragged along an aluminium rim: dry and airy, never quite even as the rim is not quite true
-function brakePadLoop(context) {
-  const rate = context.sampleRate, length = Math.round(rate * 3.3);
-  const buffer = context.createBuffer(1, length, rate), data = buffer.getChannelData(0);
-  const random = randomSequence(0x72756262);
-  const noise = Float32Array.from(data, () => random() * 2 - 1);
-  const low = lowpass(900, rate), low2 = lowpass(700, rate), high = lowpass(4200, rate), high2 = lowpass(7000, rate), rim = resonator(1150, 900, rate);
-  const wobble = wandering(random, length, 16), grain = wandering(random, length, 700);
-  for (let n = -2000; n < length; n++) {
-    const i = (n + length) % length, x = noise[i] - low(noise[i]);
-    const rub = high2(high(x - low2(x))) + rim(noise[i]) * 0.5;
-    if (n >= 0) data[n] = rub * (1 + wobble(n) * 0.35) * (1 + grain(n) * 0.5);
-  }
-  return normalizeLoop(buffer, 0.15, 0.92);
 }
 
 // The locked rear tire: too narrow and lightly loaded to sing like a car's, it stutters over the asphalt, tearing at it
@@ -629,11 +581,9 @@ function bicycleSkidLoop(context) {
 
 export function bicycleBuffers(context) {
   return {
-    freewheel: [14, 22, 35, 55, 87, 138, 215].map((clicks) => freewheelLoop(context, clicks)),
     chain: chainLoop(context),
     tires: bicycleTireLoop(context),
     rattle: rattleLoop(context),
-    pads: brakePadLoop(context),
     skid: bicycleSkidLoop(context)
   };
 }

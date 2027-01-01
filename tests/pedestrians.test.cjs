@@ -409,6 +409,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
       './cars.js': {},
       './helicopter.js': {},
       './bicycle.js': {},
+      './courier.js': { dressCourier() {} },
       './pedestrians.js': {},
       './vehicle-lights.js': { lampScale: () => 0 },
       './landmarks.js': {},
@@ -449,13 +450,9 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
     pedalPhase: 0,
     mesh: { visible: true },
     leanPivot: {},
-    bikeFrame: {},
-    helmet: {
-      visible: true,
-      quaternion: { copy() {} },
-      position: { set() { return this; }, applyQuaternion() { return this; }, add() { return this; } }
-    },
-    riderRig: { headQuaternion: {}, headPosition: {}, ride() { bikeRides++; } },
+    gear: { visible: true },
+    pedals: [],
+    riderRig: { ride() { bikeRides++; } },
     riderCrowd: makeMockCrowd()
   };
   const car = { type: 'car', position: { x: 3.6, y: 0, z: 0 }, carState: { value: { x: 0, w: 0 } } };
@@ -471,7 +468,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
   for (let i = 0; i < 6; i++) controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
   assert.equal(person.mesh.visible, false);
   assert.equal(person.rig.placed, false);
-  assert.equal(cyclist.helmet.visible, false);
+  assert.equal(cyclist.gear.visible, false);
   assert.equal(cyclist.mesh.visible, true, 'cyclist root stays visible so its child SpotLight stays in scene lights');
 
   const endsBeforeIdle = person.crowd.ends + cyclist.riderCrowd.ends;
@@ -483,7 +480,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
   // Switching mode to cyclist immediately restores visibility & poses even when camera has not caught up yet
   controller.setMode('cyclist');
   controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
-  assert.equal(cyclist.helmet.visible, true);
+  assert.equal(cyclist.gear.visible, true);
   assert.equal(bikeRides, 2);
 
   // Returning within 320m restores the sidewalk pedestrian immediately

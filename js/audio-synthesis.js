@@ -1,7 +1,7 @@
 // Shared procedural audio and continuously running, mono vehicle voices. Spatial placement and overall mixing
 // belong to the caller; every source and processing node created by a voice is released by dispose().
 
-import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers, helicopterBuffers, bicycleBuffers, HUB_TEETH } from './audio-vehicles.js';
+import { randomSequence, normalizeLoop, engineBanks, engineCruise, tireBuffers, sirenBuffers, helicopterBuffers, bicycleBuffers } from './audio-vehicles.js';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const smoothstep = (value) => { const x = clamp(value, 0, 1); return x * x * (3 - 2 * x); };
@@ -68,7 +68,7 @@ function roadBuffer(context) {
   return normalizeLoop(buffer, 0.15, 0.9);
 }
 
-const WHEEL_ROUND = 2.16; // m a turn of the bicycle's wheels
+
 const CRUISE_RPM = 1700; // The traffic's engines stay between idle and 3000 rpm: one loop each will do
 
 export function createSynthResources(context) {
@@ -412,43 +412,19 @@ export function createMotorVoice(context, resources, kind, output, detailed = fa
       source.connect(level).connect(target);
       return { source, rate: smoothParameter(source.playbackRate, 0.05, 0.001, true), level: smoothParameter(level.gain, 0.04) };
     };
-    // The same clicks at several speeds, all starting with the same tooth: neighbours blend without doubling them, and
-    // the clicks keep their tone at any speed
-    const hub = gain(1);
-    const pawls = resources.bicycle.freewheel.map(({ rate: clicks, buffer }) => ({ clicks, ...layer(buffer, hub, 0) }));
-    hub.connect(mix);
-    let hubSpeed = NaN;
-    const { chain, tires, rattle, pads, skid } = Object.fromEntries(
-      ['chain', 'tires', 'rattle', 'pads', 'skid'].map((name) => [name, layer(resources.bicycle[name])]));
-    render = (speed, load, doppler, now, verticalSpeed, { cadence = 0, braking = 0, sliding = 0, soft = false }) => {
-      const moving = smoothstep(speed / 1.2), pace = Math.min(1.4, speed / 12);
-      // The pawls are silent while the chain drives the hub, and with the rear wheel locked
-      const clicks = Math.max(0.5, speed / WHEEL_ROUND * HUB_TEETH) * doppler;
-      if (!(Math.abs(clicks - hubSpeed) < 0.05)) {
-        for (const { source, clicks: reference } of pawls) {
-          const rate = source.playbackRate;
-          rate.cancelScheduledValues(now);
-          if (Number.isNaN(hubSpeed)) rate.setValueAtTime(clicks / reference, now);
-          else rate.setTargetAtTime(clicks / reference, now, 0.04);
-        }
-        hubSpeed = clicks;
-      }
-      const free = (load > 0 ? 0 : 1) * (1 - sliding) * smoothstep(speed / 0.6) * 0.3;
-      for (let i = 0; i < pawls.length; i++) {
-        const reference = pawls[i].clicks;
-        const neighbour = pawls[clamp(clicks < reference ? i - 1 : i + 1, 0, pawls.length - 1)].clicks;
-        const distance = neighbour === reference ? 0 : clamp(Math.log(clicks / reference) / Math.log(neighbour / reference), 0, 1);
-        pawls[i].level((1 - distance) * free, now);
-      }
-      chain.level(Math.min(1, cadence * 1.5) * (0.035 + load * 0.085), now);
+    const { chain, tires, rattle, skid } = Object.fromEntries(
+      ['chain', 'tires', 'rattle', 'skid'].map((name) => [name, layer(resources.bicycle[name])]));
+    render = (speed, load, doppler, now, verticalSpeed, { cadence = 0, sliding = 0, soft = false }) => {
+      const pace = Math.min(1.8, speed / 12);
+      // The chain turns as long as the wheels do, and works as hard holding them back
+      cadence = Math.abs(cadence);
+      chain.level(Math.min(1, cadence * 1.5) * (0.05 + load * 0.08), now);
       // (faster links tick more often, but hardly higher)
       chain.rate(Math.pow(Math.max(0.1, cadence), 0.75) * doppler, now);
       tires.level(Math.pow(pace, 1.1) * (soft ? 0.18 : 0.13) * (1 - sliding * 0.4), now);
       tires.rate((soft ? 0.55 : 0.92 + variation * 0.06) * (0.75 + Math.min(1.2, pace) * 0.4) * doppler, now);
       rattle.level(Math.pow(Math.min(1.2, pace), 1.6) * (soft ? 0.16 : 0.11), now);
       rattle.rate(0.96 + Math.min(1, pace) * 0.08, now);
-      pads.level(braking * moving * (1 - sliding) * (0.05 + 0.13 * Math.min(1, pace)), now);
-      pads.rate(0.7 + Math.min(1, pace) * 0.45, now);
       skid.level(sliding * (soft ? 0.12 : 0.24 + 0.2 * Math.min(1, pace)), now);
       skid.rate((soft ? 0.6 : 0.72) + Math.min(1.2, pace) * 0.4, now);
     };
