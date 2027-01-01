@@ -80,7 +80,7 @@ const TIME_PRESETS = {
     sunDir: skyDirection(71, 180), // solar noon, 12:57
     lightColor: 0xfff5e8,
     lightIntensity: 6.6,
-    hemiSky: 0xaad2ff,
+    hemiSky: 0xcfe0ff, // with the environment's, the light of a clear sky: about 10,000 K
     hemiGround: 0xb89678, // Warm sunlit masonry & pavement bounce
     hemiIntensity: 1.58,
     skyTop: 0x225ea8,
@@ -93,10 +93,10 @@ const TIME_PRESETS = {
     envIntensity: 0.58,
     mieCoefficient: 0.02, // the clearest air of the day
     cloudCoverage: 0.32,
-    skyExposure: 0.07,
+    skyExposure: 0.06,
     nightFactor: 0.0,
-    glowZenith: 0x000000,
-    glowHorizon: 0x000000
+    glowZenith: 0x3a4048, // the light scattered more than once, which whitens the sky: without it, it and the shade turn teal
+    glowHorizon: 0x7a8694
   },
   twilight: {
     id: 'twilight',
@@ -173,32 +173,54 @@ function presetState(p, s) {
   return s;
 }
 
-// From unit vector a towards b, along the sky
-function slerpDirection(a, b, t, out) {
-  const angle = Math.acos(Math.min(1, Math.max(-1, a.dot(b))));
-  const s = Math.sin(angle);
-  if (s < 1e-4) return out.copy(t < 0.5 ? a : b);
-  return out.copy(a).multiplyScalar(Math.sin((1 - t) * angle) / s).addScaledVector(b, Math.sin(t * angle) / s);
+// The sky turns about the celestial pole, which stands over true north as high as New York's latitude
+const POLE = skyDirection(40.7, 0), MERIDIAN = skyDirection(49.3, 180), WEST = skyDirection(0, 270);
+
+// From unit vector a towards b, the way the sun and moon go: round the pole, with their distance from it blended
+function turnSky(a, b, t, out) {
+  if (t >= 1) return out.copy(b);
+  const hour = (v) => Math.atan2(v.dot(WEST), v.dot(MERIDIAN));
+  const declination = (v) => Math.asin(Math.min(1, Math.max(-1, v.dot(POLE))));
+  const h = hour(a) + (hour(b) - hour(a)) * t;
+  const d = declination(a) + (declination(b) - declination(a)) * t;
+  return out.copy(POLE).multiplyScalar(Math.sin(d))
+    .addScaledVector(MERIDIAN, Math.cos(d) * Math.cos(h)).addScaledVector(WEST, Math.cos(d) * Math.sin(h));
 }
 
-// t of the way from a to b. The sky's exposure (0.02 at night to 6 in the twilight) blends on a log scale. The direct
-// light is the sun by day and the moon at night: between the two it fades out and back in, rather than swinging round
-// the sky with every shadow.
+// A sun lower than this, golden hour's, loses its strength on the way down to the horizon
+const LOW_SUN_Y = TIME_PRESETS.golden.sunDir.y;
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const LOW_SUN_COLOR = new THREE.Color(TIME_PRESETS.golden.lightColor);
+
+// t of the way from a to b. The direct light is the sun by day and the moon at night. Between the two the sun sets, or
+// rises, with its shadows, and the moon only shines while the sun is below the horizon. The sky's exposure (0.02 at night
+// to 6 in the twilight) blends on a log scale, and then only while the sun is low: any earlier it would burn out.
 function blendStates(a, b, t, out) {
   for (const k of COLOR_KEYS) out[k].copy(a[k]).lerp(b[k], t);
   for (const k of AMOUNT_KEYS) out[k] = a[k] + (b[k] - a[k]) * t;
-  out.skyExposure = a.skyExposure * Math.pow(b.skyExposure / a.skyExposure, t);
-  slerpDirection(a.sunDir, b.sunDir, t, out.sunDir);
+  turnSky(a.sunDir, b.sunDir, t, out.sunDir);
+  let dark = t;
   if (a.moon === b.moon) {
-    slerpDirection(a.lightDir, b.lightDir, t, out.lightDir);
+    turnSky(a.lightDir, b.lightDir, t, out.lightDir);
     out.lightIntensity = a.lightIntensity + (b.lightIntensity - a.lightIntensity) * t;
     out.moon = b.moon;
   } else {
-    const from = t < 0.5 ? a : b;
-    out.lightDir.copy(from.lightDir);
-    out.lightIntensity = from.lightIntensity * Math.abs(1 - 2 * t);
-    out.moon = from.moon;
+    const [day, night] = a.moon ? [b, a] : [a, b];
+    const y = out.sunDir.y, low = Math.min(day.sunDir.y, LOW_SUN_Y);
+    out.moon = y <= 0;
+    if (out.moon) {
+      out.lightDir.copy(night.lightDir);
+      out.lightColor.copy(night.lightColor);
+      out.lightIntensity = night.lightIntensity * Math.min(1, y / Math.min(night.sunDir.y, -1e-4));
+    } else {
+      out.lightDir.copy(out.sunDir);
+      out.lightColor.copy(LOW_SUN_COLOR).lerp(day.lightColor, day.sunDir.y > low ? clamp01((y - low) / (day.sunDir.y - low)) : 1);
+      out.lightIntensity = day.lightIntensity * Math.min(1, y / low);
+    }
+    dark = clamp01((low - y) / (low - night.sunDir.y));
+    if (a.moon) dark = 1 - dark;
   }
+  out.skyExposure = a.skyExposure * Math.pow(b.skyExposure / a.skyExposure, dark);
   return out;
 }
 
@@ -457,7 +479,9 @@ class LightingSystem {
     // stays sharp, and expand it with altitude (helicopter / observatory) so shadows reach all the way down to street level.
     const altitude = focusPos && Number.isFinite(focusPos.y) ? Math.max(0, focusPos.y) : 0;
     this.sunLight.shadow.camera.far = Math.max(220, Math.min(600, 200 + altitude * 1.5));
-    updateDistantShadows((this.transition ? this.to : this.state).lightDir, this.sunLight.shadow.camera.far);
+    // Far away the shadows are those of where the light is going, once it is the sun's or the moon's turn
+    const light = this.transition && this.to.moon === this.state.moon ? this.to : this.transition ? this.from : this.state;
+    updateDistantShadows(light.lightDir, this.sunLight.shadow.camera.far);
   }
 }
 
