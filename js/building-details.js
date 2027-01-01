@@ -78,7 +78,7 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor,
   if (masonry) {
     // Before the 1920s tall buildings ended in one deep cornice; later ones have a ledge at every setback
     const deep = b.year && b.year < 1920 && b.height > 30;
-    const ledges = tiers.map((tier) => ({ edges: edgesOf([tier.polygon]), y: tier.height + FOOT, out: deep ? 0.9 : 0.225, h: deep ? 1.3 : 0.55 }));
+    const ledges = tiers.map((tier) => ({ edges: tiers.length === 1 ? edges : edgesOf([tier.polygon]), y: tier.height + FOOT, out: deep ? 0.9 : 0.225, h: deep ? 1.3 : 0.55 }));
     // and many a belt above their base
     if (b.year && b.year < 1945 && b.height > 30 && roofRand() < 0.6) ledges.unshift({ edges, y: groundFloor * (b.height > 50 ? 4 : 3) + 0.25, out: 0.4, h: 0.5 });
     for (const { edges, y, out, h } of ledges) for (const e of edges.slice(0, 16)) {
@@ -98,7 +98,7 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor,
   // What stands on the roof: the widest part, or the top of the one that steps back
   const { polygon, height, parapet, screen } = b.polygons.length > 1 ? tiers.reduce((a, c) => area(a.polygon) > area(c.polygon) ? a : c) : tiers[tiers.length - 1];
   const roofY = height + FOOT - (parapet ? PARAPET : 0);
-  const edge = edgesOf([polygon])[0];
+  const edge = edges.find((e) => e.polygon === polygon) ?? edgesOf([polygon])[0];
   if (edge) {
     const cs = -edge.nz, sn = -edge.nx, ry = Math.atan2(sn, cs);
     const us = polygon.outer.map((p) => (p.x - b.cx) * cs - (p.z - b.cz) * sn);
