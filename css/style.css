@@ -659,6 +659,9 @@ body.menu-open #hud-fps { visibility: hidden; }
 body:is([data-mode='car'], [data-mode='cyclist']) .touch-action { width: 76px; height: 76px; }
 body:not([data-mode='car'], [data-mode='cyclist']) .touch-action > .icon,
 body:is([data-mode='car'], [data-mode='cyclist']) .touch-arrow { display: none; }
+/* The handbrake's icon says it all */
+body[data-mode='car'] .touch-action > .icon { width: 42px; height: 42px; }
+body[data-mode='car'] .touch-action > [data-touch-label] { display: none; }
 
 .touch-action.is-pressed {
   color: #17140a;
@@ -679,8 +682,8 @@ body.touch-enabled .location {
   text-align: center;
 }
 
-/* The speed sits above the handbrake */
-body.touch-enabled[data-mode='car'] .readout { bottom: calc(var(--bottom) + 118px); }
+/* The speed sits above the brake button */
+body.touch-enabled:is([data-mode='car'], [data-mode='cyclist']) .readout { bottom: calc(var(--bottom) + 118px); }
 
 /* The climb buttons sit above the readout */
 body[data-mode='helicopter'] .touch-actions { padding-bottom: 5rem; }
