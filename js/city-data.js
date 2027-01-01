@@ -1,8 +1,9 @@
 /** What a data file (tools/pack.mjs) next to this module holds. Workers unpack the files, several at once. */
-export async function load(file) {
+export async function load(file, onDownload) {
   const response = await fetch(new URL(file, import.meta.url));
   if (!response.ok) throw new Error(`The request for ${file} failed: ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
+  onDownload?.();
   if (typeof Worker === 'undefined') return (await import('./unpack.js')).unpack(bytes);
   const worker = new Worker(new URL('./unpack.js', import.meta.url), { type: 'module' });
   try {

@@ -145,7 +145,7 @@ class Quadtree {
   }
 }
 
-function buildCityBlocks(scene, landmarkColliders = []) {
+function buildCityBlocks(scene, landmarkColliders = [], survey = null) {
   const group = new THREE.Group();
   group.name = 'ManhattanCityBlocks';
   const colliders = [];
@@ -284,9 +284,12 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       }
     }
   }
-  for (const b of surveyedBuildings) addReserve({
-    x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ, height: b.height + 0.22, polygons: b.polygons
-  });
+  const surveyReserves = new Map();
+  for (const b of surveyedBuildings) {
+    const reserve = { x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ, height: b.height + 0.22, polygons: b.polygons };
+    addReserve(reserve);
+    if (survey?.has(b)) surveyReserves.set(b, reserve);
+  }
   function nearbyReserves(b, padding = 0) {
     const minX = b.minX - padding, maxX = b.maxX + padding;
     const minZ = b.minZ - padding, maxZ = b.maxZ + padding;
@@ -386,6 +389,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const landmarkOf = finderOf(TOWER_STYLES), towerOf = finderOf(TOWERS);
   const towers = [];
   const surveyedBuckets = materials.map(() => []);
+  const deepSteps = materials.map(() => []);
+  const shallowSteps = materials.map(() => []);
   const detailsToPlace = [];
   for (const surveyed of surveyedBuildings) {
     const inPark = parkGrade(surveyed), b = inPark ?? surveyed;
@@ -429,7 +434,26 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     };
     // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
     record.awnings = detail.awnings;
-    const top = b.height + 0.22;
+    // Keep the city footprint, its shops and street access. Only the top of the street
+    // wall moves. Park grades, authored landmarks and OSM towers take precedence.
+    const profile = !landmark && survey?.get(surveyed);
+    if (profile) {
+      record.height = profile.base;
+      // Keep the original facade seed for the entire stack and the lots that follow it.
+      const wallSeed = (surveyedBuckets[mat].length - 1) * 29;
+      const reserve = surveyReserves.get(surveyed);
+      reserve.height = profile.base + 0.22;
+      for (const step of profile.upper) {
+        const bucket = step.nearOnly ? shallowSteps[mat] : deepSteps[mat];
+        bucket.push({ ...step, cx: b.cx, cz: b.cz, seed: wallSeed, tone });
+        // Keep props off the next floor and party walls below the neighbouring roof.
+        addReserve({ ...reserve, height: step.height + 0.22, polygons: step.polygons });
+        for (const polygon of step.polygons) {
+          colliders.push({ ...polygonBounds(polygon.outer), minY: step.from + 0.22, maxY: step.height + 0.22, polygon });
+        }
+      }
+    }
+    const top = (profile ? profile.base : b.height) + 0.22;
     for (const polygon of b.polygons) {
       const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
       const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
@@ -437,7 +461,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
     const neighbours = nearbyReserves(b, 6);
-    addSurveyedFireEscapes(b, detail, facades[mat][1], neighbours, seed);
+    addSurveyedFireEscapes(profile ? record : b, detail, facades[mat][1], neighbours, seed);
     detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });
     allBlocks.push(detail);
   }
@@ -449,8 +473,10 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   }
   group.add(buildTowerRoofs(towers));
   // Shop walls draw their ground floor with the storefront material, at each facade's own storey height
-  group.add(createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i], records,
-    getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial()));
+  const footprints = createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i],
+    records: survey ? records.concat(deepSteps[i], shallowSteps[i]) : records,
+    getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial());
+  group.add(footprints);
 
   // Narrow empty lots become sitting areas with trees.
   {
@@ -646,6 +672,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     }
     lastStreamX = focusX;
     lastStreamZ = focusZ;
+    footprints.updateSetbacks(focusX, focusZ);
 
     const nearbyBlocks = quadtree.queryRange(focusX, focusZ, STREAM_RADIUS);
     // Sort closest blocks first so if any pool hits capacity, closest blocks around the player always win
