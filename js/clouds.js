@@ -20,7 +20,7 @@ const EARTH = 6.36e6; // m
 const LOWEST = 0.022; // the sine of the angle above the horizon from which they show
 
 const SIZE = 1024; // of the pictures, across
-const SLICES = [512, 256, 128, 64]; // frames that a picture takes: the fewer, the faster the camera moves
+const SLICES = [512, 256, 128]; // frames that a picture takes: the fewer, the faster the camera moves
 const DRIFT = 80; // m that it may move meanwhile
 const QUICK_SLICES = 8; // while the time of day changes
 const STEPS = 80, SUN_STEPS = 10;
