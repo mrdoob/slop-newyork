@@ -519,7 +519,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const MAX_WATER_TOWERS = 1400;
   const MAX_HVAC = 1600;
   const MAX_AWNINGS = 1800;
-  const MAX_SHEDS = 300;
 
   // 1. Projecting horizontal stone cornices & parapet ledges
   const corniceMat = createWeatheredStoneMaterial(0xbfb39d);
@@ -623,13 +622,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   //    lights under the nearest awnings
   const storefrontDetails = createStorefrontDetails(group, scene, MAX_AWNINGS);
 
-  // 6. Sidewalk construction scaffolding sheds
-  const shedMat = new THREE.MeshStandardNodeMaterial({ color: 0x214f37, roughness: 0.6, metalness: 0.25 });
-  const shedInst = new THREE.InstancedMesh(unitBox, shedMat, MAX_SHEDS);
-  shedInst.castShadow = shedInst.receiveShadow = true;
-  shedInst.frustumCulled = false;
-  group.add(shedInst);
-
   // ============================================================================
   // STREAMING AROUND THE PLAYER / CAMERA
   // ============================================================================
@@ -660,7 +652,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     let hvacCount = 0;
     fireEscapeSystem.begin(focusX, focusZ);
     let awningBlocks = 0;
-    let shedCount = 0;
     storefrontDetails.begin();
 
     for (const blk of nearbyBlocks) {
@@ -714,16 +705,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       for (let i = 0; i < blk.awnings.length; i++) {
         if (!storefrontDetails.add(blk.awnings[i], collectNearLights)) break;
       }
-
-      // 6. Sidewalk construction sheds
-      for (let i = 0; i < blk.scaffoldSheds.length && shedCount < MAX_SHEDS; i++) {
-        const s = blk.scaffoldSheds[i];
-        dummy.rotation.set(0, s.ry || 0, 0);
-        dummy.position.set(s.x, s.y + 3.6, s.z);
-        dummy.scale.set(s.w, 0.85, s.d);
-        dummy.updateMatrix();
-        shedInst.setMatrixAt(shedCount++, dummy.matrix);
-      }
     }
     dummy.rotation.set(0, 0, 0);
 
@@ -743,9 +724,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     fireEscapeSystem.end();
 
     storefrontDetails.end();
-
-    shedInst.count = shedCount;
-    flagRange(shedInst.instanceMatrix, shedCount);
   }
 
   // Initial Quadtree stream centered at Midtown 5th Ave & 42nd St

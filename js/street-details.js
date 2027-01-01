@@ -18,8 +18,10 @@ import { cityUniforms, createSteamMaterial, createTreeGrateMaterial } from './ts
 import { createTreeField } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeStreetTrees } from './tree-placements.js';
-import { createSubwayEntranceParts, createFoodCartParts } from './street-props.js';
+import { createSubwayEntranceParts } from './street-props.js';
 import { createSubwayEntrances } from './subway-entrances.js';
+import { placeSidewalkObjects } from './sidewalk-sites.js';
+import { SidewalkObjects } from './sidewalk-objects.js';
 import { pavedPlazaRects, parkTreeSites, parkLampSites } from './city-grid.js';
 import { pointInPolygon, polygonBounds, distToSegment } from './polygon.js';
 import { hashPos } from './random.js';
@@ -104,7 +106,8 @@ function createWalkSignalMaterial(clock) {
   return mat;
 }
 
-function buildStreetDetails(scene, renderer, colliders = []) {
+/** `buildings`: the blocks' awnings & sheds (buildings.js). `taken`: what else stands on the ground */
+function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], taken = [] } = {}) {
   const group = new THREE.Group();
   group.name = 'ManhattanStreetDetails';
 
@@ -697,65 +700,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   // =========================================================================
-  // 5. NYC HOT DOG / HALAL FOOD CARTS
-  // =========================================================================
-  // Keep the whole prop on the sidewalk, outside building lots.
-  const findPropSite = (x, z, width, depth) => {
-    const hw = width * 0.5 + 0.15;
-    const hd = depth * 0.5 + 0.15;
-    const fits = (px, pz) => {
-      const block = blockAt(px, pz);
-      if (!block || block.median) return false;
-      for (const dx of [-hw, 0, hw]) {
-        for (const dz of [-hd, 0, hd]) {
-          if (blockAt(px + dx, pz + dz) !== block) return false;
-        }
-      }
-      return !block.rects.some(([x0, x1, z0, z1]) =>
-        px + hw > x0 && px - hw < x1 && pz + hd > z0 && pz - hd < z1)
-        && !subwayColliders.some((b) => px + hw > b.minX && px - hw < b.maxX && pz + hd > b.minZ && pz - hd < b.maxZ);
-    };
-    if (fits(x, z)) return { x, z };
-    for (let r = 2; r <= 40; r += 2) {
-      for (let k = 0; k < 16; k++) {
-        const angle = k / 16 * Math.PI * 2;
-        const px = x + Math.cos(angle) * r;
-        const pz = z + Math.sin(angle) * r;
-        if (fits(px, pz)) return { x: px, z: pz };
-      }
-    }
-    return null;
-  };
-
-  const cartLocations = [
-    [-17, 152],   // Empire State corner
-    [-17, 25],    // NYPL / Bryant Park
-    [-127, 25],   // 6th Ave & 42nd
-    [-202, -28],  // Times Square
-    [-202, -108], // Duffy Square
-    [127, -25],   // Grand Central
-    [237, -25],   // Chrysler Building corner
-    [-17, -148],  // Rockefeller Center
-    [127, -205],  // Seagram Plaza corner
-    [-17, 325]    // Flatiron Plaza
-  ];
-
-  const cartMatrices = [];
-  for (const [ox, oz] of cartLocations) {
-    const raw = fromOldFrame(ox, oz);
-    const site = findPropSite(raw.x, raw.z, 3.5, 3.5);
-    if (!site) continue;
-    const { x, z } = site;
-    cartMatrices.push(new THREE.Matrix4().makeTranslation(x, 0, z));
-    addFootprint(x, z, 1.5, 2.2);
-    streetPointSites.push({ x, y: 2.15, z, color: 0xffdf9e, intensity: 28, dist: 9.5 });
-  }
-  for (const part of createFoodCartParts()) {
-    addMatrixArrayInstanced(part.geometry, part.material, cartMatrices, part.castShadow);
-  }
-
-  // =========================================================================
-  // 6. FIRE HYDRANTS & USPS BLUE MAILBOXES ALONG CURBS (INSTANCED)
+  // 5. FIRE HYDRANTS ALONG CURBS (INSTANCED)
   // =========================================================================
   const hydrantPositions = [];
   const mailboxPositions = [];
@@ -793,21 +738,10 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   hydrantInst.instanceMatrix.needsUpdate = true;
   group.add(hydrantInst);
 
-  const uspsMat = new THREE.MeshStandardNodeMaterial({ color: 0x183c7a, roughness: 0.45, metalness: 0.35 });
-  const mailboxInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.65, 1.25, 0.65), uspsMat, mailboxPositions.length);
-  mailboxPositions.forEach(([mx, mz], i) => {
-    dummy.position.set(mx, 0.84, mz);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    mailboxInst.setMatrixAt(i, dummy.matrix);
-  });
-  mailboxInst.instanceMatrix.needsUpdate = true;
   for (const [x, z] of hydrantPositions) addFootprint(x, z, 0.4, 0.4, true);
-  for (const [x, z] of mailboxPositions) addFootprint(x, z, 0.65, 0.65, true);
-  group.add(mailboxInst);
 
   // =========================================================================
-  // 7. LUSH TREES: PARKS & PLAZAS, CENTRAL PARK WOODLANDS, AVENUE & CROSS-STREET TREES
+  // 6. LUSH TREES: PARKS & PLAZAS, CENTRAL PARK WOODLANDS, AVENUE & CROSS-STREET TREES
   //    London planes, honey locusts & American elms (one unified trunk + crown instanced mesh per species & band)
   // =========================================================================
   const treePositions = []; // { x, y, z, scale, species (0 plane, 1 honey locust, 2 elm / oak) }
@@ -904,6 +838,27 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   group.add(pitCurbInst, pitSoilInst, pitGrateInst);
 
   // =========================================================================
+  // 7. WHAT STANDS ON THE SIDEWALKS: trash, news boxes, mailboxes, bicycles, food carts, cafés, sheds...
+  // =========================================================================
+  const placed = placeSidewalkObjects({
+    blocks: BLOCKS, blockAt, details: buildings, mailboxes: mailboxPositions, plazas: plazaRects,
+    standing: [...colliders, ...taken, ...footprints],
+    keepFree: [{ x: -11.6, z: streetZ(37) + 12, r: 2.5 }] // (where the player starts on foot)
+  });
+  const sidewalkObjects = new SidewalkObjects(placed.sites);
+  scene.add(sidewalkObjects.group);
+  for (const f of placed.footprints) footprints.push(f);
+  for (const { kind, x, z, yaw, n, d, sz } of placed.sites) {
+    const sn = Math.sin(yaw), cs = Math.cos(yaw);
+    if (kind === 'shed') { // lamps under its deck, in every other bay
+      for (let i = 0; i < n; i += 2) {
+        const u = ((i + 0.5) / n - 0.5) * d;
+        streetPointSites.push({ x: x + u * cs + 1.65 * sz * sn, y: 2.75, z: z - u * sn + 1.65 * sz * cs, color: 0xfff0d2, intensity: 9, dist: 8 });
+      }
+    } else if (kind === 'cart' || kind === 'kitchen') streetPointSites.push({ x: x + sn * 0.3, y: 2.15, z: z + cs * 0.3, color: 0xffdf9e, intensity: 20, dist: 9 });
+  }
+
+  // =========================================================================
   // 8. CLUSTERED STREETLIGHTS & STREET FURNITURE LIGHT POOLS
   // =========================================================================
   for (const s of parkLampSites || []) {
@@ -986,6 +941,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   function update(camera) {
     if (!camera) return;
     treeField.update(camera.position);
+    sidewalkObjects.update(camera.position);
     const glow = cityUniforms.uInteriorGlow.value;
     // Increase streetlight intensity toward dusk.
     const lampScale = Math.min(1.25, Math.max(0.0, (glow - 0.36) * 1.15));
@@ -1043,7 +999,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   scene.add(group);
-  return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, update };
+  return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, sidewalkObjects, colliders: placed.colliders, update };
 }
 
 export { buildStreetDetails };
