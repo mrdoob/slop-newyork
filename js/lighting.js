@@ -23,7 +23,7 @@ import {
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { CitySunLightNode, updateDistantShadows } from './city-light.js';
-import { createClouds } from './clouds.js';
+import { createClouds, LOWEST } from './clouds.js';
 import { cityUniforms } from './tsl-materials.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
@@ -69,7 +69,7 @@ const TIME_PRESETS = {
     roadWetness: 0.28,
     envIntensity: 0.54,
     mieCoefficient: 0.03, // the evening haze
-    cloudCoverage: 0.36,
+    cloudCoverage: 0.3, // fair-weather clouds grow with the heat of the day and thin out towards the evening
     skyExposure: 0.25,
     nightFactor: 0.0,
     glowZenith: 0x46588c, // the low sun's multiply scattered blue, without which the sky away from it turns teal
@@ -116,7 +116,7 @@ const TIME_PRESETS = {
     roadWetness: 0.55,
     envIntensity: 0.5,
     mieCoefficient: 0.02, // a narrower glow over the set sun
-    cloudCoverage: 0.40,
+    cloudCoverage: 0.26,
     skyExposure: 6.0,
     nightFactor: 0.0,
     glowZenith: 0x22386e, // the twilight blue
@@ -140,7 +140,7 @@ const TIME_PRESETS = {
     roadWetness: 0.62,
     envIntensity: 0.30,
     mieCoefficient: 0.025,
-    cloudCoverage: 0.32,
+    cloudCoverage: 0.12,
     skyExposure: 0.022,
     nightFactor: 1.0, // no sunlit sky at all, only the city's glow
     glowZenith: 0x15171d,
@@ -264,7 +264,7 @@ class LightingSystem {
         color.assign(mix(color, this.uStreakColor, streaks));
         const cloud = this.clouds.at(direction).toConst();
         const light = this.uCloudSun.mul(cloud.r).add(this.uCloudSky.mul(cloud.g)).add(this.uCloudGround.mul(cloud.b));
-        const near = exp(up.add(0.02).reciprocal().mul(this.uCloudHaze).negate()).mul(smoothstep(0.022, 0.06, up)).toConst();
+        const near = exp(up.add(0.02).reciprocal().mul(this.uCloudHaze).negate()).mul(smoothstep(LOWEST, 0.06, up)).toConst();
         color.assign(mix(color, color.mul(cloud.a).add(light), near));
       });
       return vec4(color, float(1.0));

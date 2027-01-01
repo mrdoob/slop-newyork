@@ -37,16 +37,17 @@ test('the sky is drawn a few rows a frame, faster after a new time of day, and a
   clouds.setSky(0.4, noon);
   clouds.redraw();
   const whole = computed.at(-1);
-  assert.equal(frames(200), 0, 'nothing to catch up with');
-  assert.equal(computed.length, 200);
-  assert.ok(computed.every((count) => count === whole / 64), 'the same work in every frame');
+  assert.equal(frames(1200), 0, 'nothing to catch up with');
+  assert.equal(computed.length, 1200);
+  assert.ok(computed.every((count) => count === whole / 512), 'the same work in every frame');
 
   clouds.setSky(0.4, noon);
-  assert.equal(frames(200), 0, 'the same sky again changes nothing');
+  assert.equal(frames(1200), 0, 'the same sky again changes nothing');
   clouds.setSky(0.4, evening);
-  assert.equal(frames(200), 1, 'says once that the new light has arrived');
-  assert.ok(computed.includes(whole / 8));
-  assert.equal(computed.at(-1), whole / 64);
+  assert.equal(frames(20), 1, 'says once that the new light has arrived, soon even with a slow picture under way');
+  assert.equal(computed.filter((count) => count === whole / 8).length, 16);
+  assert.equal(computed.at(-1), whole / 512);
+  assert.equal(frames(1200), 0);
 
   frames(1, 5000);
   assert.deepEqual(computed, [whole]);
