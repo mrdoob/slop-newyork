@@ -5,8 +5,12 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const polygon = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+const massing = loadModule(readFileSync(join(__dirname, '../js/building-massing.js'), 'utf8'), {
+  imports: { './building-collision.js': collision, './polygon.js': polygon }
+});
 const { addBuildingDetails, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+  imports: { './building-collision.js': collision, './building-massing.js': massing }
 });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
@@ -135,7 +139,7 @@ test('seeded decoration is deterministic, bounded and leaves surveyed geometry u
   assert.equal(JSON.stringify(b), original);
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729);
-    assert.ok(d.waterTowers.length <= 1 && d.hvacUnits.length <= 1);
+    assert.ok(d.waterTowers.length <= 1 && d.hvacUnits.length <= 5);
     assert.ok(d.awnings.length + d.scaffoldSheds.length <= 4);
     assert.ok(d.scaffoldSheds.length <= 1);
     for (const item of Object.values(d).flat()) assert.ok(Number.isFinite(item.x + item.y + item.z + item.ry));

@@ -38,12 +38,16 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const polygon = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+const massing = loadModule(readFileSync(join(__dirname, '../js/building-massing.js'), 'utf8'), {
+  imports: { './building-collision.js': collision, './polygon.js': polygon }
+});
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+  imports: { './building-collision.js': collision, './building-massing.js': massing }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
-  imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
-    './building-collision.js': collision, './building-details.js': details }
+  imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3, screen: 4 } },
+    './building-collision.js': collision, './building-massing.js': massing, './building-details.js': details }
 });
 const p = (x, z) => ({ x, z });
 const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
@@ -257,4 +261,21 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
   }
   assert.ok(checked > 20, 'exercise actual awnings');
+});
+
+test('a roof sinks behind its parapet, whose inner walls face the roof', () => {
+  const b = record(square(), { parapet: massing.parapetOf({ outer: square(), holes: [] }) });
+  const { attributes } = build([b]).children[0].geometry;
+  const at = (i) => attributes.position.array.slice(i * 3, i * 3 + 3), normal = (i) => attributes.normal.array.slice(i * 3, i * 3 + 3);
+  for (let i = 16; i < 32; i++) {
+    const [x, , z] = at(i), [nx, , nz] = normal(i);
+    assert.ok(nx * (5 - x) + nz * (5 - z) > 0);
+    close(Math.max(Math.abs(x - 5), Math.abs(z - 5)), 4.55);
+    assert.equal(attributes.facadeWall.array[i * 3 + 2], 3);
+  }
+  const roof = Array.from({ length: 4 }, (_, k) => attributes.position.array.length / 3 - 4 + k);
+  for (const i of roof) {
+    close(at(i)[1], 60.22 - massing.PARAPET);
+    assert.equal(attributes.facadeWall.array[i * 3 + 2], 1, 'roofing, unlike the coping of the rim');
+  }
 });

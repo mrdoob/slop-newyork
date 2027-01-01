@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { WALL_KINDS } from './tsl-materials.js';
 import { polygonContains } from './building-collision.js';
 import { shopsAlong, shopAt } from './building-details.js';
+import { PARAPET } from './building-massing.js';
 
 function partyWallHeight(record, a, b, neighbours) {
   const dx = b.x - a.x, dz = b.y - a.y, length = Math.hypot(dx, dz);
@@ -30,12 +31,38 @@ function slopeFrame(slope, points) {
   return { normal: [-gx / l, 1 / l, -gz / l], width, along: (p) => ((p.x * gz - p.y * gx) / fall - from) / width };
 }
 
+/** The inner side of a parapet, `inner` [{ x, z }], and the rim between it & the walls `outer` (Vector2s), both solid */
+function addParapet(cell, outer, inner, { top, height, seed }) {
+  const ring = inner.map((p) => new THREE.Vector2(p.x, p.z));
+  // The same way round as the walls, whose quads face away from the building: taken backwards these face into it
+  if (THREE.ShapeUtils.isClockWise(ring) !== THREE.ShapeUtils.isClockWise(outer)) ring.reverse();
+  const vertex = (x, y, z, normal, width, along) => {
+    cell.positions.push(x, y, z);
+    cell.normals.push(...normal);
+    cell.boxes.push(width, height, 0, seed);
+    cell.walls.push(along, top - y, WALL_KINDS.lotLine);
+  };
+  ring.forEach((b, i) => {
+    const a = ring[(i + 1) % ring.length], dx = b.x - a.x, dz = b.y - a.y, width = Math.hypot(dx, dz);
+    const normal = [-dz / width, 0, dx / width], o = cell.positions.length / 3;
+    for (const y of [top - PARAPET, top]) {
+      vertex(a.x, y, a.y, normal, width, 0);
+      vertex(b.x, y, b.y, normal, width, 1);
+    }
+    cell.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+  });
+  const o = cell.positions.length / 3;
+  for (const p of [...outer, ...ring]) vertex(p.x, top, p.y, [0, 1, 0], 1, 0);
+  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(outer, [ring])) cell.indices.push(o + a, o + c, o + b);
+}
+
 // One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours, groundFloor }) and
 // 1 km cell. Explicit wall coordinates keep window bays metre-sized on any angle. With a `storefrontMaterial`, the
 // ground floor of every shop wall (up to its bucket's `groundFloor` height) goes into one storefront mesh per cell
 // instead, a quad per shop, so the facade shaders never run the shop fronts. Records list their `awnings`
 // (building-details.js): the shops under them leave their names to the awnings. The slabs of a tower (towers.js) start `from`
-// a height & have a `seed` in common; the roof of one may slope, `slope` giving its height over the foot at a point.
+// a height & have a `seed` in common; the roof of one may slope, `slope` giving its height over the foot at a point. A `parapet`
+// (building-massing.js) is the ring inside the walls that the roof sinks behind, and `walls` the WALL_KINDS of all the walls.
 function createBuildingFootprints(buckets, storefrontMaterial = null) {
   const group = new THREE.Group();
   group.name = 'SurveyedBuildings';
@@ -89,8 +116,8 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             const nx = -dz / width, nz = dx / width;
             const offset = cell.positions.length / 3;
             const adjacentHeight = !i && neighbours.length ? partyWallHeight(record, a, b, neighbours) : 0;
-            const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine
-              : record.storefronts ? WALL_KINDS.shop : WALL_KINDS.front;
+            const kind = record.walls ?? (i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine
+              : record.storefronts ? WALL_KINDS.shop : WALL_KINDS.front);
             const exposedHeight = adjacentHeight ? Math.max(0, top - adjacentHeight) : height;
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
@@ -102,7 +129,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             for (let k = 0; k < 4; k++) {
               cell.normals.push(nx, 0, nz);
               // Footprint walls use the box's unused depth for the exposed height above adjoining roofs.
-              cell.boxes.push(width, height, exposedHeight, seed);
+              cell.boxes.push(width, height, record.walls === undefined ? exposedHeight : 0, seed); // (none for a painted sign)
               cell.walls.push(reverse ? 1 - k % 2 : k % 2, k < 2 ? top - bottom : top - (k === 2 ? topA : topB), kind);
             }
             cell.indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
@@ -128,11 +155,14 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             }
           }
         });
-        const triangles = THREE.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
-        const points = rings.flat(), offset = cell.positions.length / 3;
+        if (record.parapet) addParapet(cell, rings[0], record.parapet, { top, height, seed });
+        const roofRings = record.parapet ? [record.parapet.map(p => new THREE.Vector2(p.x, p.z))] : rings;
+        const roof = record.parapet ? top - PARAPET : top;
+        const triangles = THREE.ShapeUtils.triangulateShape(roofRings[0], roofRings.slice(1));
+        const points = roofRings.flat(), offset = cell.positions.length / 3;
         const slope = record.slope && slopeFrame(record.slope, points);
         for (const p of points) {
-          const y = slope ? foot + record.slope(p.x, p.y) : top;
+          const y = slope ? foot + record.slope(p.x, p.y) : roof;
           cell.positions.push(p.x, y, p.y);
           cell.normals.push(...(slope ? slope.normal : [0, 1, 0]));
           cell.boxes.push(slope ? slope.width : 1, height, height, seed);
