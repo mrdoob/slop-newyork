@@ -95,7 +95,7 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
       sum.addAssign(density.mul(length).mul(lit).mul(exp(thickness.negate())));
       start.assign(end);
     });
-    result.addAssign(lighting.uHazeSunColor.mul(sum).mul(phase));
+    result.addAssign(lighting.uHazeSunColor.mul(sum).mul(phase).mul(lighting.clouds.sunlightAt(eye)));
 
     const lamps = vec3(0).toVar();
     Loop({ start: int(0), end: lampCount, type: 'int' }, ({ i }) => {

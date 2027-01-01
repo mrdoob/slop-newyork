@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn,
+  If,
   float,
   vec3,
   vec4,
@@ -16,11 +17,13 @@ import {
   exp,
   abs,
   select,
+  smoothstep,
   renderGroup
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { CitySunLightNode, updateDistantShadows } from './city-light.js';
+import { createClouds } from './clouds.js';
 import { cityUniforms } from './tsl-materials.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
@@ -67,7 +70,6 @@ const TIME_PRESETS = {
     envIntensity: 0.54,
     mieCoefficient: 0.03, // the evening haze
     cloudCoverage: 0.36,
-    cloudDensity: 0.38,
     skyExposure: 0.25,
     nightFactor: 0.0,
     glowZenith: 0x46588c, // the low sun's multiply scattered blue, without which the sky away from it turns teal
@@ -91,7 +93,6 @@ const TIME_PRESETS = {
     envIntensity: 0.58,
     mieCoefficient: 0.02, // the clearest air of the day
     cloudCoverage: 0.32,
-    cloudDensity: 0.35,
     skyExposure: 0.07,
     nightFactor: 0.0,
     glowZenith: 0x000000,
@@ -116,7 +117,6 @@ const TIME_PRESETS = {
     envIntensity: 0.5,
     mieCoefficient: 0.02, // a narrower glow over the set sun
     cloudCoverage: 0.40,
-    cloudDensity: 0.42,
     skyExposure: 6.0,
     nightFactor: 0.0,
     glowZenith: 0x22386e, // the twilight blue
@@ -140,8 +140,7 @@ const TIME_PRESETS = {
     roadWetness: 0.62,
     envIntensity: 0.30,
     mieCoefficient: 0.025,
-    cloudCoverage: 0.22,
-    cloudDensity: 0.25,
+    cloudCoverage: 0.32,
     skyExposure: 0.022,
     nightFactor: 1.0, // no sunlit sky at all, only the city's glow
     glowZenith: 0x15171d,
@@ -152,7 +151,9 @@ const TIME_PRESETS = {
 // A preset in a form that blends into another: its colours (linear), directions and amounts
 const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'fogColor', 'glowZenith', 'glowHorizon'];
 const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'haze', 'interiorGlow', 'roadWetness', 'envIntensity',
-  'mieCoefficient', 'cloudCoverage', 'cloudDensity', 'nightFactor'];
+  'mieCoefficient', 'cloudCoverage', 'nightFactor'];
+
+const _glow = new THREE.Color();
 
 function lightingState() {
   const s = { lightDir: new THREE.Vector3(), sunDir: new THREE.Vector3(), moon: false, lightIntensity: 0, skyExposure: 1 };
@@ -219,7 +220,7 @@ class LightingSystem {
     // which would otherwise clear Cascade 0 when rendering Cascade 1 in SunShadowNode!
     this.scene.background = null;
 
-    // Physical Preetham SkyMesh + Beer-Powder Clouds (from three/addons/objects/SkyMesh.js). Its unit box must contain
+    // Physical Preetham SkyMesh (from three/addons/objects/SkyMesh.js). Its unit box must contain
     // the camera wherever it flies over the 1:1 harbour (Manhattan alone is 13.6 km long; it renders at the far plane
     // whatever its size)
     this.sky = new SkyMesh();
@@ -227,11 +228,8 @@ class LightingSystem {
     this.sky.rayleigh.value = RAYLEIGH;
     this.sky.mieCoefficient.value = TIME_PRESETS.golden.mieCoefficient;
     this.sky.mieDirectionalG.value = MIE_DIRECTIONAL_G;
-    this.sky.cloudScale.value = 0.00018;
-    this.sky.cloudSpeed.value = 0.000015;
-    this.sky.cloudCoverage.value = 0.36;
-    this.sky.cloudDensity.value = 0.38;
-    this.sky.cloudElevation.value = 0.52;
+    this.sky.cloudCoverage.value = 0; // those of clouds.js go over it instead
+    this.clouds = createClouds(renderer);
 
     // Calibrate SkyMesh raw radiance (EE=1000 * 0.04) into standard exposure=1.0 HDR range
     this.uSkyExposure = uniform(0.148);
@@ -245,14 +243,31 @@ class LightingSystem {
     // (a dull warm glow along the horizon, darker overhead)
     this.uGlowZenith = uniform(new THREE.Color(0x000000));
     this.uGlowHorizon = uniform(new THREE.Color(0x000000));
+    // The light on the clouds: the sun or the moon, the sky, and what comes up from the city
+    this.uCloudSun = uniform(new THREE.Color(0x000000));
+    this.uCloudSky = uniform(new THREE.Color(0x000000));
+    this.uCloudGround = uniform(new THREE.Color(0x000000));
+    this.uStreakColor = uniform(new THREE.Color(0x000000));
+    this.uCloudHaze = uniform(0.05);
     const rawSkyNode = this.sky.material.colorNode;
     this.sky.material.colorNode = Fn(() => {
       const raw = rawSkyNode;
       const dayCol = raw.rgb.mul(this.uSkyExposure);
-      const down = float(1.0).sub(max(normalize(positionWorld.sub(cameraPosition)).y, 0.0));
+      const direction = normalize(positionWorld.sub(cameraPosition)).toConst();
+      const up = max(direction.y, 0.0).toConst();
+      const down = float(1.0).sub(up);
       const glow = mix(this.uGlowZenith, this.uGlowHorizon, down.mul(down).mul(down).mul(down));
-      const finalSky = dayCol.mul(float(1.0).sub(this.uNightFactor)).add(glow);
-      return vec4(finalSky, float(1.0));
+      const color = dayCol.mul(float(1.0).sub(this.uNightFactor)).add(glow).toVar();
+      If(direction.y.greaterThan(0), () => {
+        // Far away, clouds fade into the haze of the sky in front of them
+        const streaks = this.clouds.streaksAt(direction).mul(exp(up.add(0.02).reciprocal().mul(-0.09))).mul(0.36);
+        color.assign(mix(color, this.uStreakColor, streaks));
+        const cloud = this.clouds.at(direction).toConst();
+        const light = this.uCloudSun.mul(cloud.r).add(this.uCloudSky.mul(cloud.g)).add(this.uCloudGround.mul(cloud.b));
+        const near = exp(up.add(0.02).reciprocal().mul(this.uCloudHaze).negate()).mul(smoothstep(0.022, 0.06, up)).toConst();
+        color.assign(mix(color, color.mul(cloud.a).add(light), near));
+      });
+      return vec4(color, float(1.0));
     })();
 
     this.scene.add(this.sky);
@@ -352,7 +367,9 @@ class LightingSystem {
     }
     this.activePresetId = p.id;
     this.transition = null;
-    this.applyState(presetState(p, this.state));
+    this.applyState(presetState(p, this.state), false);
+    this.clouds.redraw();
+    this.bakeEnvironmentMap();
   }
 
   // Change to a time of day over `seconds`, from whatever is shown (even partway through another change)
@@ -389,8 +406,6 @@ class LightingSystem {
 
     // Update physical Preetham SkyMesh uniforms
     this.sky.mieCoefficient.value = s.mieCoefficient;
-    this.sky.cloudCoverage.value = s.cloudCoverage;
-    this.sky.cloudDensity.value = s.cloudDensity;
     const skySun = this.sky.sunPosition.value.copy(s.sunDir);
     if (skySun.y < SKY_SUN_MIN_Y) {
       const k = Math.sqrt(1 - SKY_SUN_MIN_Y * SKY_SUN_MIN_Y) / Math.hypot(skySun.x, skySun.z);
@@ -400,6 +415,14 @@ class LightingSystem {
     this.uNightFactor.value = s.nightFactor;
     this.uGlowZenith.value.copy(s.glowZenith);
     this.uGlowHorizon.value.copy(s.glowHorizon);
+
+    this.clouds.setSky(s.cloudCoverage, s.lightDir);
+    this.uCloudHaze.value = s.haze * 30 + 0.03;
+    this.uCloudSun.value.copy(s.lightColor).multiplyScalar(s.lightIntensity);
+    this.uCloudSky.value.copy(s.hemiSky).multiplyScalar(s.hemiIntensity / Math.PI);
+    this.uCloudGround.value.copy(s.hemiGround).lerp(s.hemiSky, 0.4).multiplyScalar((s.hemiIntensity * 0.6 + s.lightIntensity * s.lightDir.y * 0.35) / Math.PI)
+      .add(_glow.copy(s.glowHorizon).multiplyScalar(s.nightFactor * 1.2));
+    this.uStreakColor.value.copy(s.lightColor).multiplyScalar(s.lightIntensity * 0.2).add(s.skyHorizon);
 
     // The faked reflections glint with the direct light, dimmed with it (none in the twilight)
     cityUniforms.uSunColor.value.copy(s.lightColor).multiplyScalar(Math.min(1, s.lightIntensity));
@@ -412,7 +435,8 @@ class LightingSystem {
     if (bake) this.bakeEnvironmentMap();
   }
 
-  update(focusPos) {
+  /** Every frame: `focusPos` is the camera's place, `seconds` since the last frame */
+  update(focusPos, seconds = 0) {
     if (this.transition) {
       // eased in and out. Baking the sky's environment map (the fog's colour too) takes a few ms of GPU time: during a
       // change it is baked 15 times a second, and on arrival
@@ -423,6 +447,9 @@ class LightingSystem {
       if (bake) this.transition.baked = now;
       if (t >= 1) this.transition = null;
     }
+
+    // The environment map takes its clouds once they are lit by the new time of day
+    if (focusPos && this.clouds.update(focusPos, seconds) && !this.transition) this.bakeEnvironmentMap();
 
     // SunLightShadow automatically fits & texel-snaps its 2 cascades to the view camera frustum
     // every frame inside SunShadowNode.renderShadow(), splitting [near, far] halfway between a uniform and a

@@ -28,18 +28,22 @@ const REFLECTED_SKY = 0.16;
 const levelAt = (y) => y.div(TOP).clamp(0, 1).sqrt().mul(LEVELS);
 
 /**
- * `map` and `shade`: the height map, and the texture of the heights up to which each of its cells is in the shade.
+ * `map` and `shade`: the height map, and the texture of the heights up to which each of its cells is in the shade. `clouds`:
+ * from createClouds().
  * Returns the share of the ambient light that arrives (`visibility`), the irradiance of the reflected sunlight (`bounce`) and
  * update(), which traces.
  */
-function createStreetLight(map, shade) {
+function createStreetLight(map, shade, clouds) {
   const heights = createHeightTexture(map);
   // Mean (w) and direction (xyz), of the sky in the lower half and of the reflected sunlight in the upper one
-  const volume = new THREE.Storage3DTexture(SIZE, LEVELS * 2, SIZE);
+  // The shade of the clouds is the layer on top (clouds.js)
+  const HEIGHT = LEVELS * 2 + 1;
+  const volume = new THREE.Storage3DTexture(SIZE, HEIGHT, SIZE);
   volume.type = THREE.HalfFloatType;
   volume.format = THREE.RGBAFormat;
   volume.wrapS = volume.wrapR = THREE.RepeatWrapping;
   volume.generateMipmaps = false;
+  clouds.setShadeTexture(volume, SIZE, LEVELS * 2, HEIGHT);
 
   const center = uniform(new THREE.Vector2()); // the camera's cell
   const slab = uniform(0);
@@ -119,7 +123,7 @@ function createStreetLight(map, shade) {
   const sampleVolume = (half) => {
     const at = positionWorld.add(normalWorld.mul(CELL * 0.6)).toConst();
     const level = levelAt(max(at.y, 0)).clamp(0.5, LEVELS - 0.5).add(half * LEVELS);
-    const uvw = vec3(at.x.div(CELL * SIZE), level.div(LEVELS * 2), at.z.div(CELL * SIZE));
+    const uvw = vec3(at.x.div(CELL * SIZE), level.div(HEIGHT), at.z.div(CELL * SIZE));
     return max(texture3D(volume, uvw).level(0).dot(vec4(normalWorld, 1)), 0);
   };
   const away = positionWorld.xz.sub(middle).abs();
@@ -131,7 +135,7 @@ function createStreetLight(map, shade) {
     const seen = sampleVolume(0).add(0.06).div(open.add(0.06)).clamp();
     return mix(canyonSkyAONode(), mix(float(REFLECTED_SKY), float(1), seen), inReach);
   })();
-  const bounce = Fn(() => sunlight.mul(vec3(...ALBEDO)).mul(sampleVolume(1)).mul(inReach))();
+  const bounce = Fn(() => sunlight.mul(clouds.sunlightAt(positionWorld)).mul(vec3(...ALBEDO)).mul(sampleVolume(1)).mul(inReach))();
 
   let pending = 0, next = 0, version = -1, traced = false;
   const cellNow = new THREE.Vector2(), sunNow = new THREE.Vector3();

@@ -79,8 +79,8 @@ async function initApp() {
   loading.mark('blocks');
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
   const heightMap = createHeightMap(allColliders);
-  const shade = setupDistantShadows(heightMap);
-  const streetLight = createStreetLight(heightMap, shade);
+  const shade = setupDistantShadows(heightMap, lightingSystem.clouds);
+  const streetLight = createStreetLight(heightMap, shade, lightingSystem.clouds);
   const screens = collectScreens(scene);
   const screenLight = createScreenLight(scene, heightMap, screens, CHANNEL_COUNT, channelLight);
   const billboards = createBillboardPlayer(screens);
@@ -230,7 +230,7 @@ async function initApp() {
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(camera);
     if (streetDetails.update) streetDetails.update(camera);
-    lightingSystem.update(cameraSystem.currentPos);
+    lightingSystem.update(cameraSystem.currentPos, dt);
     streetLight.update(renderer, cameraSystem.currentPos, lightingSystem.sunLight);
     if (billboards.update(renderer, camera, elapsed)) screenLight?.update(renderer);
     colorGrade.update(dt);

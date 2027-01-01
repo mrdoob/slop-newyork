@@ -14,6 +14,7 @@ class Color {
   setHex(hex) { this.r = ((hex >> 16) & 255) / 255; this.g = ((hex >> 8) & 255) / 255; this.b = (hex & 255) / 255; return this; }
   copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; }
   lerp(c, t) { this.r += (c.r - this.r) * t; this.g += (c.g - this.g) * t; this.b += (c.b - this.b) * t; return this; }
+  add(c) { this.r += c.r; this.g += c.g; this.b += c.b; return this; }
   multiplyScalar(s) { this.r *= s; this.g *= s; this.b *= s; return this; }
 }
 
@@ -670,7 +671,9 @@ function makeTSLNode() {
     negate: () => makeTSLNode(),
     greaterThan: () => makeTSLNode(),
     assign: () => makeTSLNode(),
-    toVar: () => makeTSLNode()
+    toVar: () => makeTSLNode(),
+    toConst: () => makeTSLNode(),
+    reciprocal: () => makeTSLNode()
   };
 }
 
@@ -700,11 +703,7 @@ function loadLighting(globals = {}) {
       this.rayleigh = u();
       this.mieCoefficient = u();
       this.mieDirectionalG = u();
-      this.cloudScale = u();
-      this.cloudSpeed = u();
       this.cloudCoverage = u();
-      this.cloudDensity = u();
-      this.cloudElevation = u();
       this.showSunDisc = u(1);
       this.sunPosition = u(new Vector3());
       this.material = { colorNode: makeTSLNode(), vertexNode: makeTSLNode() };
@@ -724,6 +723,8 @@ function loadLighting(globals = {}) {
 
   const tsl = {
     Fn: (fn) => () => fn(),
+    If: (condition, fn) => fn(),
+    smoothstep: () => makeTSLNode(),
     float: () => makeTSLNode(),
     vec3: () => makeTSLNode(),
     vec4: () => makeTSLNode(),
@@ -761,6 +762,7 @@ function loadLighting(globals = {}) {
       'three/addons/objects/SkyMesh.js': { SkyMesh },
       'three/addons/lights/SunLight.js': { SunLight },
       './city-light.js': { CitySunLightNode: class CitySunLightNode {}, updateDistantShadows() {} },
+      './clouds.js': { createClouds: () => ({ at: makeTSLNode, streaksAt: makeTSLNode, setSky() {}, redraw() {}, update: () => false }) },
       './tsl-materials.js': { cityUniforms }
     }
   });
