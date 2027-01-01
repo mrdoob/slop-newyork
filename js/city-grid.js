@@ -107,16 +107,47 @@ function createWorldXZShape(pts, holes = []) {
   return shape;
 }
 
-function createExtrudedPolygonMesh(pts, bottomY, height, material, receiveShadow = true, castShadow = false, holes = []) {
-  const shape = createWorldXZShape(pts, holes);
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: height,
-    bevelEnabled: false,
-    curveSegments: 1
+/**
+ * A polygon raised from bottomY by `height`, as ExtrudeGeometry makes it: the underside, the top, then the walls of each ring.
+ * There are thousands of these: written straight into place, they take less than half of its time.
+ */
+function createPrism(pts, bottomY, height, holes) {
+  const rings = [pts, ...holes].map((ring, i) => {
+    const flat = ring.map((p) => new THREE.Vector2(p.x, -p.z));
+    return THREE.ShapeUtils.isClockWise(flat) === (i === 0) ? flat : flat.reverse();
   });
-  geo.rotateX(-Math.PI / 2);
-  geo.translate(0, bottomY, 0);
-  const mesh = new THREE.Mesh(geo, material);
+  const faces = THREE.ShapeUtils.triangulateShape(rings[0], rings.slice(1)), points = rings.flat();
+  const count = faces.length * 6 + points.length * 6;
+  const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+  let n = 0;
+  const add = ({ x, y }, h, nx, ny, nz, u, v) => {
+    position[n * 3] = x;
+    position[n * 3 + 1] = bottomY + h;
+    position[n * 3 + 2] = -y;
+    normal[n * 3] = nx;
+    normal[n * 3 + 1] = ny;
+    normal[n * 3 + 2] = nz;
+    uv[n * 2] = u;
+    uv[n++ * 2 + 1] = v;
+  };
+  for (const [a, b, c] of faces) for (const i of [c, b, a]) add(points[i], 0, 0, -1, 0, points[i].x, points[i].y);
+  for (const face of faces) for (const i of face) add(points[i], height, 0, 1, 0, points[i].x, points[i].y);
+  for (const ring of rings) {
+    for (let i = ring.length - 1; i >= 0; i--) {
+      const a = ring[i], b = ring[(i || ring.length) - 1], dx = a.x - b.x, dy = a.y - b.y;
+      const length = Math.sqrt(dx * dx + dy * dy) || 1, along = Math.abs(dy) < Math.abs(dx) ? 'x' : 'y';
+      for (const [p, h] of [[a, 0], [b, 0], [a, height], [b, 0], [b, height], [a, height]]) add(p, h, -dy / length, 0, -dx / length, p[along], 1 - h);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return geometry;
+}
+
+function createExtrudedPolygonMesh(pts, bottomY, height, material, receiveShadow = true, castShadow = false, holes = []) {
+  const mesh = new THREE.Mesh(createPrism(pts, bottomY, height, holes), material);
   mesh.receiveShadow = receiveShadow;
   mesh.castShadow = castShadow;
   return mesh;
@@ -2420,17 +2451,13 @@ function buildManhattanWaterfrontEdge(group, { blockSidewalks, treeSites, lawnMa
   // Quad a-b-c-d (either winding) turned to face `hint`; uv.x runs u0..u1 along a->b, uv.y 0..1 from a-b to d-c
   function quad(A, a, b, c, d, hint, u0 = 0, u1 = 1) {
     _n.crossVectors(_e1.subVectors(b, a), _e2.subVectors(c, a)).normalize();
-    let pts = [[a, u0, 0], [b, u1, 0], [c, u1, 1], [d, u0, 1]];
-    if (_n.dot(hint) < 0) {
-      pts = [pts[0], pts[3], pts[2], pts[1]];
-      _n.negate();
-    }
-    for (const k of [0, 1, 2, 0, 2, 3]) {
-      const [p, u, v] = pts[k];
-      A.pos.push(p.x, p.y, p.z);
-      A.nor.push(_n.x, _n.y, _n.z);
-      A.uv.push(u, v);
-    }
+    const turned = _n.dot(hint) < 0;
+    if (turned) _n.negate();
+    const p = turned ? d : b, q = turned ? b : d;
+    A.pos.push(a.x, a.y, a.z, p.x, p.y, p.z, c.x, c.y, c.z, a.x, a.y, a.z, c.x, c.y, c.z, q.x, q.y, q.z);
+    for (let k = 0; k < 6; k++) A.nor.push(_n.x, _n.y, _n.z);
+    if (turned) A.uv.push(u0, 0, u0, 1, u1, 1, u0, 0, u1, 1, u1, 0);
+    else A.uv.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
   }
   // Runs of consecutive usable rows: fn(i, a, b, startsRun, endsRun) for every segment between rows i and i + 1
   function runs(pts, fn) {

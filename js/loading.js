@@ -1,13 +1,13 @@
 // The loading screen: a message, one progress bar for the whole start-up, and how long each stage took.
 
 // Each stage fills a share of it sized after its typical duration (the
-// "[init]" timings logged below, on an M1 MacBook Air, those of data, cityGrid, cityLight & compile estimated since; `data` is fetching the code and data before this runs, which
+// "[init]" timings logged below, on an M1 MacBook Air; `data` is fetching the code and data before this runs, which
 // the stylesheet animates). The fill glides through a stage as a compositor transition, so it keeps moving while the
 // stage's synchronous work blocks the main thread, at the pace the earlier stages ran at on this machine.
 const STAGE_MS = {
-  data: 1100, renderer: 50, lighting: 60, cityGrid: 850, boroughs: 560, landmarks: 200, blocks: 2100,
+  data: 1800, renderer: 50, lighting: 60, cityGrid: 1800, boroughs: 560, landmarks: 200, blocks: 2100,
   streetDetails: 2200, traffic: 860, roadPaint: 170, controllers: 50, culling: 730, ui: 50, postFX: 60,
-  compile: 3200, warmup: 1950, gpu: 300
+  compile: 3900, warmup: 1950, gpu: 300
 };
 const stageNames = Object.keys(STAGE_MS);
 const totalStageMs = stageNames.reduce((sum, name) => sum + STAGE_MS[name], 0);

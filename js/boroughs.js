@@ -96,9 +96,12 @@ function distToPolygonEdges(pts, x, z, maxReach = Infinity) {
     const b = pts[j];
     if (Math.min(a.x, b.x) - maxReach > x || Math.max(a.x, b.x) + maxReach < x) continue;
     if (Math.min(a.z, b.z) - maxReach > z || Math.max(a.z, b.z) + maxReach < z) continue;
-    best = Math.min(best, distToSegment(x, z, a.x, a.z, b.x, b.z));
+    const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2)) : 0;
+    const cx = a.x + dx * t - x, cz = a.z + dz * t - z, d2 = cx * cx + cz * cz;
+    if (d2 < best) best = d2;
   }
-  return best;
+  return Math.sqrt(best);
 }
 
 // Douglas-Peucker simplification of a closed ring (tolerance eps, m)
@@ -398,16 +401,18 @@ function rasterPolygon(pts, span) {
   const sz = LU.h / (LU.maxZ - LU.minZ);
   const j0 = Math.max(0, Math.floor((b.minZ - LU.minZ) * sz));
   const j1 = Math.min(LU.h - 1, Math.ceil((b.maxZ - LU.minZ) * sz));
-  const xs = [];
-  for (let j = j0; j <= j1; j++) {
-    const z = LU.minZ + (j + 0.5) / sz;
-    xs.length = 0;
-    for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) {
-      const a = pts[i];
-      const c = pts[k];
-      if ((a.z > z) !== (c.z > z)) xs.push(a.x + ((z - a.z) / (c.z - a.z)) * (c.x - a.x));
+  // Where each edge crosses the rows that it spans
+  const crossings = Array.from({ length: Math.max(0, j1 - j0 + 1) }, () => []);
+  for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) {
+    const a = pts[i], c = pts[k];
+    const last = Math.min(j1, Math.ceil((Math.max(a.z, c.z) - LU.minZ) * sz));
+    for (let j = Math.max(j0, Math.floor((Math.min(a.z, c.z) - LU.minZ) * sz) - 1); j <= last; j++) {
+      const z = LU.minZ + (j + 0.5) / sz;
+      if ((a.z > z) !== (c.z > z)) crossings[j - j0].push(a.x + ((z - a.z) / (c.z - a.z)) * (c.x - a.x));
     }
-    xs.sort((p, q) => p - q);
+  }
+  for (let j = j0; j <= j1; j++) {
+    const xs = crossings[j - j0].sort((p, q) => p - q);
     for (let s = 0; s + 1 < xs.length; s += 2) {
       const i0 = Math.max(0, Math.ceil((xs[s] - LU.minX) * sx - 0.5));
       const i1 = Math.min(LU.w - 1, Math.floor((xs[s + 1] - LU.minX) * sx - 0.5));

@@ -16,7 +16,7 @@ const TOOL = new URL('../tools/build-osm.mjs', import.meta.url);
 let copies = 0;
 async function loadModule(file, name) {
   const dir = path.dirname(file);
-  for (const f of ['city-data.js', 'workers.js', 'worker-tasks.js', 'unpack.js']) fs.copyFileSync(new URL(`../js/${f}`, import.meta.url), path.join(dir, f));
+  for (const f of ['city-data.js', 'unpack.js']) fs.copyFileSync(new URL(`../js/${f}`, import.meta.url), path.join(dir, f));
   fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }');
   return (await import(`${pathToFileURL(file)}?${copies++}`))[name];
 }

@@ -6,7 +6,6 @@ import {
 import { cityUniforms, withPreviousPosition } from './tsl-materials.js';
 import { castOnly } from './scene-culling.js';
 import { GLOW } from './modelling.js';
-import { run, CAR_JOBS } from './workers.js';
 import { carArrays, packParts, BODY_SPECS } from './car-models.js';
 import { SIZE, paintDecals } from './car-decals.js';
 
@@ -32,8 +31,24 @@ const pack = (parts) => geometryOf(packParts(parts));
 
 // Modelling them all takes a second or two: workers do it while the city is built. What they haven't made is made on the spot.
 const _made = new Map();
-const carsModelled = typeof Worker === 'undefined' || typeof document === 'undefined' ? Promise.resolve() : Promise.all(CAR_JOBS.map((kinds) => run('cars', kinds)
-  .then((made) => { for (const [key, arrays] of made) _made.set(key, arrays); }, (error) => console.warn('[cars]', error))));
+function modelCars() {
+  if (typeof Worker === 'undefined' || typeof document === 'undefined') return Promise.resolve();
+  const jobs = [['bus'], ['taxi'], ['suv', 'police'], ['pickup'], ['sedan'], ['minivan'], ['van']];
+  const count = Math.min(3, Math.max(1, (navigator.hardwareConcurrency ?? 4) - 1));
+  return Promise.all(Array.from({ length: count }, () => new Promise((done) => {
+    const worker = new Worker(new URL('./car-worker.js', import.meta.url), { type: 'module' });
+    const next = () => {
+      const job = jobs.shift();
+      if (job) return worker.postMessage(job);
+      worker.terminate();
+      done();
+    };
+    worker.onmessage = ({ data }) => { for (const [key, arrays] of data) _made.set(key, arrays); next(); };
+    worker.onerror = () => { worker.terminate(); done(); };
+    next();
+  })));
+}
+const carsModelled = modelCars();
 
 const build = (...what) => {
   const key = what.join(), arrays = _made.has(key) ? _made.get(key) : carArrays(...what); // (null: no glass)

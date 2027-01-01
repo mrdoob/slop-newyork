@@ -11,8 +11,7 @@ const { createHeightMap, sweepShade } = loadModule(readFileSync(join(__dirname, 
     'three/webgpu': { Light: class {}, AnalyticLightNode: class {}, Vector3: class {}, DataUtils: { toHalfFloat: (v) => v } },
     'three/tsl': tsl,
     'three/addons/lights/SunLightNode.js': { SunLightNode: class {} },
-    './soft-shadows.js': {},
-    './workers.js': {}
+    './soft-shadows.js': {}
   }
 });
 

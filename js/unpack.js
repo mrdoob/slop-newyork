@@ -571,3 +571,16 @@ export function unpack(bytes) {
   if (bytes.length < 9 || new DataView(bytes.buffer, bytes.byteOffset).getUint32(0) !== checksum(bytes)) throw new Error('Damaged data.');
   return [readJSON, buildings, trees, park][bytes[4]](new Reader(bytes.subarray(5)));
 }
+
+// js/city-data.js runs this file in workers. Text is the fastest way out of one: copying many small arrays takes longer.
+if (typeof WorkerGlobalScope !== 'undefined') {
+  globalThis.onmessage = ({ data }) => {
+    let message;
+    try {
+      message = { text: JSON.stringify(unpack(data)) };
+    } catch (error) {
+      message = { error: error.message };
+    }
+    postMessage(message);
+  };
+}

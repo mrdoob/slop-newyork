@@ -29,17 +29,15 @@ const encode = (d) => Math.max(0, Math.min(255, Math.round((d / RANGE * 0.5 + 0.
 // A window of the textures onto the world: texel (i, j) lies at (x, z) + (i + 0.5, j + 0.5) * TEXEL
 const park = { x: x0, z: z0, i0: 0, i1: parkWidth, j0: 0, j1: height, di: 0, dj: 0 };
 
-function raise(cover, view, i, j, d) {
-  const [layer, channel] = COVERS[cover];
-  const o = ((j + view.dj) * width + i + view.di) * 4 + channel;
-  const v = encode(d);
-  if (v > layers[layer][o]) layers[layer][o] = v;
+function raise(data, channel, view, i, j, d) {
+  const o = ((j + view.dj) * width + i + view.di) * 4 + channel, v = encode(d);
+  if (v > data[o]) data[o] = v;
 }
 const range = (min, max, origin, lo, hi) => [Math.max(lo, Math.floor((min - origin) / TEXEL - 0.5)), Math.min(hi - 1, Math.ceil((max - origin) / TEXEL - 0.5))];
 
 /** A line w metres wide */
 function stroke(cover, pts, w, view = park) {
-  const reach = w / 2 + RANGE;
+  const reach = w / 2 + RANGE, [layer, channel] = COVERS[cover], data = layers[layer];
   for (let k = 1; k < pts.length; k++) {
     const a = pts[k - 1], b = pts[k], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1;
     const [i0, i1] = range(Math.min(a.x, b.x) - reach, Math.max(a.x, b.x) + reach, view.x, view.i0, view.i1);
@@ -49,8 +47,8 @@ function stroke(cover, pts, w, view = park) {
       for (let i = i0; i <= i1; i++) {
         const x = view.x + (i + 0.5) * TEXEL - a.x;
         const t = Math.max(0, Math.min(1, (x * dx + z * dz) / l2));
-        const d = w / 2 - Math.hypot(x - dx * t, z - dz * t);
-        if (d > -RANGE) raise(cover, view, i, j, d);
+        const ex = x - dx * t, ez = z - dz * t, d2 = ex * ex + ez * ez;
+        if (d2 < reach * reach) raise(data, channel, view, i, j, w / 2 - Math.sqrt(d2));
       }
     }
   }
@@ -64,7 +62,8 @@ function fill(cover, pts) {
   const [j0, j1] = range(b.minZ - RANGE, b.maxZ + RANGE, park.z, park.j0, park.j1);
   const w = i1 - i0 + 1, h = j1 - j0 + 1;
   if (w <= 0 || h <= 0) return;
-  const distance = new Float32Array(w * h).fill(RANGE);
+  const [layer, channel] = COVERS[cover], data = layers[layer];
+  const distance = new Float32Array(w * h).fill(RANGE * RANGE); // squared
   for (let k = 0, m = pts.length - 1; k < pts.length; m = k++) {
     const p = pts[m], q = pts[k], dx = q.x - p.x, dz = q.z - p.z, l2 = dx * dx + dz * dz || 1;
     const [a0, a1] = range(Math.min(p.x, q.x) - RANGE, Math.max(p.x, q.x) + RANGE, park.x, i0, i1 + 1);
@@ -74,7 +73,7 @@ function fill(cover, pts) {
       for (let i = a0; i <= a1; i++) {
         const x = park.x + (i + 0.5) * TEXEL - p.x;
         const t = Math.max(0, Math.min(1, (x * dx + z * dz) / l2));
-        const d = Math.hypot(x - dx * t, z - dz * t), o = (j - j0) * w + i - i0;
+        const ex = x - dx * t, ez = z - dz * t, d = ex * ex + ez * ez, o = (j - j0) * w + i - i0;
         if (d < distance[o]) distance[o] = d;
       }
     }
@@ -90,9 +89,9 @@ function fill(cover, pts) {
     for (let i = i0, c = 0; i <= i1; i++) {
       const x = park.x + (i + 0.5) * TEXEL;
       while (c < cuts.length && cuts[c] < x) c++;
-      const d = distance[(j - j0) * w + i - i0];
-      const signed = c % 2 ? d : -d;
-      if (signed > -RANGE) raise(cover, park, i, j, signed);
+      const d2 = distance[(j - j0) * w + i - i0];
+      if (c % 2) raise(data, channel, park, i, j, Math.sqrt(d2));
+      else if (d2 < RANGE * RANGE) raise(data, channel, park, i, j, -Math.sqrt(d2));
     }
   }
 }

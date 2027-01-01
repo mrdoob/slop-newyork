@@ -23,8 +23,6 @@ import { createLoadingScreen } from './loading.js';
 import { createRendering } from './rendering.js';
 import { createInterface } from './interface.js';
 import { peoplePainted } from './people.js';
-import { groundFilled } from './ground-textures.js';
-import { dismissWorkers } from './workers.js';
 import { precompileShaders, renderWarmUpFrame } from './shader-warmup.js';
 
 // Application setup and frame loop.
@@ -191,12 +189,10 @@ async function initApp() {
   loading.mark('ui');
 
   billboards.warmUp(renderer);
-  await screenLight?.baked;
   screenLight?.update(renderer, SCREEN_LIGHT_PARTS);
   await precompileShaders({ renderer, scene, camera, rendering, loading });
   loading.mark('compile');
-  await Promise.all([peoplePainted, groundFilled()]);
-  dismissWorkers();
+  await peoplePainted;
   await loading.show('Preparing shadows and the first frame...', 'warmup');
 
   // 6. Animation Loop

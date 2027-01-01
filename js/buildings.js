@@ -260,10 +260,11 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     if (!t) return null;
     return { height: Infinity, x: t.x, z: t.z, x0: t.x - t.w / 2 - 3, x1: t.x + t.w / 2 + 3, z0: t.z - t.d / 2 - 3, z1: t.z + t.d / 2 + 3 };
   }).filter(Boolean);
+  const holds = (b, { x, z }) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ && b.polygons.some((p) => polygonContains(p, x, z));
   // Keep the authored landmark models; the survey supplies the surrounding buildings.
-  const surveyedBuildings = REAL_BUILDINGS.filter((b) => !PARK_MODELS.some((m) => b.polygons.some((p) => polygonContains(p, m.x, m.z)))
-    && !LANDMARK_RESERVE.some((h) =>
-    b.polygons.some((p) => polygonContains({ outer: p.outer, holes: [] }, h.x, h.z)))
+  const surveyedBuildings = REAL_BUILDINGS.filter((b) => !PARK_MODELS.some((m) => holds(b, m))
+    && !LANDMARK_RESERVE.some((h) => h.x > b.minX && h.x < b.maxX && h.z > b.minZ && h.z < b.maxZ
+      && b.polygons.some((p) => polygonContains({ outer: p.outer, holes: [] }, h.x, h.z)))
     && !landmarkColliders.some((c) => b.minX < c.maxX && b.maxX > c.minX && b.minZ < c.maxZ && b.maxZ > c.minZ
       && b.polygons.some((p) => polygonBoxOverlaps(p, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2,
         (c.maxX - c.minX) / 2, (c.maxZ - c.minZ) / 2))));
@@ -372,7 +373,6 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     return { ...b, base, height: b.height + mean - base - 0.22 };
   };
   // The landmark that a surveyed building is, and its parts if it is one of those that have them (towers.js)
-  const holds = (b, { x, z }) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ && b.polygons.some((p) => polygonContains(p, x, z));
   const finderOf = (list) => { // (by cells of 100 m)
     const cells = Map.groupBy(list, ({ x, z }) => Math.floor(x / 100) * 100000 + Math.floor(z / 100));
     return (b) => {
