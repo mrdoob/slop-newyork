@@ -125,7 +125,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261231-bicycle" />
+  <link rel="stylesheet" href="./css/style.css?v=20270101-quick" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -135,6 +135,10 @@
       <symbol id="i-car" viewBox="0 0 24 24"><path d="M9.6 4.8V3.4a.6.6 0 0 1 .6-.6h3.6a.6.6 0 0 1 .6.6v1.4"/><path d="m5.2 10.5 1.4-4.1A2.2 2.2 0 0 1 8.7 4.8h6.6a2.2 2.2 0 0 1 2.1 1.6l1.4 4.1"/><rect x="3" y="10.5" width="18" height="6.5" rx="2"/><path d="M6 17v2.6M18 17v2.6M6.6 13.8h1.6M15.8 13.8h1.6"/></symbol>
       <symbol id="i-bike" viewBox="0 0 24 24"><circle cx="5.5" cy="16.5" r="3.6"/><circle cx="18.5" cy="16.5" r="3.6"/><path d="M5.5 16.5 9.3 9.6h6.3M11.6 16.5 9.3 9.6M11.6 16.5l4-6.9M5.5 16.5h6.1M15.6 9.6l2.9 6.9M15.6 9.6 14.8 7h2.4M8 8.4h2.8"/></symbol>
       <symbol id="i-heli" viewBox="0 0 24 24"><path d="M3.5 4h15M11 4v3.2"/><path d="M6 12.2a5 5 0 0 1 5-5h1.6a4.4 4.4 0 0 1 4.4 4.4V15H8.8A2.8 2.8 0 0 1 6 12.2z"/><path d="M17 11h4.2M21.2 8.8v4.4M7 19h10.5M9.5 15v4M15 15v4"/></symbol>
+      <symbol id="i-golden" viewBox="0 0 24 24"><path d="M3 17.5h18M7 17.5a5 5 0 0 1 10 0M12 5v3M5.6 9.6l2 1.6M18.4 9.6l-2 1.6M7.5 21h9"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5 7 7M17 17l1.5 1.5M5.5 18.5 7 17M17 7l1.5-1.5"/></symbol>
+      <symbol id="i-twilight" viewBox="0 0 24 24"><path d="M3 17h18M7.5 20.5h9M10 4.2c.5 3 1.3 3.8 4.3 4.3-3 .5-3.8 1.3-4.3 4.3-.5-3-1.3-3.8-4.3-4.3 3-.5 3.8-1.3 4.3-4.3zM17.6 9.8v3M16.1 11.3h3"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1z"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
       <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
       <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.4"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><path d="M12 2.5v3.1M12 18.4v3.1M2.5 12h3.1M18.4 12h3.1"/></symbol>
@@ -157,7 +161,7 @@
   <!-- 3D WebGPU viewport -->
   <main id="canvas-container" aria-label="3D Interactive Slop New York Viewport"></main>
 
-  <!-- While playing: the compass, the street, the speed. Everything else is in the menu. -->
+  <!-- While playing: the compass, the street, the speed, the vehicle & the time of day. Everything else is in the menu. -->
   <div id="hud">
     <canvas id="compass" aria-hidden="true"></canvas>
     <div id="hud-location" class="location"></div>
@@ -171,6 +175,21 @@
   <button id="btn-menu" type="button" title="Menu [Esc]" aria-label="Menu">
     <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
   </button>
+  <!-- How you get around & the time of day: each shows what is on, and unfolds to the rest -->
+  <div id="quick">
+    <div class="quick-group" role="group" aria-label="Vehicle">
+      <button data-mode="person" type="button" title="Walk [1]" aria-label="Walk"><svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg></button>
+      <button data-mode="car" type="button" title="Drive [2]" aria-label="Drive"><svg class="icon" aria-hidden="true"><use href="#i-car"/></svg></button>
+      <button data-mode="cyclist" type="button" title="Cycle [3]" aria-label="Cycle"><svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg></button>
+      <button data-mode="helicopter" type="button" title="Fly [4]" aria-label="Fly"><svg class="icon" aria-hidden="true"><use href="#i-heli"/></svg></button>
+    </div>
+    <div class="quick-group" role="group" aria-label="Time of day">
+      <button data-time="golden" type="button" title="Golden hour" aria-label="Golden hour"><svg class="icon" aria-hidden="true"><use href="#i-golden"/></svg></button>
+      <button data-time="midday" type="button" title="Midday" aria-label="Midday"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></button>
+      <button data-time="twilight" type="button" title="Blue hour" aria-label="Blue hour"><svg class="icon" aria-hidden="true"><use href="#i-twilight"/></svg></button>
+      <button data-time="midnight" type="button" title="Night" aria-label="Night"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+    </div>
+  </div>
 
   <!-- Touch input stays available in clean view; the menu temporarily suspends it. -->
   <section id="touch-controls" aria-label="Touch controls" hidden>

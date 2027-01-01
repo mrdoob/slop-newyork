@@ -5,8 +5,8 @@ import { GamepadControls } from './gamepad-controls.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { Compass, formatDistance } from './compass.js';
 
-// The interface over the city: a compass, the street and the speed while playing, everything else in one menu (map,
-// vehicle, time, camera, options), and the keyboard shortcuts, touch & gamepad controls.
+// The interface over the city: a compass, the street and the speed while playing, the vehicle and the time of day in
+// the corner, everything in one menu (map, vehicle, time, camera, options), and the keyboard shortcuts, touch & gamepad controls.
 // It only uses safe DOM APIs: textContent, classList, addEventListener.
 
 // The landmarks that the menu's destinations stand for (Manhattanhenge is a view, not a landmark)
@@ -53,7 +53,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     cyclist: [['W S', 'Pedal & brake'], ['A D', 'Steer'], ['Space', 'Skid'], ['B', 'Bell']],
     helicopter: [['W S', 'Pitch'], ['A D', 'Turn'], ['E', 'Up'], ['Q', 'Down']]
   };
-  const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['M', 'Map'], ['Esc', 'Menu']];
+  const commonHints = [['Drag', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Next camera'], ['1 to 4', 'Vehicle'], ['T', 'Time of day'], ['M', 'Map'], ['Esc', 'Menu']];
   const travelVerbs = { person: 'Walk', car: 'Drive', cyclist: 'Cycle', helicopter: 'Fly' };
 
   // A line at the bottom that fades by itself: the keys of a mode, or what a shortcut has just changed
@@ -138,6 +138,17 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     markActive(timeButtons, 'data-time', timeId);
   }
 
+  function changeTime(timeId) {
+    selectTime(timeId);
+    notify(document.querySelector(`.quick-group [data-time='${timeId}']`).ariaLabel);
+  }
+
+  // The next time of day (T)
+  function stepTime() {
+    const times = [...document.querySelectorAll('.quick-group [data-time]')].map((btn) => btn.dataset.time);
+    changeTime(times[(times.indexOf(lightingSystem.activePresetId) + 1) % times.length]);
+  }
+
   modeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       selectMode(btn.getAttribute('data-mode'));
@@ -152,8 +163,27 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   });
   // The menu stays open over the changing light
   timeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => selectTime(btn.getAttribute('data-time')));
+    btn.addEventListener('click', () => changeTime(btn.getAttribute('data-time')));
   });
+
+  // The corner's vehicle & time of day: a mouse over a group unfolds it, a tap on what is on does too
+  const quickGroups = document.querySelectorAll('.quick-group');
+  quickGroups.forEach((group) => {
+    group.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') group.classList.add('open'); });
+    group.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') group.classList.remove('open'); });
+    group.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const isOn = btn.classList.contains('active');
+      if (e.pointerType !== 'mouse') group.classList.toggle('open', isOn && !group.classList.contains('open'));
+      if (!isOn) return;
+      e.stopPropagation(); // nothing to change
+      if (e.detail > 0) btn.blur();
+    }, true);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    for (const group of quickGroups) if (!group.contains(e.target)) group.classList.remove('open');
+  }, true);
 
   // A mouse click mustn't leave the focus on a button, or Space (jump / ascend) and Enter would press it again
   document.addEventListener('click', (e) => {
@@ -369,6 +399,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     if (modeKeys[e.code]) selectMode(modeKeys[e.code]);
     else if (cameraKeys[e.code]) selectCamera(cameraKeys[e.code], true);
     else if (e.code === 'KeyV') cycleCamera(e.shiftKey ? -1 : 1);
+    else if (e.code === 'KeyT') stepTime();
     else if (e.code === 'KeyB') audioSystem.honk(controllerManager.getActiveEntity());
     else if (e.code === 'KeyM') openMenu('map');
     else if (e.code === 'Escape') openMenu();

@@ -1,5 +1,5 @@
 /* css/style.css */
-/* While playing: a compass, the street and the speed, in white over the city. One accent, taxi yellow, marks where you
+/* While playing: a compass, the street, the speed, the vehicle and the time of day, in white over the city. One accent, taxi yellow, marks where you
    are going and whatever is active. Everything else is in the menu.
    Sizes are in rem: designed at 1920 px wide (16 px), scaled down with the window to 12 px. */
 
@@ -14,6 +14,7 @@
   --right: max(var(--edge), env(safe-area-inset-right));
   --top: max(var(--edge), env(safe-area-inset-top));
   --bottom: max(var(--edge), env(safe-area-inset-bottom));
+  --compass: max(5.4rem, 72px);
   --font: 'Barlow Semi Condensed', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
 }
 
@@ -199,8 +200,8 @@ body.hud-off:not(.touch-enabled) #btn-menu { visibility: hidden; }
   position: absolute;
   top: max(1.5rem, env(safe-area-inset-top));
   left: 50%;
-  width: min(70rem, 100vw - 2 * var(--edge) - 7rem);
-  height: 8.125rem;
+  width: min(46rem, 100vw - 2 * var(--edge) - 7rem);
+  height: var(--compass);
   transform: translateX(-50%);
 }
 
@@ -292,7 +293,48 @@ body.menu-open #hud-fps { visibility: hidden; }
   place-items: center;
 }
 
-#btn-menu .icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+#btn-menu .icon,
+#quick .icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+
+/* Under the menu button. Whatever is on stays at the right end, so nothing moves under the pointer as a group unfolds */
+#quick {
+  position: fixed;
+  top: calc(var(--top) + 40px);
+  right: calc(var(--right) - 10px);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+body.hud-off #quick,
+body.menu-open #quick { visibility: hidden; }
+
+.quick-group {
+  display: flex;
+  border-radius: 22px;
+}
+
+.quick-group button {
+  width: 44px;
+  height: 44px;
+  display: none;
+  place-items: center;
+}
+
+.quick-group .active {
+  display: grid;
+  order: 1;
+}
+
+.quick-group.open { background: rgba(11, 13, 16, 0.88); }
+.quick-group.open button { display: grid; }
+.quick-group.open .active { color: var(--taxi); }
+
+@media (hover: hover) {
+  .quick-group button:hover { color: var(--taxi); }
+}
 
 /* ------------------------------------------------------------------------------------------------------------------
    Menu: the city carries on behind every tab but the map
@@ -673,7 +715,7 @@ body.touch-enabled kbd,
 body.touch-enabled .menu-keys { display: none; }
 
 body.touch-enabled .location {
-  top: calc(max(1.5rem, env(safe-area-inset-top)) + 9rem);
+  top: calc(max(1.5rem, env(safe-area-inset-top)) + var(--compass) + 0.5rem);
   bottom: auto;
   left: 50%;
   transform: translateX(-50%);
