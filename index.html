@@ -125,7 +125,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20270101-options" />
+  <link rel="stylesheet" href="./css/style.css?v=20270101-readout" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -167,7 +167,7 @@
     <canvas id="compass" aria-hidden="true"></canvas>
     <div id="hud-location" class="location"></div>
     <div id="hud-hint" class="hint" aria-live="polite"></div>
-    <div class="readout">
+    <div id="hud-readout" class="readout">
       <span class="readout-altitude"><span id="hud-altitude">0</span><small>ft</small></span>
       <span class="readout-speed"><span id="hud-speed">0</span><small>mph</small></span>
     </div>
@@ -198,13 +198,16 @@
     <div id="touch-stick" role="group" aria-label="Movement joystick: drag up or down to move, left or right to turn">
       <span id="touch-stick-knob" aria-hidden="true"></span>
     </div>
-    <div class="touch-actions" role="group" aria-label="Hold to perform an action">
-      <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
-        <span class="touch-arrow" aria-hidden="true">↑</span><svg class="icon" aria-hidden="true"><use href="#i-handbrake"/></svg><span data-touch-label="up">Jump</span>
-      </button>
-      <button class="touch-action" data-touch-action="down" type="button" aria-label="Descend" aria-pressed="false" hidden>
-        <span aria-hidden="true">↓</span><span data-touch-label="down">Descend</span>
-      </button>
+    <!-- The speed & altitude join the buttons here on touch screens -->
+    <div id="touch-side">
+      <div class="touch-actions" role="group" aria-label="Hold to perform an action">
+        <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
+          <span class="touch-arrow" aria-hidden="true">↑</span><svg class="icon" aria-hidden="true"><use href="#i-handbrake"/></svg><span data-touch-label="up">Jump</span>
+        </button>
+        <button class="touch-action" data-touch-action="down" type="button" aria-label="Descend" aria-pressed="false" hidden>
+          <span aria-hidden="true">↓</span><span data-touch-label="down">Descend</span>
+        </button>
+      </div>
     </div>
   </section>
 

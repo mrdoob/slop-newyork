@@ -233,6 +233,7 @@ body.hud-off:not(.touch-enabled) #btn-menu { visibility: hidden; }
   font-size: 4rem;
   font-weight: 700;
   line-height: 0.9;
+  text-shadow: var(--shade);
 }
 
 .readout small {
@@ -634,10 +635,28 @@ body.menu-open #quick { visibility: hidden; }
 
 #touch-stick.is-pressed #touch-stick-knob { background: var(--taxi); }
 
+/* The speed over the brake button, in one column: placed apart, they overlapped in an in-app browser */
+#touch-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 14px;
+  padding-bottom: 20px;
+}
+
+#touch-side .readout { position: static; }
+body.hud-off #touch-side .readout { visibility: hidden; }
+
+/* The climb buttons go over the speed & altitude */
+body[data-mode='helicopter'] #touch-side {
+  flex-direction: column-reverse;
+  gap: 30px;
+  padding-bottom: 0;
+}
+
 .touch-actions {
   display: flex;
   gap: 12px;
-  padding-bottom: 20px;
 }
 
 .touch-action {
@@ -684,12 +703,6 @@ body.touch-enabled .location {
   text-align: center;
 }
 
-/* The speed sits above the brake button */
-body.touch-enabled:is([data-mode='car'], [data-mode='cyclist']) .readout { bottom: calc(var(--bottom) + 118px); }
-
-/* The climb buttons sit above the readout */
-body[data-mode='helicopter'] .touch-actions { padding-bottom: 5rem; }
-
 body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -704,7 +717,6 @@ body.touch-enabled .hint { bottom: calc(var(--bottom) + 170px); }
 @media (max-width: 620px) {
   /* Altitude over speed, clear of the joystick */
   body.touch-enabled .readout { flex-direction: column; align-items: flex-end; gap: 1rem; }
-  body[data-mode='helicopter'] .touch-actions { padding-bottom: 10rem; }
   .map-place h2 { font-size: 24px; }
   .place-list { display: none; }
   .choice-row { gap: 0.6rem 2.2rem; }
