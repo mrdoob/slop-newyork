@@ -83,7 +83,13 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     if (touchControls.available) elHint?.classList.remove('visible');
     else showHint([...controlHints[controllerManager.activeMode], ['Esc', 'Options']], HINT_SECONDS);
   }
-  touchControls.onAvailabilityChange = showControls;
+  // On touch screens the speed is laid out with the buttons, so that they can't overlap
+  const placeReadout = () => byId(touchControls.available ? 'touch-side' : 'hud')?.prepend(byId('hud-readout'));
+  touchControls.onAvailabilityChange = () => {
+    placeReadout();
+    showControls();
+  };
+  placeReadout();
 
   const markActive = (buttons, attribute, value) => buttons.forEach((btn) => {
     const active = btn.getAttribute(attribute) === value;
