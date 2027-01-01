@@ -162,10 +162,8 @@ function earHeight(x, y) {
     edge = Math.min(edge, (x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2);
   }
   edge = Math.sqrt(edge);
-  const rim = Math.max(ease(6, 13, y), ease(-4, 4, x)) * ease(-24, -13, y), bowl = ease(1.15, 0.45, Math.hypot((x + 2.5) / 9.5, (y + 3.5) / 12.5));
-  const fold = Math.max(along(x, y, 9, 3, 8.2, -6, 3), along(x, y, 8.2, -6, 3, -14, 3), along(x, y, 9, 3, 7, 14, 3.2), 0.8 * along(x, y, 9, 3, -3, 14.5, 2.4));
-  return ease(-13.5, -9, x) * (rim * (3 * bell(edge, 1.6, 2.1) - 1.8 * bell(edge, 5.6, 2.2)) + 2.6 * fold - 7 * bowl * (1 - 0.8 * fold) + 4.2 * along(x, y, -10, 8, -2.5, 3, 1.9) * ease(1, -4, x)
-    + 5 * bell(Math.hypot((x + 9) / 3, (y + 4.5) / 4.6), 0, 1) + 3 * bell(Math.hypot(x - 1, y + 13.5), 0, 3.6) - 2 * bell(Math.hypot(x + 5.5, y + 13), 0, 2.4) + 1.6 * bell(Math.hypot((x + 3) / 8, (y + 23) / 6), 0, 1));
+  const rim = Math.max(ease(6, 13, y), ease(-4, 4, x)) * ease(-24, -13, y), bowl = ease(1.25, 0.3, Math.hypot((x + 2) / 10, (y + 2) / 14));
+  return ease(-13.5, -9, x) * (rim * (2.4 * bell(edge, 1.8, 2.6) - 1.1 * bell(edge, 6.5, 3)) + 1.3 * along(x, y, 9, 6, 4, -13, 4) - 5 * bowl + 3.5 * bell(Math.hypot((x + 9) / 3.4, (y + 4.5) / 5.5), 0, 1));
 }
 
 // The opening between the eyelids `ex` metres out from the middle of an eye: how far up & down it goes
@@ -367,13 +365,13 @@ function head(f) {
   const FLAP = [18, 23, 3], RIM = 6; // (the columns & the first ring of the part in front, which is skin of the face, in its picture too)
   const whole = sheet({
     nu: EAR, nv: 9, mirror: true, flip: true, kind: KIND.SKIN, tile: ['ear', 192, 128], bones: neckBones, at: (u, v, i, j) => ear(i, j),
-    lods: [[[0, 1, 2, 3, 4, 5, 6, 8, 10, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24], [0, 2, 3, 4, 6, 7, 8]], [[0, 2, 5, 7, 10, 12, 15, 18, 20, 23, 24], [0, 3, 5, 6, 8]], null],
+    lods: [[[0, 1, 2, 3, 4, 6, 8, 10, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24], [0, 2, 3, 6, 7, 8]], [[0, 2, 5, 7, 10, 12, 15, 18, 20, 23, 24], [0, 3, 5, 6, 8]], null],
     hidden: ([a, b], [c]) => a >= FLAP[0] && b <= FLAP[1] && c >= (b < FLAP[1] ? FLAP[2] : RIM)
   });
   const of = (c) => (FLAP[2] + Math.floor(c / 6)) * EAR + FLAP[0] + (c % 6);
   sheet({
     nu: 6, nv: 6, mirror: true, flip: true, closed: false, kind: KIND.SKIN, tile: [`face${model}`], bones: neckBones, at: (u, v, i, j) => ear(FLAP[0] + i, FLAP[2] + j),
-    lods: [[[0, 2, 3, 4, 5], [0, 1, 3, 4, 5]], [[0, 2, 5], [0, 2, 3, 5]], null],
+    lods: [[[0, 2, 3, 4, 5], [0, 3, 4, 5]], [[0, 2, 5], [0, 2, 3, 5]], null],
     hidden: ([, b], [c]) => b === FLAP[1] - FLAP[0] && c < RIM - FLAP[2], // (the top of the ear's bowl is the ear's)
     face: (N) => { // (at its edge it faces the way the cheek does)
       for (let c = 0; c < 36; c++) {
@@ -593,7 +591,7 @@ const trunkBones = (x, y) => {
 
 // The height of a neckline by the cosine of the angle from the front
 const TOP = [1.487, 1.528], TAILORED = [1.503, 1.534];
-const neckline = (top) => (c) => lerp(top[1], top[0], ease(0.3, 0.98, c));
+const neckline = (top) => (c) => lerp(top[1], top[0], top[2] ? clamp((c - 0.25) / 0.75, 0, 1) ** 1.6 : ease(0.3, 0.98, c)); // (or `round`)
 
 /**
  * What covers the trunk. top: [y at the front, at the back] of the neckline; hem: y of its lower edge, or with `skirt` of
@@ -681,8 +679,8 @@ function sleeve({ from = -0.05, to = 0.545, fit = 0.008, cuff = 0, kind = KIND.T
 /** Hands, relaxed: a palm with four fingers & a thumb on it, or a mitten from further away */
 function hand(female) {
   const k = female ? 0.88 : 1, wrist = 0.545;
-  const palm = curve([[0, 0.0235], [0.03, 0.0165], [0.06, 0.0155], [0.095, 0.0125], [0.13, 0.0105], [0.165, 0.008], [0.178, 0.002]]);
-  const width = curve([[0, 0.026], [0.03, 0.034], [0.06, 0.0405], [0.095, 0.0405], [0.13, 0.035], [0.165, 0.024], [0.178, 0.006]]);
+  const palm = curve([[0, 0.023], [0.03, 0.018], [0.06, 0.0155], [0.085, 0.0118], [0.1, 0.0095], [0.13, 0.0105], [0.165, 0.008], [0.178, 0.002]]);
+  const width = curve([[0, 0.0275], [0.03, 0.0335], [0.06, 0.0395], [0.085, 0.0395], [0.1, 0.0365], [0.13, 0.035], [0.165, 0.024], [0.178, 0.006]]);
   // (fingers curl in: from the arm's line towards the thigh)
   const curl = (d) => -0.55 * Math.max(0, d - 0.075) ** 1.5 * 6;
   const turn = 0.45, c = Math.cos(turn), s = Math.sin(turn);
@@ -690,11 +688,12 @@ function hand(female) {
   const place = (d, across, out) => alongArm(female, wrist + d * k, 0, 0, 0, (out * c + across * s) * k, (across * c - out * s) * k + 0.002);
   const bones = (x, y, z, u, v) => [BONE.HAND, BONE.FOREARM, 0.4 * ease(0.1, 0, v)];
   const part = (nu, nv, at, lods, share = false) => sheet({ nu, nv, mirror: true, soft: !share, kind: KIND.SKIN, tile: share ? ['finger', 32, 64] : ['hand', 64, 96], bones: share ? () => [BONE.HAND, BONE.HAND, 0] : bones, lods, at });
-  const end = 0.092;
-  part(11, 8, (u, v, i, j) => {
-    const a = -PI + u * 2 * PI, last = j === 7, d = last ? end : (v * end * 7) / 6;
-    return place(Math.min(d, end), Math.cos(a) * width(d) * (last ? 0.3 : 1), Math.sin(a) * palm(d) * (last ? 0.3 : 1) + curl(d));
-  }, [[8, 7], null, null]);
+  // (round at the knuckles, where the fingers come out)
+  const rings = [[-0.014, 0.72, 0.72], [0.022, 0.95, 0.97], [0.044, 1, 1], [0.067, 1, 1], [0.087, 1, 1], [0.098, 0.95, 0.8], [0.102, 0.78, 0.3]];
+  part(13, 7, (u, v, i, j) => {
+    const a = -PI + u * 2 * PI, [d, w, h] = rings[j];
+    return place(d, pow(Math.cos(a), 0.85) * width(d) * w, Math.sin(a) * palm(d) * h + curl(d));
+  }, [[10, 6], null, null]);
   part(9, 7, (u, v) => {
     const a = -PI + u * 2 * PI, d = v * 0.178;
     return place(d, Math.cos(a) * width(d), Math.sin(a) * palm(d) + curl(d));
@@ -705,19 +704,27 @@ function hand(female) {
     return place(d + Math.sin(a) * radius * bend * t, across + Math.cos(a) * radius, out + Math.sin(a) * radius);
   }, [[5, 4], null, null], true);
   [[0.029, 0.074, 0.0088, 0.3], [0.0098, 0.081, 0.009, 0.4], [-0.0098, 0.075, 0.0086, 0.48], [-0.0275, 0.06, 0.0076, 0.52]].forEach(([across, length, r, bend]) =>
-    finger([0.082, across, curl(0.09)], [0.95, across * 0.8, -0.18], length, r, bend));
+    finger([0.084, across, curl(0.09) + 0.0012], [0.95, across * 0.8, -0.18], length, r, bend));
   const thumb = finger;
-  thumb([0.022, 0.026, -0.004], [0.8, 0.42, -0.3], 0.072, 0.0105, 0.1);
+  thumb([0.018, 0.02, -0.003], [0.84, 0.44, -0.24], 0.078, 0.0118, 0.16);
 }
 
+// Thighs & hips are lit as one where they meet, & the crotch as if it didn't face the ground
+const asHips = (N, P) => {
+  for (let o = 0; o < N.length; o += 3) {
+    const k = 0.85 * ease(0.8, 0.9, P[o + 1]) * ease(1, 0.95, P[o + 1]), l = Math.hypot(P[o] * 0.5, P[o + 2]) || 1;
+    const n = [lerp(N[o], (P[o] * 0.5) / l, k), Math.max(-0.12, N[o + 1] * (1 - k)), lerp(N[o + 2], P[o + 2] / l, k)], long = Math.hypot(...n) || 1;
+    for (let c = 0; c < 3; c++) N[o + c] = n[c] / long;
+  }
+};
 /** What covers the hips under a top, from the waist to the crotch */
 function hips(o, female) {
   const { fit = 0.006, waist = 1.06, kind = KIND.LEGS, tile } = o;
   sheet({
-    nu: 25, nv: 9, kind, tile, soft: true, lods: [[16, 5], [10, 3], [8, 2]],
+    nu: 25, nv: 9, kind, tile, soft: true, face: asHips, lods: [[16, 5], [10, 3], [8, 2]],
     bones: (x, y) => (y > 1 ? [BONE.PELVIS, BONE.CHEST, ease(1, 1.17, y)] : [BONE.PELVIS, x < 0 ? OTHER_SIDE[BONE.THIGH] : BONE.THIGH, thighShare(x, y)]),
     at: (u, v) => {
-      const a = -PI + u * 2 * PI, y = lerp(waist, 0.835, v), under = ease(0.875, 0.835, y);
+      const a = -PI + u * 2 * PI, y = lerp(waist, 0.825, v), under = ease(0.86, 0.825, y);
       const p = trunk(female, Math.max(y, 0.88), a, fit);
       return [p[0] * (1 - 0.25 * under), y, p[2] * (1 - (p[2] > 0 ? 0.55 : 0.8) * under)];
     }
@@ -731,7 +738,7 @@ function hips(o, female) {
 function legs({ from = 0.92, to = 0.055, fit = 0.007, wide = 0.06, kind = KIND.LEGS, folds = 1, stack = 1, tile }, female) {
   const [rx, rf, rb, fz] = LEG[female], nv = 25;
   sheet({
-    nu: 17, nv, kind, tile, mirror: true, lods: [[10, [0, 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 23, 24]], [7, [0, 3, 6, 9, 11, 13, 16, 20, 23, 24]], [5, [0, 4, 8, 12, 17, 24]]],
+    nu: 17, nv, kind, tile, mirror: true, face: from > 0.8 ? asHips : undefined, lods: [[10, [0, 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 23, 24]], [7, [0, 3, 6, 9, 11, 13, 16, 20, 23, 24]], [5, [0, 4, 8, 12, 17, 24]]],
     bones: (x, y) => (y > 0.7 ? [BONE.PELVIS, BONE.THIGH, thighShare(x, y)] : y > 0.3 ? [BONE.THIGH, BONE.SHIN, ease(0.56, 0.44, y)] : [BONE.SHIN, BONE.FOOT, 0.55 * ease(0.15, 0.07, y)]),
     at: (u, v, i, j) => {
       const a = -PI + u * 2 * PI, last = j === nv - 1 && kind !== KIND.SKIN, y = lerp(from, to, last ? 1 : Math.min(1, v * (kind === KIND.SKIN ? 1 : 1.043))), s = Math.sin(a), c = Math.cos(a);
@@ -754,29 +761,40 @@ function legs({ from = 0.92, to = 0.055, fit = 0.007, wide = 0.06, kind = KIND.L
         const [hx, , hz] = trunk(female, Math.max(y, 0.88), Math.atan2(px, pz), fit - lerp(0.0015, 0.012, ease(0.875, 0.91, y))), k = lerp(1, Math.min(1, Math.hypot(hx, hz) / (Math.hypot(px, pz) || 1)), ease(0.81, 0.87, y));
         px *= k; pz *= k;
       }
-      return [px, y + (kind === KIND.SKIN ? 0 : 0.012 * Math.max(0, c) * ease(0.12, 0.05, y)), pz]; // (over the instep)
+      return [px, y + (kind === KIND.SKIN ? 0 : (wide > 0.055 ? 0.024 : 0.014) * Math.max(0, c) * ease(0.14, 0.05, y)), pz]; // (over the instep)
     }
   });
 }
 
-/** A shoe round the left foot; heel & toe: how high & how long; boots go up to `shaft` */
-function shoe({ kind = KIND.SHOE, tile, sole = 0.008, toe = 0, slim = 1, heel = 0, shaft = 0, low = 0 }, female) {
-  const k = female ? 0.9 : 1;
-  const S = [[-0.09, 0.012, -0.03, -0.068], [-0.082, 0.032, 0.004, -0.078], [-0.055, 0.0395, 0.03, -0.08], [-0.012, 0.0425, 0.026, -0.08], [0.035, 0.045, 0.004, -0.08], [0.085, 0.049, -0.021, -0.08],
-    [0.13, 0.05, -0.033, -0.08], [0.165, 0.045, -0.041, -0.079], [0.192, 0.033, -0.048, -0.076], [0.206, 0.012, -0.058, -0.07]];
-  const [hw, top, bottom] = [1, 2, 3].map((c) => rows(S, c));
+// The left foot's outline on the ground, from the heel round its outer side to the toes: half its width & how far from the
+// heel each eighth of the way is
+const FOOT_WIDE = [0, 0.021, 0.0315, 0.0335, 0.0375, 0.0455, 0.0455, 0.0305, 0], FOOT_LONG = [0, 0.038, 0.146, 0.309, 0.5, 0.69, 0.854, 0.962, 1];
+// A shoe's rings: how far from that outline to its opening they are, & how high between the sole & the opening beside the
+// heel & over the toes. Before them come the middle of the sole & its lower & upper edge, after them the inside
+const UPPERS = [[0, 0, 0], [0.08, 0.34, 0.33], [0.3, 0.64, 0.5], [0.68, 0.86, 0.72], [1, 1, 1]];
+/**
+ * A shoe round the left foot: the sole's thickness, & how much more there is under the heel; `point`: how much longer &
+ * narrower its toes are; `opening`: [how high, half its width, half its length, its middle]; boots go up to `shaft`
+ */
+function shoe({ kind = KIND.SHOE, tile, sole = 0.012, heel = 0, point = 0, slim = 1, short = 0, opening = [0.08, 0.04, 0.046, -0.006], shaft = 0, lods = [[16, 8], [8, [1, 2, 4, 6, 7]], [4, [1, 2, 5, 7]]] }, female) {
+  const k = female ? 0.9 : 1, [high, wide, long, middle] = opening;
   sheet({
-    nu: 15, nv: 15, kind, tile, mirror: true, lods: [[12, 9], [6, 5], [4, 3]], flip: true,
-    bones: (x, y, z) => [BONE.FOOT, BONE.TOE, ease(0.075, 0.155, z)],
-    at: (u, v) => {
-      const t = 0.5 - 0.5 * Math.cos(v * PI), z = lerp(-0.09, 0.206, t), a = -PI + u * 2 * PI, s = Math.sin(a), c = Math.cos(a);
-      const high = top(z) - low * ease(0.02, 0.06, z) * ease(0.12, 0.07, z) - low * 0.5, down = bottom(z), mid = lerp(down, high, 0.36);
-      const pointed = 1 - toe * 6 * ease(0.1, 0.2, z), wide = (hw(z) * k * slim + sole * 0.4 * (c < 0 ? 1 : ease(0.5, 0, c))) * pointed;
-      const arch = heel * ease(0.09, -0.04, z);
-      return [0.09 + pow(s, 0.62) * wide + 0.006 * ease(0.05, 0.15, z), 0.08 + (c > 0 ? lerp(mid, high, c ** 0.85) : lerp(mid, down, Math.abs(c) ** 0.4)) + arch * 0, z * k + toe * ease(0.1, 0.2, z)];
+    nu: 17, nv: 9, kind, tile, mirror: true, lods,
+    bones: (x, y, z) => (z > 0.07 ? [BONE.FOOT, BONE.TOE, ease(0.075, 0.155, z)] : [BONE.FOOT, BONE.SHIN, 0.6 * ease(0.065, 0.105, y)]),
+    at: (u, v, i, j) => {
+      const e = Math.min(i, 16 - i), side = i < 8 ? 1 : -1, t = FOOT_LONG[e], front = ease(0.3, 0.85, t), turn = (e * PI) / 8;
+      const out = j === 1 ? 0.0005 : j === 2 ? 0.0025 : 0, z0 = lerp(short - 0.068 - out, 0.2 + out + point * 0.02, t), x0 = side * (FOOT_WIDE[e] * slim * (1 - 0.3 * point * ease(0.7, 0.96, t)) + (e % 8 ? out : 0)) - 0.005 * ease(0.6, 1, t) + 0.003 * bell(t, 0.6, 0.3);
+      const floor = 0.006 * ease(0.72, 1, t), under = sole + heel * ease(0.42, 0.3, t);
+      const place = (x, y, z) => [0.09 + x * k, y, z * k];
+      if (!j) return place(0, floor + 0.002, z0);
+      if (j < 3) return place(x0, floor + (j > 1 ? under : 0), z0);
+      const [across, beside, over] = UPPERS[Math.min(j - 3, 4)], inside = j === 8 ? 0.8 : 1;
+      const cx = side * Math.sin(turn) * wide * inside, cz = middle - Math.cos(turn) * long * inside, top = high + 0.006 * Math.cos(turn) ** 2 - (j === 8 ? 0.014 : 0);
+      const bulge = 0.0035 * Math.sin(across * PI) * (1 - front);
+      return place(lerp(x0 * 0.97, cx, across) + side * bulge * (e % 8 ? 1 : 0), lerp(floor + under, top, lerp(beside, over, front)), lerp(z0 - 0.002 * Math.sign(z0), cz, across) - (e ? 0 : bulge));
     }
   });
-  if (shaft) legs({ from: shaft, to: 0.06, fit: 0.007, wide: 0.046, kind, folds: 0.6, stack: 0.6, tile: ['shaft', 96, 96] }, female);
+  if (shaft) legs({ from: shaft, to: 0.088, fit: 0.007, wide: 0.046, kind, folds: 0.6, stack: 0.6, tile: ['shaft', 96, 96] }, female);
 }
 
 /** The skin (or `fit` off it) round the bottom of a neck: a point `a` round from the front at height y, `off` it */
@@ -844,13 +862,16 @@ const TROUSERS = {
     bareLegs(f);
   }
 };
-const bareLegs = (f, from = 0.62) => legs({ from, to: 0.055, fit: 0, wide: 0, folds: 0, kind: KIND.SKIN, tile: ['bareLeg', 128, 192] }, f);
+const bareLegs = (f, from = 0.62) => legs({ from, to: 0.07, fit: 0, wide: 0, folds: 0, kind: KIND.SKIN, tile: ['bareLeg', 128, 192] }, f);
 const SHOES = {
-  dress: (f) => shoe({ tile: ['dressShoe', 128, 128], toe: 0.012, slim: 0.94, sole: 0.004 }, f),
-  sneaker: (f) => shoe({ tile: ['sneaker', 128, 128], sole: 0.012 }, f),
-  boot: (f) => shoe({ tile: ['bootFoot', 128, 128], sole: 0.01, shaft: 0.25 }, f),
-  tallBoot: (f) => shoe({ tile: ['bootFoot', 128, 128], toe: 0.01, slim: 0.92, shaft: 0.46 }, f),
-  flat: (f) => shoe({ tile: ['flat', 128, 128], toe: 0.008, slim: 0.92, low: 0.03 }, f)
+  dress: (f) => shoe({ tile: ['dressShoe', 128, 128], sole: 0.009, heel: 0.014, point: 0.7, slim: 0.94 }, f),
+  sneaker: (f) => shoe({ tile: ['sneaker', 128, 128], sole: 0.024, heel: 0.006 }, f),
+  boot: (f) => shoe({ tile: ['bootFoot', 128, 128], sole: 0.017, heel: 0.012, opening: [0.104, 0.0455, 0.051, -0.008], shaft: 0.25 }, f),
+  tallBoot: (f) => shoe({ tile: ['bootFoot', 128, 128], sole: 0.011, heel: 0.022, point: 0.6, slim: 0.92, opening: [0.104, 0.0455, 0.051, -0.008], shaft: 0.46 }, f),
+  flat: (f) => {
+    shoe({ tile: ['flat', 128, 128], sole: 0.006, heel: 0.005, point: 0.5, slim: 0.94, opening: [0.042, 0.034, 0.088, 0.03], lods: [[16, [0, 1, 2, 3, 4, 7]], [8, [1, 2, 4, 7]], [4, [1, 2, 7]]] }, f);
+    shoe({ kind: KIND.SKIN, tile: ['foot', 64, 64], sole: 0.008, slim: 0.84, short: 0.014, opening: [0.094, 0.0275, 0.031, -0.005], lods: [[8, [4, 5, 7]], [8, [5, 7]], null] }, f);
+  }
 };
 const top = (name, body, arms, f) => {
   trunkCloth({ tile: [name, body.opening ? 640 : 384, 384], ...body }, f);
@@ -874,12 +895,12 @@ const TOPS = {
     chestSkin(f);
   },
   tee: (f) => {
-    top('tee', { lining: true, hem: f ? 0.95 : 0.9, fit: f ? 0.007 : 0.013, loose: f ? 0.3 : 0.7, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { to: f ? 0.15 : 0.2, fit: 0.01, cuff: 0.008, folds: 0.6 }, f);
+    top('tee', { lining: true, hem: f ? 0.95 : 0.9, fit: f ? 0.007 : 0.013, loose: f ? 0.3 : 0.7, top: [f ? 1.472 : 1.494, f ? 1.526 : 1.531, true] }, { to: f ? 0.15 : 0.2, fit: 0.01, cuff: 0.008, folds: 0.6 }, f);
     bareArms(f, 0.08);
     chestSkin(f);
   },
   striped: (f) => { // (long sleeves)
-    top('striped', { lining: true, hem: f ? 0.94 : 0.9, fit: f ? 0.008 : 0.013, loose: f ? 0.35 : 0.65, top: [f ? 1.478 : 1.499, f ? 1.526 : 1.531] }, { fit: 0.009, folds: 1.1 }, f);
+    top('striped', { lining: true, hem: f ? 0.94 : 0.9, fit: f ? 0.008 : 0.013, loose: f ? 0.35 : 0.65, top: [f ? 1.472 : 1.494, f ? 1.526 : 1.531, true] }, { fit: 0.009, folds: 1.1 }, f);
     chestSkin(f);
   },
   flannel: (f) => { // (worn over the trousers)
@@ -932,7 +953,7 @@ const OUTFITS = [[
   ['striped', TOPS.striped, TROUSERS.chinos, SHOES.sneaker],
   ['flannel', TOPS.flannel, TROUSERS.jeans, SHOES.boot]
 ], [
-  ['suit', TOPS.suit, TROUSERS.suit, SHOES.flat],
+  ['suit', TOPS.suit, TROUSERS.suit, SHOES.dress],
   ['tee', TOPS.tee, TROUSERS.jeans, SHOES.sneaker],
   ['blouse', TOPS.blouse, SKIRT, SHOES.flat],
   ['hoodie', TOPS.hoodie, TROUSERS.leggings, SHOES.sneaker],
