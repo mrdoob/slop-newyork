@@ -475,7 +475,7 @@ class ThirdPersonControllerManager {
     // One skinned person, posed in world space every frame by its rig (walk, run, turn, jump)
     const crowd = new PersonCrowd(1, { farDistance: Infinity });
     crowd.meshes.forEach((m) => this.scene.add(m));
-    const rig = new PersonRig({ seed: 4.2, model: 'Male_Adult_12', athletic: true, jump: ON_FOOT.jump });
+    const rig = new PersonRig({ seed: 4.2, outfit: 'jacket', athletic: true, jump: ON_FOOT.jump });
 
     // Soft Under-Foot Contact Shadow (AO)
     const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
@@ -659,9 +659,9 @@ class ThirdPersonControllerManager {
     // helmet rides on its head
     const riderCrowd = new PersonCrowd(1, { farDistance: Infinity });
     riderCrowd.meshes.forEach((m) => this.scene.add(m));
-    const riderRig = new PersonRig({ seed: 12.8, model: 'Male_Adult_16' });
+    const riderRig = new PersonRig({ seed: 12.8, outfit: 'tee' });
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), helmetMat);
-    helmet.scale.set(0.82, 0.88, 1.06);
+    helmet.scale.set(0.88, 0.94, 1.1);
     this.scene.add(helmet);
 
     const bikeShadowGeo = new THREE.PlaneGeometry(0.85, 2.25);
@@ -742,8 +742,8 @@ class ThirdPersonControllerManager {
     const crew = new PersonCrowd(crewSeating().length, { farDistance: Infinity, castShadow: false });
     crew.meshes.forEach((m) => this.scene.add(m));
     const cabinSpace = new THREE.Object3D();
-    const crewRigs = crewSeating().map((seating, i) => {
-      const rig = new PersonRig({ seed: 3.1 + i, model: seating.model });
+    const crewRigs = crewSeating().map((seating) => {
+      const rig = new PersonRig(seating.person);
       rig.sit(cabinSpace, seating);
       return { rig, seating };
     });

@@ -567,4 +567,17 @@ class Builder {
   }
 }
 
-export { PI, clamp, lerp, ease, curve, blend, rounded, shape, polygonDistance, lineDistance, gradient, Surface, Builder, stuff, GLOW };
+// ---- Bodies: distances that melt together ------------------------------------------------------------------------------
+
+/** The lesser of two distances, melting into each other within k */
+const melt = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; };
+
+/** Distance to a stick from a to b with round ends, ra thick at one & rb at the other */
+function stick(x, y, z, ax, ay, az, bx, by, bz, ra, rb) {
+  const ux = bx - ax, uy = by - ay, uz = bz - az, px = x - ax, py = y - ay, pz = z - az;
+  const t = clamp((px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz), 0, 1);
+  const dx = px - ux * t, dy = py - uy * t, dz = pz - uz * t;
+  return sqrt(dx * dx + dy * dy + dz * dz) - ra - (rb - ra) * t;
+}
+
+export { PI, clamp, lerp, ease, curve, melt, stick, blend, rounded, shape, polygonDistance, lineDistance, gradient, Surface, Builder, stuff, GLOW };

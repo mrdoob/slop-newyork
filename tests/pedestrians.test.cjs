@@ -3,7 +3,6 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
-const { gunzipSync } = require('node:zlib');
 const { loadModule } = require('./helpers/module.cjs');
 const { block, box, sidewalks } = require('./helpers/sidewalks.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
@@ -230,9 +229,12 @@ class IndirectStorageBufferAttribute extends BufferAttribute {
 }
 
 // The real models & motion
-const peopleSource = readFileSync(join(__dirname, '../js/people-data.js'), 'utf8');
-const { parsePeople } = loadModule(`${/function parsePeople\([^]*?\n}/.exec(peopleSource)[0]}\nexport { parsePeople };`, { globals: { TextDecoder } });
-const PEOPLE = parsePeople(new Uint8Array(gunzipSync(readFileSync(join(__dirname, '../js/people.bin.gz')))));
+const script = (name, imports) => loadModule(readFileSync(join(__dirname, `../js/${name}.js`), 'utf8'), { imports });
+const modelling = script('modelling');
+const peopleModels = script('people-models', { './modelling.js': modelling, './people-heads.js': script('people-heads') });
+const peoplePicture = script('people-picture', { './modelling.js': modelling, './people-models.js': peopleModels, './people-tones.js': script('people-tones') });
+const sculpted = peopleModels.sculptPeople();
+const PEOPLE = peoplePicture.packPeople(sculpted);
 
 const ragdollModule = loadModule(readFileSync(join(__dirname, '../js/ragdoll.js'), 'utf8'));
 const pedestriansModule = loadModule(pedestriansSource, {
@@ -240,7 +242,10 @@ const pedestriansModule = loadModule(pedestriansSource, {
     './ragdoll.js': ragdollModule,
     './random.js': random, './gait.js': gait,
     './tsl-materials.js': { withPreviousPosition: (position) => position },
-    './people-data.js': { PEOPLE, PEOPLE_TEXTURE: {} },
+    './people.js': { PEOPLE, PEOPLE_TEXTURE: {} },
+    './people-models.js': peopleModels,
+    './people-picture.js': peoplePicture,
+    './people-motion.js': script('people-motion', { './modelling.js': modelling, 'three/webgpu': { Vector3, Quaternion, Matrix4 } }),
     'three/webgpu': { Vector3, Quaternion, Matrix4, BufferAttribute, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Mesh,
       BoxGeometry, CylinderGeometry: BoxGeometry, IndirectStorageBufferAttribute },
     'three/tsl': tslStub
@@ -273,49 +278,64 @@ test('PersonCrowd draws one empty person for 2 warm-up updates, then hides empty
   crowd.end();
   assert.deepEqual(shown(crowd), [false, false, false]);
 
-  for (const [distance, level] of [[5, 0], [20, 1], [60, 2]]) {
+  for (const [distance, level] of [[4, 0], [20, 1], [60, 2]]) {
     crowd.begin();
     crowd.add(rig, distance);
     crowd.end();
     assert.deepEqual(shown(crowd), [0, 1, 2].map((l) => l === level), `someone ${distance} m away`);
-    assert.deepEqual(drawn(crowd.lods[level]), [[rig.who, [0]]]);
+    assert.deepEqual(drawn(crowd.lods[level]), [[rig.head, [0]], [rig.outfit, [0]]]);
   }
 });
 
-test('PersonCrowd draws each model once for all the people who look like it, and what they hold', () => {
+test('PersonCrowd draws each head, outfit & prop once for all the people who have it', () => {
   const crowd = new PersonCrowd(40);
   const rigs = Array.from({ length: 40 }, (_, i) => new PersonRig({ seed: i * 1.7, female: i % 2 === 1, extras: true }));
   crowd.begin();
   for (const rig of rigs) crowd.add(rig, 20);
   crowd.end();
-  const draws = drawn(crowd.lods[1]);
-  const people = draws.filter(([model]) => model < PEOPLE.people.length), props = draws.filter(([model]) => model >= PEOPLE.people.length);
-  for (const [model, list] of people) for (const i of list) assert.equal(rigs[i].who, model);
-  assert.deepEqual(people.flatMap(([, list]) => list).sort((a, b) => a - b), rigs.map((_, i) => i), 'everybody once');
-  assert.deepEqual(props.flatMap(([, list]) => list), rigs.flatMap((r, i) => (r.holding ? [i] : [])), 'a cup for whoever has one');
+  const everybody = rigs.map((_, i) => i), seen = { head: [], outfit: [], prop: [] };
+  for (const [model, list] of drawn(crowd.lods[1])) {
+    const { type } = PEOPLE.models[model] ?? { type: 'prop' };
+    seen[type].push(...list);
+    if (type !== 'prop') for (const i of list) assert.equal(rigs[i][type], model);
+  }
+  assert.deepEqual(seen.head.sort((a, b) => a - b), everybody, 'a head for everybody');
+  assert.deepEqual(seen.outfit.sort((a, b) => a - b), everybody, 'clothes for everybody');
+  assert.deepEqual(seen.prop, rigs.flatMap((r, i) => (r.holding ? [i] : [])), 'a cup for whoever has one');
+  for (const rig of rigs) assert.ok(PEOPLE.models[rig.head].female === rig.female && PEOPLE.models[rig.outfit].female === rig.female);
 });
 
-test('people data: every model has its levels of detail, on bones that exist, and stands on the ground', () => {
-  assert.equal(PEOPLE.bones.join(), Object.keys(PERSON_BONES).join(), 'made for this skeleton');
-  assert.ok(PEOPLE.people.some((p) => p.female) && PEOPLE.people.some((p) => !p.female));
-  const budget = [8000, 2900, 950]; // triangles
-  PEOPLE.levels.forEach((level, l) => {
-    PEOPLE.people.forEach(({ name }, who) => {
-      const [start, count] = level.ranges[who];
-      assert.ok(count > 0 && count / 3 <= budget[l], `${name} has ${count / 3} triangles at level ${l}`);
-      let low = Infinity, high = -Infinity;
-      for (let i = start; i < start + count; i++) {
-        const v = level.index[i], y = level.position[v * 4 + 1] / 32767 * 2;
-        if (level.skin[v * 4 + 3] !== who || level.skin[v * 4] >= PEOPLE.bones.length || level.skin[v * 4 + 1] >= PEOPLE.bones.length) assert.fail(`${name}: vertex ${v}`);
-        low = Math.min(low, y);
-        high = Math.max(high, y);
-      }
-      assert.ok(Math.abs(low) < 0.02 && high > 1.7 && high < 1.95, `${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m at level ${l}`);
-    });
+test('sculpted people: every head goes on every outfit, on bones that exist, within its budget of triangles', () => {
+  assert.ok(sculpted.position.every(Number.isFinite) && sculpted.normal.every(Number.isFinite));
+  const budget = { head: [4600, 1550, 380], outfit: [4600, 1600, 560] }, bones = Object.keys(PERSON_BONES).length;
+  PEOPLE.models.forEach(({ type, name, ranges }, m) => ranges.forEach(([start, count], level) => {
+    assert.ok(count > 0 && count / 3 <= budget[type][level], `${type} ${name} has ${count / 3} triangles at level ${level}`);
+    let low = Infinity, high = -Infinity;
+    for (let i = start; i < start + count; i++) {
+      const v = PEOPLE.index[level][i], y = PEOPLE.position[v * 4 + 1] / 32767 * 2;
+      if (PEOPLE.skin[v * 4 + 3] !== m || PEOPLE.skin[v * 4] >= bones || PEOPLE.skin[v * 4 + 1] >= bones) assert.fail(`${name}: vertex ${v}`);
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+    // the neck reaches down into every collar
+    if (type === 'head') assert.ok(low < 1.5 && high > 1.79 && high < 1.92, `head ${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m`);
+    else assert.ok(Math.abs(low) < 0.02 && high > 1.49, `outfit ${name} from ${low.toFixed(3)} to ${high.toFixed(3)} m`);
+  }));
+});
+
+test('people picture: every part has its place & a painter', () => {
+  const { tiles, height } = PEOPLE, { WIDTH, paintTile } = peoplePicture;
+  tiles.forEach((a, i) => {
+    assert.ok(a.x + a.w <= WIDTH && a.y + a.h <= height);
+    for (const b of tiles.slice(i + 1)) assert.ok(a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h, `${a.name} overlaps ${b.name}`);
+    const data = paintTile({ ...a, w: 48, h: 48 }); // (a small copy is enough to try the painter)
+    let light = 0;
+    for (let o = 0; o < data.length; o += 4) light += data[o + 1] / (data.length / 4);
+    assert.ok(light > 20 && light < 240, `${a.name} is ${light.toFixed(0)} of 255 bright`);
   });
 });
 
-test('PersonRig swings its arms against its legs as it walks, by the captured motion', () => {
+test('PersonRig swings its arms against its legs as it walks, by its walking clip', () => {
   const rig = new PersonRig({ seed: 1 });
   rig.reset(0, 0, 0, () => 0);
   let z = 0, sum = 0, widest = 0;
@@ -946,4 +966,13 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   assert.equal(p.fall, null, 'back on its way');
   assert.ok(map.free(p.x, p.z), `on its sidewalk again (${p.x.toFixed(2)}, ${p.z.toFixed(1)})`);
   assert.ok(highest < 2.5, `no launch (pelvis at most ${highest.toFixed(2)} m)`);
+});
+
+test('the painters share out the whole picture, & no point is kept that nothing draws', () => {
+  for (const count of [3, 6]) {
+    const shares = peoplePicture.shareOut(PEOPLE.tiles, count);
+    assert.equal(shares.length, count);
+    assert.equal(shares.flat().map((t) => t.name).sort().join(), PEOPLE.tiles.map((t) => t.name).sort().join());
+  }
+  assert.equal(new Set(PEOPLE.index.flat()).size, PEOPLE.skin.length / 4);
 });
