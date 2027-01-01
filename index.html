@@ -125,7 +125,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20270101-quick" />
+  <link rel="stylesheet" href="./css/style.css?v=20270101-options" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -162,7 +162,7 @@
   <!-- 3D WebGPU viewport -->
   <main id="canvas-container" aria-label="3D Interactive Slop New York Viewport"></main>
 
-  <!-- While playing: the compass, the street, the speed, the vehicle & the time of day. Everything else is in the menu. -->
+  <!-- While playing: the compass, the street, the speed, the vehicle & the time of day. Then the map & the options. -->
   <div id="hud">
     <canvas id="compass" aria-hidden="true"></canvas>
     <div id="hud-location" class="location"></div>
@@ -173,7 +173,7 @@
     </div>
   </div>
   <div id="hud-fps"></div>
-  <button id="btn-menu" type="button" title="Options" aria-label="Options">
+  <button id="btn-menu" type="button" title="Options [Esc]" aria-label="Options">
     <svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>
   </button>
   <!-- How you get around & the time of day: each shows what is on, and unfolds to the rest. Then the map -->
@@ -208,8 +208,8 @@
     </div>
   </section>
 
-  <!-- The menu ([Esc], or [M] for its map) -->
-  <section id="menu" class="hidden" data-tab="map" role="dialog" aria-modal="true" aria-label="Menu">
+  <!-- Over the city: the map [M] or the options [Esc] -->
+  <section id="menu" class="hidden" role="dialog" aria-modal="true" aria-label="Map">
     <div class="menu-pane menu-map" data-pane="map">
       <div id="fullmap-modal" class="map-canvas">
         <div id="fullmap-canvas-wrap" class="fullmap-canvas-wrap">
@@ -246,56 +246,33 @@
       </div>
     </div>
 
-    <div class="menu-pane menu-vehicle" data-pane="vehicle">
-      <button class="choice" data-mode="person" type="button"><svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg>Walk <kbd>1</kbd></button>
-      <button class="choice" data-mode="car" type="button"><svg class="icon" aria-hidden="true"><use href="#i-car"/></svg>Drive <kbd>2</kbd></button>
-      <button class="choice" data-mode="cyclist" type="button"><svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg>Cycle <kbd>3</kbd></button>
-      <button class="choice" data-mode="helicopter" type="button"><svg class="icon" aria-hidden="true"><use href="#i-heli"/></svg>Fly <kbd>4</kbd></button>
-    </div>
-
-    <div class="menu-pane" data-pane="time">
-      <button class="choice" data-time="golden" type="button">Golden hour</button>
-      <button class="choice" data-time="midday" type="button">Midday</button>
-      <button class="choice" data-time="twilight" type="button">Blue hour</button>
-      <button class="choice" data-time="midnight" type="button">Night</button>
-    </div>
-
-    <div class="menu-pane menu-camera" data-pane="camera">
-      <div class="choice-row">
-      <button class="choice" data-camera="chase" type="button">Chase <kbd>5</kbd></button>
-      <button class="choice" data-camera="action" type="button">Low angle <kbd>6</kbd></button>
-      <button class="choice" data-camera="pov" type="button">First person <kbd>7</kbd></button>
-      </div>
-      <div class="choice-row">
-      <button class="choice" data-camera="centralPark" type="button">Central Park</button>
-      <button class="choice" data-camera="fifthAve" type="button">5th Avenue <kbd>8</kbd></button>
-      <button class="choice" data-camera="timesSquare" type="button">Times Square <kbd>9</kbd></button>
-      <button class="choice" data-camera="chryslerGCT" type="button">42nd Street <kbd>0</kbd></button>
-      <button class="choice" data-camera="observatory" type="button">Empire State deck</button>
-      <button class="choice" data-camera="bryantPark" type="button">Bryant Park</button>
-      <button class="choice" data-camera="waterfront" type="button">East River</button>
-      <button class="choice" data-camera="drone" type="button">Drone</button>
-      </div>
-    </div>
-
     <div class="menu-pane menu-options" data-pane="options">
       <div class="choice-row">
         <button id="opt-sound" class="choice" type="button" aria-pressed="true">Sound <span class="value">On</span> <kbd>N</kbd></button>
         <button id="opt-fps" class="choice" type="button" aria-pressed="true">Frame rate <span class="value">On</span> <kbd>P</kbd></button>
         <button id="opt-hud" class="choice" type="button" aria-pressed="true">HUD <span class="value">On</span> <kbd>H</kbd></button>
       </div>
+      <h2 class="menu-heading">Camera</h2>
+      <div class="choice-row">
+        <button class="choice" data-camera="chase" type="button">Chase <kbd>5</kbd></button>
+        <button class="choice" data-camera="action" type="button">Low angle <kbd>6</kbd></button>
+        <button class="choice" data-camera="pov" type="button">First person <kbd>7</kbd></button>
+      </div>
+      <div class="choice-row">
+        <button class="choice" data-camera="centralPark" type="button">Central Park</button>
+        <button class="choice" data-camera="fifthAve" type="button">5th Avenue <kbd>8</kbd></button>
+        <button class="choice" data-camera="timesSquare" type="button">Times Square <kbd>9</kbd></button>
+        <button class="choice" data-camera="chryslerGCT" type="button">42nd Street <kbd>0</kbd></button>
+        <button class="choice" data-camera="observatory" type="button">Empire State deck</button>
+        <button class="choice" data-camera="bryantPark" type="button">Bryant Park</button>
+        <button class="choice" data-camera="waterfront" type="button">East River</button>
+        <button class="choice" data-camera="drone" type="button">Drone</button>
+      </div>
       <dl id="menu-keys" class="menu-keys"></dl>
       <a class="repo-link" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer">Slop New York on GitHub</a>
     </div>
 
-    <nav class="menu-tabs" aria-label="Menu sections">
-      <button data-tab="map" type="button">Map</button>
-      <button data-tab="vehicle" type="button">Vehicle</button>
-      <button data-tab="time" type="button">Time</button>
-      <button data-tab="camera" type="button">Camera</button>
-      <button data-tab="options" type="button">Options</button>
-    </nav>
-    <button id="menu-close" type="button" title="Close [Esc]" aria-label="Close menu">
+    <button id="menu-close" type="button" title="Close [Esc]" aria-label="Close">
       <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
     </button>
   </section>
