@@ -10,8 +10,8 @@ const { PI, abs, max, cos, sin } = Math;
 
 const BUS_SPEC = {
   name: 'bus',
-  headlight: [0.9, 0.8],
-  taillight: [1.1, 1.2],
+  headlight: [0.98, 0.81, 5.72],
+  taillight: [1.03, 1.25, -6.16],
   zFront: 5.9,
   zRear: -6.22,
   wheelRadius: 0.5,

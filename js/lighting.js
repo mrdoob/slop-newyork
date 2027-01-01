@@ -6,8 +6,6 @@ import {
   vec4,
   uniform,
   mix,
-  dot,
-  inverseSqrt,
   output,
   pmremTexture,
   positionWorld,
@@ -63,6 +61,7 @@ const TIME_PRESETS = {
     skyHorizon: 0xebd1b5,
     fogColor: 0xdcc5ae,
     fogDensity: 0.00024,
+    haze: 0.0012, // of the air in the streets, per metre
     interiorGlow: 0.48,
     roadWetness: 0.28,
     envIntensity: 0.54,
@@ -86,6 +85,7 @@ const TIME_PRESETS = {
     skyHorizon: 0xc8dff5,
     fogColor: 0xc6dcf2,
     fogDensity: 0.00018,
+    haze: 0.0003,
     interiorGlow: 0.24,
     roadWetness: 0.08,
     envIntensity: 0.58,
@@ -110,6 +110,7 @@ const TIME_PRESETS = {
     skyHorizon: 0xb86b6c,
     fogColor: 0x353c58,
     fogDensity: 0.00032,
+    haze: 0.0016,
     interiorGlow: 1.25,
     roadWetness: 0.55,
     envIntensity: 0.5,
@@ -134,6 +135,7 @@ const TIME_PRESETS = {
     skyHorizon: 0x3a3029,
     fogColor: 0x1a1816,
     fogDensity: 0.0002, // the city's lights carry for kilometres
+    haze: 0.002,
     interiorGlow: 1.55,
     roadWetness: 0.62,
     envIntensity: 0.30,
@@ -149,7 +151,7 @@ const TIME_PRESETS = {
 
 // A preset in a form that blends into another: its colours (linear), directions and amounts
 const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'fogColor', 'glowZenith', 'glowHorizon'];
-const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'roadWetness', 'envIntensity',
+const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'haze', 'interiorGlow', 'roadWetness', 'envIntensity',
   'mieCoefficient', 'cloudCoverage', 'cloudDensity', 'nightFactor'];
 
 function lightingState() {
@@ -324,14 +326,8 @@ class LightingSystem {
     const meanDensity = select(abs(dy).greaterThan(1.0), ea.sub(eb).mul(H).div(dy), ea);
     const tau = this.uFogDensity.mul(dist).mul(meanDensity);
     const factor = float(1.0).sub(exp(tau.mul(tau).negate()));
-    // Sunlight the haze along the view ray scatters toward the eye, with the sky's own forward-peaked Mie phase
-    // (Henyey-Greenstein): the air glows down a street that faces a low sun, from a few hundred metres on
-    const g = MIE_DIRECTIONAL_G;
-    const k = float(1 + g * g).sub(dot(dir, this.uHazeSunDir).mul(2 * g));
-    const phase = inverseSqrt(k.mul(k).mul(k)).mul((1 - g * g) / (4 * Math.PI));
-    // Further out the sky-coloured fog takes over, which carries the sun's glow already
-    const inscatter = this.uHazeSunColor.mul(phase).mul(float(1.0).sub(exp(tau.negate()))).mul(float(1.0).sub(factor));
-    return Fn(() => vec4(mix(output.rgb, skyColor, factor).add(inscatter), output.a))();
+    // (the sunlight that it scatters is in haze.js)
+    return Fn(() => vec4(mix(output.rgb, skyColor, factor), output.a))();
   }
 
   bakeEnvironmentMap() {

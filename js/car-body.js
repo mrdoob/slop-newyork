@@ -85,6 +85,19 @@ function bodyShape(s, plain = false) {
   return Object.assign(f, { W, sill, shoulder, edge, roofY, rail, side: (y, z) => hitSide(f, y, z), archR });
 }
 
+/** The point on the body's skin at u, counted from the middle & on round the corner, and height y. dir: 1 the front, -1 the rear */
+function onEnd(s, f, dir, u, y) {
+  const corner = dir > 0 ? s.zFront - 0.2 : -s.zRear - 0.17;
+  let x = u, z = dir > 0 ? s.zFront : -s.zRear;
+  for (let i = 0; i < 30; i++) {
+    x = u - max(0, corner - z);
+    const d = f(x, y, z * dir);
+    if (abs(d) < 5e-4) break;
+    z -= d;
+  }
+  return [x, y, z * dir];
+}
+
 const hitSide = (f, y, z) => {
   let a = 0, b = 1.6;
   for (let i = 0; i < 26; i++) { const m = (a + b) / 2; if (f(m, y, z) < 0) a = m; else b = m; }
@@ -377,6 +390,6 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 }
 
 export {
-  bodyShape, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
+  bodyShape, onEnd, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
   PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, FAR_HEAD, RUN, AMBER, TAIL, LENS, TAIL_BAR, BRAKE, REVERSE, lamp
 };

@@ -5,15 +5,8 @@ import { createWalkMap } from './walk-map.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
 import { signalPhase, walkSignal } from './city-config.js';
-import { cityUniforms, createContactShadowMaterial, createCarFlareMaterial } from './tsl-materials.js';
-import {
-  HEADLIGHTS,
-  placeVehicleHeadlight,
-  createHeadlightPool,
-  parkHeadlights,
-  headlightBeamScale,
-  headlightDistance
-} from './vehicle-lights.js';
+import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
+import { LOW_BEAM, VehicleLights, lampTint, lampScale, lampDistance } from './vehicle-lights.js';
 import { minStdRandom } from './random.js';
 import { flagRange } from './batching.js';
 import { BODY_SPECS, CarFleet, buildCarBodyGeometry } from './cars.js';
@@ -132,8 +125,9 @@ function knockPlayer(pe, a, hit) {
   pe.heaveVel += Math.min(0.7, kick * 0.06);
 }
 
-// `people`: where they walk besides the sidewalks (`plazas`, outlines) and what else stands in their way (`obstacles`)
-function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, people = {}) {
+// `people`: where they walk besides the sidewalks (`plazas`, outlines) and what else stands in their way (`obstacles`).
+// `glare`: the LampGlare that the vehicles' lamps go in
+function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, people = {}, glare = null) {
   const group = new THREE.Group();
   group.name = 'ManhattanTrafficAndPedestrians';
   let collisionListener = null;
@@ -390,7 +384,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
   // Add vehicle contact shadows last + pre-allocated Clustered SpotLight / PointLight pools
   group.add(carShadowInst, busShadowInst);
 
-  const HEADLIGHT_POOL_SIZE = 96;
   const POLICE_LIGHT_POOL_SIZE = 6;
   const MAX_LIGHT_DIST = 115;
   const MAX_LIGHT_DIST_SQ = MAX_LIGHT_DIST * MAX_LIGHT_DIST;
@@ -399,7 +392,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
   trafficLightsGroup.name = 'TrafficClusteredLights';
   group.add(trafficLightsGroup);
 
-  const headlightPool = createHeadlightPool(trafficLightsGroup, HEADLIGHT_POOL_SIZE);
+  const vehicleLights = new VehicleLights(trafficLightsGroup, 40);
 
   const policeLightPool = [];
   for (let i = 0; i < POLICE_LIGHT_POOL_SIZE; i++) {
@@ -1936,12 +1929,21 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     const dzCam = v.z - camZ;
     const distSq = dxCam * dxCam + dzCam * dzCam + camY * camY;
     if (distSq >= MAX_LIGHT_DIST_SQ) return;
-    const effDist = headlightDistance(Math.sqrt(distSq), dxCam * camFwdX + dzCam * camFwdZ);
+    const effDist = lampDistance(Math.sqrt(distSq), dxCam * camFwdX + dzCam * camFwdZ);
     if (effDist >= MAX_LIGHT_DIST) return;
     v._effDist = effDist;
     v._sinY = sinY;
     v._cosY = cosY;
     litVehicles[litVehicleCount++] = v;
+  }
+
+  /** Where the body of v is drawn, with its suspension & what impacts did to it */
+  function bodyMatrix(v) {
+    dummy.position.set(v.x, 0, v.z);
+    dummy.rotation.set(v.pitch, v.yaw + v.yawOffset, v.roll, 'YXZ');
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    return dummy.matrix;
   }
 
   function renderCar(c) {
@@ -1952,7 +1954,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     spinWheels(c, sinY, cosY, spec.wheelRadius);
     if (hasView && !visible(c.x, c.z, 18)) return;
 
-    fleet.add(c.bodyType, Math.hypot(c.x - camX, camY, c.z - camZ), c.x, 0, c.z, rotY, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, lampState(c), c.dirt);
+    const L = lampState(c);
+    fleet.add(c.bodyType, Math.hypot(c.x - camX, camY, c.z - camZ), c.x, 0, c.z, rotY, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, L, c.dirt);
+    if (glare) glare.add(spec, bodyMatrix(c), L, lampTint(c.blinkPhase));
 
     // Soft Under-Car Contact Shadow (AO) stays flat on the asphalt, sized to the body kind
     const visIdx = visibleCars++;
@@ -1979,7 +1983,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     dummy.updateMatrix();
     busShadowInst.setMatrixAt(i, dummy.matrix);
 
-    fleet.add('bus', Math.hypot(b.x - camX, camY, b.z - camZ), b.x, 0, b.z, rotY, b.pitch, b.roll, 0, b.wheelSpin, b.steer, b.paint, lampState(b), b.dirt);
+    const L = lampState(b);
+    fleet.add('bus', Math.hypot(b.x - camX, camY, b.z - camZ), b.x, 0, b.z, rotY, b.pitch, b.roll, 0, b.wheelSpin, b.steer, b.paint, L, b.dirt);
+    if (glare) glare.add(BODY_SPECS.bus, bodyMatrix(b), L, 1);
     considerLit(b, sinY, cosY);
   }
 
@@ -1995,21 +2001,20 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     }
 
     const glow = cityUniforms && cityUniforms.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0.48;
-    const beamScale = headlightBeamScale(glow);
+    const beamScale = lampScale(glow);
     const tailScale = clamp(0.18 + glow * 0.66, 0.24, 1.22);
 
-    const maxDualVehicles = HEADLIGHT_POOL_SIZE >> 1;
-    const vehCutoff = litVehicleCount > maxDualVehicles
-      ? Math.min(MAX_LIGHT_DIST, litVehicles[maxDualVehicles]._effDist)
+    const vehCutoff = litVehicleCount > vehicleLights.count
+      ? Math.min(MAX_LIGHT_DIST, litVehicles[vehicleLights.count]._effDist)
       : MAX_LIGHT_DIST;
-    let spotUsed = 0;
+    vehicleLights.begin();
     if (beamScale > 0.001) {
-      for (let i = 0; i < litVehicleCount && spotUsed + 2 <= HEADLIGHT_POOL_SIZE; i++) {
+      for (let i = 0; i < litVehicleCount && !vehicleLights.full; i++) {
         const v = litVehicles[i];
         const fade = smoothDistFade(v._effDist, vehCutoff * 0.62, vehCutoff);
         if (fade <= 0.001) continue;
         const spec = BODY_SPECS[v.bus ? 'bus' : v.bodyType];
-        const fullReach = HEADLIGHTS.distance;
+        const fullReach = LOW_BEAM.distance;
         let maxReach = fullReach;
         if (player.active && v.pAhead > 0 && v.pAhead < 30) {
           const latWeight = smoothDistFade(Math.abs(v.pRight), 2.2, 5.5);
@@ -2017,21 +2022,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
           maxReach = fullReach + (clampedReach - fullReach) * latWeight;
         }
 
-        const baseInt = (v.bus ? HEADLIGHTS.busIntensity : HEADLIGHTS.intensity) * beamScale * fade;
-        // Match the body instance, including suspension and impact rotation.
-        dummy.position.set(v.x, 0, v.z);
-        dummy.rotation.set(v.pitch, v.yaw + v.yawOffset, v.roll, 'YXZ');
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        for (let side = -1; side <= 1; side += 2) {
-          const spot = headlightPool[spotUsed++];
-          placeVehicleHeadlight(spot, spec, side, dummy.matrix);
-          spot.distance = maxReach;
-          spot.intensity = baseInt;
-        }
+        vehicleLights.add(spec, bodyMatrix(v), beamScale * fade, { lamps: lampState(v), tint: v.bus ? 1 : lampTint(v.blinkPhase), bus: v.bus, reach: maxReach });
       }
     }
-    parkHeadlights(headlightPool, spotUsed);
+    vehicleLights.end();
 
     // 1. NYPD emergency roof lightbar flashes (smoothly pulsing red/blue 360° PointLights on nearby patrol cruisers)
     let policeLightsUsed = 0;
@@ -2237,7 +2231,8 @@ const HWY_FAR_CULL = 1600;
 const HWY_RAMP = 32; // the dip at the lane ends: 2.4 m down over this many metres
 const HWY_BOX_RUN = 16; // lane segments per bounding box of the player test
 
-function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
+/** `glare`: the LampGlare that the cars' lamps go in */
+function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}, glare = null) {
   const group = new THREE.Group();
   group.name = 'HighwayTraffic';
   scene.add(group);
@@ -2280,6 +2275,7 @@ function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
         len: spec.zFront - spec.zRear, engine: CAR_KINDS[kind].engine,
         paint, dirt: 0.1 + 0.5 * rand() ** 2, spin: 0
       };
+      car.tint = lampTint(cars.length);
       lane.cars.push(car);
       cars.push(car);
       counts[kind]++;
@@ -2288,46 +2284,16 @@ function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
 
   fleet.grow(counts);
 
-  // Night lamp flares: a soft glow on every head- and tail-lamp, at least a couple of pixels wide, so the highways read
-  // as streams of white and red lights from across the river once the lamp geometry shrinks below a pixel.
-  // (flareCol is rgb + an unused w: 3-component attributes get re-padded to 4 on every upload)
-  const flarePos = new Float32Array(cars.length * 4 * 4); // x, y, z, size
-  const flareCol = new Float32Array(cars.length * 4 * 4); // r, g, b, -
-  const flareGeo = new THREE.PlaneGeometry(1, 1);
-  flareGeo.setAttribute('flarePos', new THREE.InstancedBufferAttribute(flarePos, 4));
-  flareGeo.setAttribute('flareCol', new THREE.InstancedBufferAttribute(flareCol, 4));
-  const flares = new THREE.Mesh(flareGeo, createCarFlareMaterial());
-  flares.name = 'HighwayLampFlares';
-  flares.frustumCulled = false;
-  flares.visible = false;
-  flares.renderOrder = 2;
-  group.add(flares);
-  let flareCount = 0;
-
   // Clustered SpotLight pool for nearby highway cars (within 105 m)
-  const HWY_SPOT_POOL = 28;
   const HWY_LIGHT_DIST = 105;
   const HWY_LIGHT_DIST_SQ = HWY_LIGHT_DIST * HWY_LIGHT_DIST;
   const hwyLightsGroup = new THREE.Group();
   hwyLightsGroup.name = 'HighwayClusteredLights';
   group.add(hwyLightsGroup);
 
-  const hwySpotPool = createHeadlightPool(hwyLightsGroup, HWY_SPOT_POOL);
+  const hwyLights = new VehicleLights(hwyLightsGroup, 14);
   const hwyLitCars = [];
   let hwyLitCount = 0;
-  function addFlare(px, py, pz, size, r, g, b) {
-    const o = flareCount * 4;
-    flarePos[o] = px;
-    flarePos[o + 1] = py;
-    flarePos[o + 2] = pz;
-    flarePos[o + 3] = size;
-    const k = flareCount * 4;
-    flareCol[k] = r;
-    flareCol[k + 1] = g;
-    flareCol[k + 2] = b;
-    flareCount++;
-  }
-  const flareFacing = (f) => { const t = Math.min(1, Math.max(0, (f + 0.3) / 0.9)); return t * t * (3 - 2 * t); };
 
   const D = HWY_DRIVER;
   const brakeTerm = 2 * Math.sqrt(D.a * D.b);
@@ -2474,12 +2440,9 @@ function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
       }
     }
 
-    // 2. Instances: LOD by distance, far cars well behind the camera skipped; lamp flares at dusk & night
+    // 2. Instances: LOD by distance, far cars well behind the camera skipped
     const cam = camera.position;
     camera.getWorldDirection(fwd);
-    const flaresOn = cityUniforms.uInteriorGlow.value > 0.65;
-    const pxAt1m = (2 * Math.tan(((camera.fov || 55) * Math.PI) / 360)) / Math.max(360, window.innerHeight || 800);
-    flareCount = 0;
     hwyLitCount = 0;
     for (const c of cars) {
       const lane = c.lane;
@@ -2527,9 +2490,10 @@ function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
       lamps[0] = c.acc < -1.2 ? 1 : 0;
       c.spin = (c.spin + (c.v * dt) / BODY_SPECS[c.kind].wheelRadius) % (Math.PI * 2);
       fleet.add(c.kind, Math.sqrt(d2), x, y, z, yaw, 0, 0, pitch, c.spin, 0, c.paint, lamps, c.dirt);
+      if (glare && dip >= 1) glare.add(BODY_SPECS[c.kind], m4.compose(pos.set(x, y, z), q.setFromEuler(euler.set(pitch, yaw, 0)), ONE), lamps, c.tint, ease(dip));
 
       if (d2 < HWY_LIGHT_DIST_SQ && dip > 1) {
-        const effDist = headlightDistance(Math.sqrt(d2), dx * fwd.x + dz * fwd.z);
+        const effDist = lampDistance(Math.sqrt(d2), dx * fwd.x + dz * fwd.z);
         if (effDist < HWY_LIGHT_DIST) {
           c._effDist = effDist;
           c._pitch = pitch;
@@ -2537,66 +2501,33 @@ function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}) {
         }
       }
 
-      // Flares (from 40 m out, full by 120 m): sprites just off the lamp faces, white at the front and red at the back,
-      // brightest seen head-on / from behind, dimmed by haze
-      if (!flaresOn || d2 < 1600 || dip < 1) continue;
-      const d = Math.sqrt(d2);
-      const sy = Math.sin(yaw);
-      const cy = Math.cos(yaw);
-      const facing = -(dx * sy + dz * cy) / d;
-      const k = (Math.min(1, (d - 40) / 80) / (1 + (d / 2000) ** 2)) * ease(dip);
-      const size = Math.max(0.6, d * pxAt1m * 3);
-      const spec = BODY_SPECS[c.kind];
-      for (let e = 0; e < 2; e++) {
-        const front = e === 0;
-        const w = k * (0.3 + 0.7 * flareFacing(front ? facing : -facing));
-        const lz = front ? spec.zFront + 0.3 : spec.zRear - 0.3;
-        const ly = y + (front ? spec.headlight[1] : spec.taillight[1]);
-        for (let s = -1; s <= 1; s += 2) {
-          const lx = s * (front ? spec.headlight : spec.taillight)[0];
-          if (front) addFlare(x + lx * cy + lz * sy, ly, z - lx * sy + lz * cy, size, 4.4 * w, 4.1 * w, 3.6 * w);
-          else addFlare(x + lx * cy + lz * sy, ly, z - lx * sy + lz * cy, size, 3.4 * w, 0.16 * w, 0.1 * w);
-        }
-      }
     }
     fleet.end();
-    flares.visible = flareCount > 0;
-    flares.count = flareCount;
-    if (flareCount > 0) {
-      flagRange(flareGeo.attributes.flarePos, flareCount);
-      flagRange(flareGeo.attributes.flareCol, flareCount);
-    }
 
-    // Update clustered highway SpotLights (dual left/right beams for nearby cars)
+    // Update the lights of the nearest highway cars
     hwyLitCars.length = hwyLitCount;
     if (hwyLitCount > 1) {
       hwyLitCars.sort((a, b) => a._effDist - b._effDist);
     }
     const glow = cityUniforms && cityUniforms.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0.48;
-    const beamScale = headlightBeamScale(glow);
-    const maxHwyVeh = HWY_SPOT_POOL >> 1;
-    const hwyCutoff = hwyLitCount > maxHwyVeh
-      ? Math.min(HWY_LIGHT_DIST, hwyLitCars[maxHwyVeh]._effDist)
+    const beamScale = lampScale(glow);
+    const hwyCutoff = hwyLitCount > hwyLights.count
+      ? Math.min(HWY_LIGHT_DIST, hwyLitCars[hwyLights.count]._effDist)
       : HWY_LIGHT_DIST;
-    let spotUsed = 0;
+    hwyLights.begin();
     if (beamScale > 0.001) {
-      for (let i = 0; i < hwyLitCount && spotUsed + 2 <= HWY_SPOT_POOL; i++) {
+      for (let i = 0; i < hwyLitCount && !hwyLights.full; i++) {
         const c = hwyLitCars[i];
         const t = clamp((hwyCutoff - c._effDist) / Math.max(1, hwyCutoff * 0.38), 0, 1);
         const fade = (t * t * (3 - 2 * t)) * ease(Math.min(c.u, c.lane.len - c.u));
         if (fade <= 0.001) continue;
         const spec = BODY_SPECS[c.kind];
-        const baseInt = HEADLIGHTS.intensity * beamScale * fade;
         // Reuse the exact rendered transform, including the road slope and underpass dip.
         m4.compose(pos.set(c.x, c.y, c.z), q.setFromEuler(euler.set(c._pitch, c.yaw, 0)), ONE);
-        for (let side = -1; side <= 1; side += 2) {
-          const spot = hwySpotPool[spotUsed++];
-          placeVehicleHeadlight(spot, spec, side, m4);
-          spot.intensity = baseInt;
-        }
+        hwyLights.add(spec, m4, beamScale * fade, { lamps: [c.acc < -1.2 ? 1 : 0, 0, 0], tint: c.tint });
       }
     }
-    parkHeadlights(hwySpotPool, spotUsed);
+    hwyLights.end();
     if (pl && dt > 0) collide(entity, mode);
   }
 
