@@ -190,7 +190,7 @@ function trafficHarness(vehicles) {
   for (const name of ['playerBody', 'knockPlayer']) {
     context[name] = vm.runInNewContext(`(${trafficSource.match(new RegExp(`^function ${name}\\([^]*?\\n\\}`, 'm'))[0]})`, context);
   }
-  for (const name of ['readTrafficBody', 'writeTrafficVelocity', 'impact', 'touch', 'crunch', 'collideWithPlayer', 'collideTraffic',
+  for (const name of ['readTrafficBody', 'writeTrafficVelocity', 'impact', 'touch', 'crunch', 'collideWithPlayer', 'meet', 'collideTraffic',
     'drive', 'knock', 'lampState']) {
     const source = trafficSource.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}`))?.[0];
     assert.ok(source, name);

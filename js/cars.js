@@ -55,7 +55,7 @@ const build = (...what) => {
   return arrays && geometryOf(arrays);
 };
 
-/** A car's body at a level of detail, with its wheels in place (normal.w: 1 on the front ones, -1 on the rear ones) & its driver */
+/** A car's body at a level of detail, with its wheels in place (normal.w: 1 on the front ones, -1 on the rear ones) & its driver (0.25) */
 const buildCarGeometry = (kind, level) => build(kind, level, 'whole');
 const buildCarGlassGeometry = (kind, level) => build(kind, level, 'glass');
 /** The body alone, for a car whose wheels & driver are meshes of their own */
@@ -101,6 +101,9 @@ function carPosition(hasWheels) {
       const hub = vec3(sign(p.x).mul(hubOf.x), hubOf.y, packed.w.mul(hubOf.z));
       const wheel = (v) => turnY(turnX(v, motion.z), steer);
       moved = mix(moved, turnX(wheel(p.sub(hub)).add(hub), slope), isWheel);
+      // (whoever drives shrinks to a point in a parked car)
+      const isDriver = step(0.1, packed.w).mul(step(packed.w, 0.4));
+      moved = mix(moved, vec3(0, 0.6, 0), isDriver.mul(step(attribute('carState', 'vec4').x, -0.5)));
       n = mix(n, turnX(wheel(packed.xyz), slope), isWheel);
     }
     normalLocal.assign(turnY(n, pose.w));
@@ -113,14 +116,15 @@ const _materials = new Map();
 /** How brightly what a vertex belongs to glows (GLOW in modelling.js). state: brake, left & right turn signal; reverse: 0 or 1 */
 function glowOf(finish, tint, x, state, reverse) {
   const id = finish.z.mul(15).add(0.5).floor();
-  const night = smoothstep(0.6, 1.15, cityUniforms.uInteriorGlow);
-  const brake = state.x, blink = select(x.greaterThan(0), state.y, state.z);
+  const on = step(-0.5, state.x);
+  const night = smoothstep(0.6, 1.15, cityUniforms.uInteriorGlow).mul(on);
+  const brake = max(state.x, 0), blink = select(x.greaterThan(0), state.y, state.z);
   const white = vec3(1, 0.93, 0.82), red = vec3(1, 0.016, 0.02);
   const flash = (phase) => step(0.5, sin(time.mul(9).add(phase)).mul(0.5).add(0.5)).mul(step(0, sin(time.mul(38))).mul(0.5).add(0.5));
   let glow = vec3(0);
   for (const [k, value] of [
     [GLOW.HEAD, white.mul(night.mul(5).add(0.12))],
-    [GLOW.RUN, vec3(0.92, 0.96, 1).mul(night.mul(0.9).add(1.1))],
+    [GLOW.RUN, vec3(0.92, 0.96, 1).mul(night.mul(0.9).add(1.1)).mul(on)],
     [GLOW.TURN, vec3(1, 0.3, 0.01).mul(blink.mul(2.4).add(night.mul(0.12)))],
     [GLOW.TAIL, red.mul(night.mul(0.6).add(0.03).add(brake.mul(1.1)))],
     [GLOW.BRAKE, red.mul(night.mul(0.25).add(0.02).add(max(brake, blink).mul(2.3)))],
@@ -137,7 +141,7 @@ function glowOf(finish, tint, x, state, reverse) {
 
 /**
  * The material of bodies & wheels. Instanced by default (see carPosition; carPaint: the paint's colour, carState: brake
- * lights, left & right turn signal, dirt from 0 to 1); `player` ({ name, paint }) makes the one of a vehicle of the
+ * lights (-1: parked, with the lamps off & nobody in it), left & right turn signal, dirt from 0 to 1); `player` ({ name, paint }) makes the one of a vehicle of the
  * player's, whose state is a uniform (userData.carState: brake, left, right, reverse).
  */
 function createCarMaterial({ player = null } = {}) {
@@ -219,7 +223,7 @@ class CarBatch {
         return m;
       };
       const body = mesh(buildCarGeometry(kind, level), createCarMaterial(), 'Cars');
-      body.castShadow = level > 0;
+      body.castShadow = level > 1;
       body.receiveShadow = true;
       const meshes = [body];
       const panes = buildCarGlassGeometry(kind, level);
@@ -230,14 +234,17 @@ class CarBatch {
       }
       return { meshes, count: 0, data: null };
     });
-    // The next level of detail casts the nearest one's shadows
-    const [near, next] = this.levels, simple = new THREE.BufferGeometry();
-    for (const [name, a] of Object.entries(next.meshes[0].geometry.attributes)) simple.setAttribute(name, a);
-    simple.setIndex(next.meshes[0].geometry.index);
-    const shade = castOnly(new THREE.Mesh(simple, createCarMaterial()));
-    Object.assign(shade, { name: `CarShade-${kind}`, frustumCulled: false, matrixAutoUpdate: false });
-    shade.userData.hub = hub;
-    near.meshes.push(shade);
+    // The third level of detail casts the shadows of the two nearest ones: they'd look the same with two to five times the triangles
+    const { attributes, index } = this.levels[2].meshes[0].geometry;
+    for (const l of this.levels.slice(0, 2)) {
+      const simple = new THREE.BufferGeometry();
+      for (const [name, a] of Object.entries(attributes)) simple.setAttribute(name, a);
+      simple.setIndex(index);
+      const shade = castOnly(new THREE.Mesh(simple, createCarMaterial()));
+      Object.assign(shade, { name: `CarShade-${kind}-${this.levels.indexOf(l)}`, frustumCulled: false, matrixAutoUpdate: false });
+      shade.userData.hub = hub;
+      l.meshes.push(shade);
+    }
     this.meshes = this.levels.flatMap((l) => l.meshes);
     this.max = 0;
     this.grow(max);
@@ -261,6 +268,7 @@ class CarBatch {
   /** `paint`: linear rgb; `lamps`: brake lights, left & right turn signal; slope: the road's, which the wheels follow too */
   add(level, x, y, z, yaw, pitch, roll, slope, spin, steer, paint, lamps, dirt) {
     const l = this.levels[level], a = l.data.array;
+    if (l.count === this.max) return;
     let i = l.count++ * 16;
     a[i++] = x; a[i++] = y; a[i++] = z; a[i++] = yaw;
     a[i++] = pitch; a[i++] = roll; a[i++] = spin; a[i++] = steer;

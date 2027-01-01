@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { buildRoadNetwork, CROSSWALK } from './road-network.js';
+import { createParkedCars } from './parked-cars.js';
 import { createPedestrianSystem } from './pedestrian-system.js';
 import { createWalkMap } from './walk-map.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
@@ -85,6 +86,15 @@ const PAINTS = {
   pickup: [0x14171b, 0xf2f3f5, 0x9da4ab, 0x3d434a, 0x1e2f4f, 0x8f1a1d, 0x2c3a30].map(linear),
   van: [0xf4f5f6, 0xeef0f2, 0xb9c0c7, 0xf4f5f6, 0x8e959c, 0x15181c, 0xf0f1f2, 0x1f3354, 0xf4f5f6, 0x9b1c1f].map(linear)
 };
+// How many of each are parked along the curbs (parked-cars.js), and how finely they are drawn: as if this many times
+// further away than they are, for there are rows of them
+const PARKED_SHARES = { taxi: 3, sedan: 33, suv: 33, minivan: 10, pickup: 8, van: 13 };
+const PARKED_COARSER = 1.6;
+const PARKED_MAX = 1400; // drawn at once
+const PARKED_AROUND = 180; // m: from down in the street, further ones only show along the street they are on...
+const PARKED_ALONG = 45; // ...to who is this close to its line
+const PARKED_SHADOWS = 300; // ...with contact shadows, up to PARKED_SHADOW_REACH metres away
+const PARKED_SHADOW_REACH = 110;
 // The contact shadow's width, length & middle under each kind
 const FOOTPRINTS = Object.fromEntries(Object.entries(BODY_SPECS).map(([kind, s]) => [kind,
   [2 * Math.max(...s.halfWidth.map((p) => p[1])) + 0.4, s.zFront - s.zRear + 0.55, (s.zFront + s.zRear) / 2]]));
@@ -126,8 +136,8 @@ function knockPlayer(pe, a, hit) {
 }
 
 // `people`: where they walk besides the sidewalks (`plazas`, outlines) and what else stands in their way (`obstacles`).
-// `glare`: the LampGlare that the vehicles' lamps go in
-function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, people = {}, glare = null) {
+// `glare`: the LampGlare that the vehicles' lamps go in. `hydrants`: [x, z] of each, which nobody parks at
+function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, people = {}, glare = null, hydrants = []) {
   const group = new THREE.Group();
   group.name = 'ManhattanTrafficAndPedestrians';
   let collisionListener = null;
@@ -156,8 +166,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
   // =========================================================================
   // 0. ROAD NETWORK
   // =========================================================================
-  const network = buildRoadNetwork(sidewalks, obstacles, signalIntersections);
-  const { nodes, edges, connector, curvePoint } = network;
+  const roads = buildRoadNetwork(sidewalks, obstacles, signalIntersections);
+  const { nodes, edges, connector, curvePoint } = roads;
+  const parked = createParkedCars(roads, Object.fromEntries(Object.entries(PARKED_SHARES).map(([kind, share]) =>
+    [kind, { ...CAR_KINDS[kind], share, paints: PAINTS[kind] ?? [TAXI_YELLOW] }])), hydrants);
+  // (drivers find the road taken where cars are parked)
+  const network = { ...roads, isRoadClear: (x, z, clear) => roads.isRoadClear(x, z, clear) && parked.isClear(x, z, clear) };
 
   // Sides of an intersection (road-network.js step 9): a grid intersection's are 0 east, 1 west, 2 south, 3 north;
   // centreline junctions number their arms from 4. Where lane i of edge e meets a crosswalk, measured along the
@@ -230,6 +244,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
 
   // (the highways' cars are drawn with these, see createHighwayTraffic)
   const fleet = new CarFleet({ ...counts, bus: NUM_BUSES });
+  const shares = Object.values(PARKED_SHARES).reduce((a, b) => a + b);
+  fleet.grow(Object.fromEntries(Object.entries(PARKED_SHARES).map(([kind, share]) => [kind, Math.ceil((PARKED_MAX * share) / shares)])));
 
   // 3D Collision Spark & Debris Particle Pool
   const MAX_SPARKS = 120;
@@ -262,7 +278,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     }
   }
 
-  const carShadowInst = new THREE.InstancedMesh(unitPlane, contactShadowMat, NUM_CARS);
+  const carShadowInst = new THREE.InstancedMesh(unitPlane, contactShadowMat, NUM_CARS + PARKED_SHADOWS);
   carShadowInst.renderOrder = 998;
 
   group.add(...fleet.meshes, sparkInst);
@@ -306,8 +322,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     return shapes[kind];
   }
   let playerMover = null;
+  let moverStep = 0;
   function gatherMovers(dt, playerEntity, activeMode) {
     let n = 0;
+    moverStep++;
     const take = () => {
       const m = moverPool[n] || (moverPool[n] = createMover());
       n++;
@@ -344,6 +362,23 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
       m.mass = v.mass ?? 1600;
       m.ref = v;
       m.knocks = v.speed > 3; // drivers stop for people in their way: only one swerving (or careering) runs into them
+    }
+    // (people knocked down tumble against the parked cars too)
+    for (const p of pedestrianSystem.fallen) {
+      parked.nearby(p.x, p.z, 5, (c) => {
+        if (c.moverStep === moverStep) return;
+        c.moverStep = moverStep;
+        const m = take();
+        m.x = c.x; m.z = c.z; m.y = 0;
+        m.heading = c.yaw;
+        m.vx = c.vx; m.vz = c.vz;
+        m.yawRate = c.yawVel;
+        m.pitch = c.pitch; m.roll = c.roll;
+        m.shape = shapeOf(c.bodyType);
+        m.mass = c.mass;
+        m.ref = c;
+        m.knocks = false;
+      });
     }
     movers.length = n;
     for (let i = 0; i < n; i++) movers[i] = moverPool[i];
@@ -506,6 +541,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     touchedEdges.length = 0;
     for (const v of vehicles) v.claimed = false;
     strays.length = 0;
+    for (const c of parked.strays) strays.push(c);
     for (const v of vehicles) {
       const e = v.edge;
       if (!e) continue;
@@ -1166,7 +1202,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     if (o.edge) return measure(v, o.x, o.z, o.half, o.halfWidth, o.yaw);
     return measure(v, o.x, o.z, 0.9, 0.9, 0);
   }
-  const moving = (o) => o === player ? !standing() : o.edge ? o.speed > 0.5 || clock >= o.shaken : !pedestrianSystem.fallen.includes(o);
+  const moving = (o) => o === player ? !standing() : o.parked ? false : o.edge ? o.speed > 0.5 || clock >= o.shaken : !pedestrianSystem.fallen.includes(o);
 
   // Gap straight ahead of v to what it goes round
   function obstacleGap(v) {
@@ -1192,6 +1228,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     for (const o of vehicles) {
       if (o !== v && o.edge && clock < o.shaken && o.speed < 0.3 && Math.abs(o.x - v.x) < 25 && Math.abs(o.z - v.z) < 25) consider(o);
     }
+    for (const o of strays) if (o.parked && Math.abs(o.x - v.x) < 25 && Math.abs(o.z - v.z) < 25) consider(o);
     return found;
   }
 
@@ -1637,6 +1674,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
   // Move v along and across its path by (dx, dz), as far as the road allows: along within its path, across until its
   // side meets the curb (or SHOVE_REACH from its lane). Returns whether the curb stopped it
   function shove(v, dx, dz) {
+    if (v.parked) return parked.shove(v, dx, dz);
     const along = dx * v.tx + dz * v.tz;
     if (v.conn) v.cs = clamp(v.cs + along, -v.half, v.conn.len - 0.01);
     else v.s = clamp(v.s + along, 0, v.edge.len - v.half);
@@ -1723,6 +1761,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
   }
 
   function writeTrafficVelocity(v, body) {
+    if (v.parked) { // (its wheels are locked: it only slides)
+      v.vx = body.vx;
+      v.vz = body.vz;
+      v.yawVel = body.angularVel;
+      return parked.wake(v);
+    }
     // Keep longitudinal momentum in the driving speed, so it does not disappear
     // with the short-lived tire slip. Traffic can be knocked backwards too.
     const hx = Math.sin(v.yaw + v.yawOffset);
@@ -1791,6 +1835,40 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     if (pe.type !== 'person') crunch(pe, v, 0.58, speed);
   }
 
+  // Two vehicles against each other: kept apart, and their momentum exchanged. Returns whether they ran into each other
+  function meet(v, o) {
+    const reach = v.half + o.half + 0.5;
+    const dx = v.x - o.x, dz = v.z - o.z;
+    if (Math.abs(dx) > reach + Math.abs(dx - v.prevX + o.prevX)
+      || Math.abs(dz) > reach + Math.abs(dz - v.prevZ + o.prevZ)) return false;
+    readTrafficBody(v, contactA);
+    readTrafficBody(o, contactB);
+    const speed = touch(contactA, contactB);
+    if (speed < 0) return false;
+    const hit = vehicleHit;
+    const share = contactB.mass / (contactA.mass + contactB.mass);
+    shove(v, hit.ax - v.x + hit.nx * hit.depth * share, hit.az - v.z + hit.nz * hit.depth * share);
+    shove(o, hit.bx - o.x - hit.nx * hit.depth * (1 - share), hit.bz - o.z - hit.nz * hit.depth * (1 - share));
+    if (speed <= 0) return false;
+    writeTrafficVelocity(v, contactA);
+    writeTrafficVelocity(o, contactB);
+    impact(v, hit.nx, hit.nz, hit.impulse / contactA.mass);
+    impact(o, -hit.nx, -hit.nz, hit.impulse / contactB.mass);
+    crunch(v, o, 0.56, speed);
+    return true;
+  }
+
+  // The parked cars sliding from a knock, against the other parked ones and the traffic
+  function collideParked() {
+    const { sliding } = parked;
+    for (let i = 0; i < sliding.length; i++) {
+      const c = sliding[i];
+      if (!c.vx && !c.vz && !c.yawVel) continue;
+      parked.nearby(c.x, c.z, 7, (o) => { if (o !== c) meet(c, o); });
+      for (const v of vehicles) if (v.edge) meet(c, v);
+    }
+  }
+
   // Traffic against traffic. Only vehicles knocked about need pair contacts: they are queued, and so is each vehicle
   // they hit in turn, every pair met once a frame (before any instance matrices are written)
   function collideTraffic() {
@@ -1806,24 +1884,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
       const v = impacted[i];
       for (const o of vehicles) {
         if (o === v || !o.edge || o.contactDone === collisionStep) continue;
-        const reach = v.half + o.half + 0.5;
-        const dx = v.x - o.x, dz = v.z - o.z;
-        if (Math.abs(dx) > reach + Math.abs(dx - v.prevX + o.prevX)
-          || Math.abs(dz) > reach + Math.abs(dz - v.prevZ + o.prevZ)) continue;
-        readTrafficBody(v, contactA);
-        readTrafficBody(o, contactB);
-        const speed = touch(contactA, contactB);
-        if (speed < 0) continue;
-        const hit = vehicleHit;
-        const share = contactB.mass / (contactA.mass + contactB.mass);
-        shove(v, hit.ax - v.x + hit.nx * hit.depth * share, hit.az - v.z + hit.nz * hit.depth * share);
-        shove(o, hit.bx - o.x - hit.nx * hit.depth * (1 - share), hit.bz - o.z - hit.nz * hit.depth * (1 - share));
-        if (speed <= 0) continue;
-        writeTrafficVelocity(v, contactA);
-        writeTrafficVelocity(o, contactB);
-        impact(v, hit.nx, hit.nz, hit.impulse / contactA.mass);
-        impact(o, -hit.nx, -hit.nz, hit.impulse / contactB.mass);
-        crunch(v, o, 0.56, speed);
+        if (!meet(v, o)) continue;
         if (o.contactStep !== collisionStep) {
           o.contactStep = collisionStep;
           impacted.push(o);
@@ -1967,6 +2028,27 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     dummy.updateMatrix();
     carShadowInst.setMatrixAt(visIdx, dummy.matrix);
     considerLit(c, sinY, cosY);
+  }
+
+  // Parked: nobody at the wheel and the lamps off (brake lights below 0), but flashing after a crash
+  const PARKED_LAMPS = [-1, 0, 0], ALARM = [-1, 1, 1];
+  function renderParked() {
+    let shadows = 0;
+    for (const c of parked.active) {
+      if (hasView && !visible(c.x, c.z, 9)) continue;
+      const distance = Math.hypot(c.x - camX, camY, c.z - camZ);
+      if (distance > PARKED_AROUND && camY < 15 && Math.abs((c.x - camX) * c.tz - (c.z - camZ) * c.tx) > PARKED_ALONG) continue;
+      const L = clock < c.shaken && (clock + c.blinkPhase) % 0.8 <= 0.4 ? ALARM : PARKED_LAMPS;
+      fleet.add(c, c.bodyType, distance * PARKED_COARSER, c.x, 0, c.z, c.yaw, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, L, c.dirt);
+      if (distance > PARKED_SHADOW_REACH || shadows === PARKED_SHADOWS) continue;
+      shadows++;
+      const [shadowW, shadowL, shadowZ] = FOOTPRINTS[c.bodyType];
+      dummy.rotation.set(0, c.yaw, 0, 'YXZ');
+      dummy.position.set(c.x + Math.sin(c.yaw) * shadowZ, 0.018, c.z + Math.cos(c.yaw) * shadowZ);
+      dummy.scale.set(shadowW, 1, shadowL);
+      dummy.updateMatrix();
+      carShadowInst.setMatrixAt(visibleCars++, dummy.matrix);
+    }
   }
 
   function renderBus(b) {
@@ -2139,6 +2221,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
       budget--;
       spawnVehicle(v, jump ? 0 : 100, NEAR_RADIUS, !jump);
     }
+    parked.update(focusX, focusZ, player.entity && { x: player.x, z: player.z, r: player.halfL + 1 });
     buildOccupancy();
     litVehicleCount = 0;
     visibleCars = 0;
@@ -2159,13 +2242,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     }
     if (player.active) {
       for (const v of vehicles) if (v.edge) collideWithPlayer(v);
+      const { prevX = player.x, prevZ = player.z } = playerEntity;
+      parked.nearby(player.x, player.z, 7 + Math.hypot(player.x - prevX, player.z - prevZ), collideWithPlayer);
     }
     collideTraffic();
+    collideParked();
+    parked.step(dt, SLIDE_FRICTION, SPIN_FRICTION);
     for (const v of vehicles) {
       if (!v.edge) continue;
       if (v.bus) renderBus(v);
       else renderCar(v);
     }
+    renderParked();
     const hideEmpty = ++updates > 2;
     const syncInst = (inst, n) => {
       inst.visible = n > 0 || !hideEmpty;
@@ -2211,7 +2299,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     peds: pedestrianSystem.peds,
     fallen: pedestrianSystem.fallen,
     setWorld: pedestrianSystem.setWorld,
-    network
+    parked,
+    network: roads
   };
 }
 
