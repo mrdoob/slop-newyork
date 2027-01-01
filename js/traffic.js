@@ -91,6 +91,8 @@ const PAINTS = {
 const PARKED_SHARES = { taxi: 3, sedan: 33, suv: 33, minivan: 10, pickup: 8, van: 13 };
 const PARKED_COARSER = 1.6;
 const PARKED_MAX = 1400; // drawn at once
+const PARKED_AROUND = 180; // m: from down in the street, further ones only show along the street they are on...
+const PARKED_ALONG = 45; // ...to who is this close to its line
 const PARKED_SHADOWS = 300; // ...with contact shadows, up to PARKED_SHADOW_REACH metres away
 const PARKED_SHADOW_REACH = 110;
 // The contact shadow's width, length & middle under each kind
@@ -2035,6 +2037,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     for (const c of parked.active) {
       if (hasView && !visible(c.x, c.z, 9)) continue;
       const distance = Math.hypot(c.x - camX, camY, c.z - camZ);
+      if (distance > PARKED_AROUND && camY < 15 && Math.abs((c.x - camX) * c.tz - (c.z - camZ) * c.tx) > PARKED_ALONG) continue;
       const L = clock < c.shaken && (clock + c.blinkPhase) % 0.8 <= 0.4 ? ALARM : PARKED_LAMPS;
       fleet.add(c, c.bodyType, distance * PARKED_COARSER, c.x, 0, c.z, c.yaw, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, L, c.dirt);
       if (distance > PARKED_SHADOW_REACH || shadows === PARKED_SHADOWS) continue;
