@@ -21,6 +21,7 @@ const Z_MIN = Math.floor(ISLAND_BOUNDS.minZ) - 20; // the detailed island, ~129t
 const Z_MAX = Math.ceil(ISLAND_BOUNDS.maxZ) + 20;
 const LANE_CLEAR = 1.2; // half width each lane keeps free of obstacles
 const LANE = 3.3; // lane width (11 ft)
+const CURB_ROW = 0.95; // how far the two lanes of a narrow one-way street move over for the cars parked along its right curb
 const CROSSWALK = 3.35; // depth between an intersection box and its stop lines
 const SHORE_MARGIN = 6;
 
@@ -113,6 +114,8 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     : half >= 8.5 ? [-1.5 * LANE, -LANE / 2, LANE / 2, 1.5 * LANE]
       : half >= 6.8 ? [-LANE, 0, LANE]
         : half >= 4.4 ? [-LANE / 2, LANE / 2] : null);
+  // The two lanes of a street 8.8 to 13 m wide, moved over towards its left curb to leave room for a row of parked cars
+  const besideRow = (lanes, half) => (lanes.length === 2 && half >= 4.4 && half < 6.6 ? lanes.map((o) => o - CURB_ROW) : lanes);
   const avenues = [];
   for (const ave of ALL_AVENUES) {
     if (ave.isHighway) continue;
@@ -227,8 +230,9 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     }
     const twoWay = !st || st.dir === 0 || p.gap >= 20;
     const pair = p.gap >= 17 ? [LANE / 2, 1.5 * LANE] : [LANE / 2];
-    p.east = twoWay ? pair : st.dir > 0 ? [-LANE / 2, LANE / 2] : [];
-    p.west = twoWay ? pair : st.dir < 0 ? [-LANE / 2, LANE / 2] : [];
+    const both = besideRow([-LANE / 2, LANE / 2], (p.gap + 1) / 2);
+    p.east = twoWay ? pair : st.dir > 0 ? both : [];
+    p.west = twoWay ? pair : st.dir < 0 ? both : [];
   }
 
   // 4. Intersections: street ends on avenue corridors (merged within 6 m)
@@ -392,7 +396,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
       const half = w / 2;
       const axis = w >= 14.5 || l.lanes >= 3 || MAJOR.test(l.name) ? 'ave' : 'st';
       if (l.dir !== 0) {
-        const lanes = laneOffsets(half) || [0];
+        const lanes = besideRow(laneOffsets(half) || [0], half);
         return { half, axis, fwd: l.dir > 0 ? lanes : [], back: l.dir < 0 ? lanes : [] };
       }
       const each = half >= 8.5 ? [LANE / 2, 1.5 * LANE] : [LANE / 2];
