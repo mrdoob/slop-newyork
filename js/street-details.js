@@ -1043,7 +1043,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   scene.add(group);
-  return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, update };
+  return { group, footprints, hydrants: hydrantPositions, signalClock, signalIntersections, audioSignals, treeField, update };
 }
 
 export { buildStreetDetails };

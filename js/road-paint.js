@@ -180,6 +180,7 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
     }
 
     // Wide one-way avenues: edge line, then a buffer and a green bike lane along the curb on the side left free
+    // (hasBikeLane() in parked-cars.js says where, to keep cars from parking on it)
     if (!back && e.axis === 'ave' && lanes.length >= 4) {
       for (const [edge, sign] of [[lanes[lanes.length - 1].o + LANE / 2, 1], [lanes[0].o - LANE / 2, -1]]) {
         const curb = sign * e.half;

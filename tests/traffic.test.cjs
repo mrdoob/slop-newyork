@@ -202,7 +202,7 @@ assert.ok(avoidConsts.every(Boolean), 'dodging constants are present');
 
 function dodgeHarness({ road = (x) => Math.abs(x) <= 6.65, others = [] } = {}) {
   const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, connector() {}, curvePoint() {},
-    network: { isRoadClear: (x, z) => road(x, z) }, pedestrianSystem: { fallen: [] }, LOOKAHEAD: 70, phaseOf: () => 'green',
+    network: { isRoadClear: (x, z) => road(x, z) }, strays: [], pedestrianSystem: { fallen: [] }, LOOKAHEAD: 70, phaseOf: () => 'green',
     ahead: () => null };
   context.moving = (o) => o === context.player ? !context.standing() : false;
   vm.runInNewContext(avoidConsts.join('\n').replace(/^\s*const /gm, 'var '), context);

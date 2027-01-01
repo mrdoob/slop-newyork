@@ -6,6 +6,7 @@ import {
   vec3,
   vec4,
   mat3,
+  mat4,
   color,
   uniform,
   renderGroup,
@@ -746,9 +747,10 @@ const pickNode = (t, values, make = color) => values.map((v) => typeof v === 'nu
 // door side, frame, base and sign, its name, whether it is lit and whether an awning carries its name instead of the
 // sign band; y: world height. Piers and the sign stand proud of the windows, most entrances are set back further, and
 // behind the glass are the room, what stands in it and the window display of the shop's trade (shop-interiors.js), each
-// at its own depth. The dark shops pull their roll-down gates in the evening. Returns a mat3: colour, emission, and
-// roughness, metalness & relief.
+// at its own depth. The dark shops pull their roll-down gates in the evening. Returns a mat4, by column: colour, emission,
+// roughness with metalness & relief, and the slope of the gates' slats (the tangent of their tilt, upwards).
 const SHOP = { floor: 0.22, ceiling: 3.15, pier: 0.2, head: 2.9, setBack: 0.16, entry: 1.3, entryHeight: 2.5, stands: 2.1, display: 0.4 };
+const SLAT = { height: 0.095, groove: 0.2, slope: 0.4 }; // of the gates: m, share of it, tangent of the steepest tilt
 
 function storefront(wall, shop, y) {
   const x = wall.x, width = wall.y, top = wall.z;
@@ -758,7 +760,7 @@ function storefront(wall, shop, y) {
 
   // One branch works out all of the outputs at once
   return Fn(() => {
-    const out = mat3(vec3(0.07, 0.068, 0.064), vec3(0), vec3(0.55, 0, 0)).toVar();
+    const out = mat4(vec4(0.07, 0.068, 0.064, 0), vec4(0), vec4(0.55, 0, 0, 0), vec4(0)).toVar();
     If(mask.greaterThan(0.001), () => {
       const id = vec2(shop.x, 0);
       const lit = shop.z;
@@ -807,7 +809,7 @@ function storefront(wall, shop, y) {
       const gate = front.mul(band(p.y, gateBottom, 9, fw.y)).toVar();
       const basePick = fract(style.mul(13.7)).toVar();
       const light = mix(color(0xffe0b8), color(0xe9f1f2), step(0.5, fract(choice.mul(11.3)))).toVar();
-      const surface = vec3(0).toVar(), emission = vec3(0).toVar(), finish = vec3(0.4, 0, 0).toVar();
+      const surface = vec3(0).toVar(), emission = vec3(0).toVar(), finish = vec3(0.4, 0, 0).toVar(), tilt = float(0).toVar();
       const entryGlass = float(0).toVar();
       // Most pixels show nothing but glass, and skip all that isn't
       const panes = max(display, transom).mul(gate.oneMinus()).toVar();
@@ -873,10 +875,14 @@ function storefront(wall, shop, y) {
         surface.mulAssign(mix(0.5, float(1).sub(smoothstep(2.35, 2.9, p.y).mul(0.45)), front));
 
         If(gate.greaterThan(0.001), () => {
-          const slats = filteredPulse(fract(p.y.sub(gateBottom).div(0.095)), 0, 0.2, fw.y.div(0.095));
+          // Rounded slats with a dark groove between them. They fade into their average before they get finer than two
+          // pixels, where they would beat with the pixels' rows, and their tilt turns into roughness
+          const slat = p.y.sub(gateBottom).div(SLAT.height).toVar(), pixel = fw.y.div(SLAT.height).toVar();
+          const drawn = smoothstep(0.45, 0.2, pixel).toVar();
+          const slats = mix(SLAT.groove, filteredPulse(fract(slat), 0, SLAT.groove, pixel), drawn);
           const gateFinish = fract(gatePick.mul(3.3));
           const steel = pickNode(gateFinish, [0x8b8e8d, 0x8b8e8d, 0x74777a, 0x2f4a3a, 0x6e2a24, 0x2c3f5c]);
-          const rise = p.y.sub(gateBottom);
+          const rise = p.y.sub(gateBottom), bar = band(rise, 0, 0.07, fw.y).toVar();
           const grime = smoothstep(1.2, 0.0, rise).mul(0.3).add(noise2D(vec2(p.x.mul(0.8), p.y.mul(3.0)).add(id)).mul(0.15));
           const ribbed = mix(steel, steel.mul(0.55), slats).mul(float(1).sub(grime));
           // Graffiti, kept off the bottom bar: marker tags scribbled in patches (iso-lines of noise) on most gates, and
@@ -894,8 +900,9 @@ function storefront(wall, shop, y) {
           const tagCol = pickNode(fract(gatePick.mul(31.7)), [0x111111, 0x111111, 0xeeeeee, 0x2a62c9, 0xc22a2a]);
           const pieceCol = pickNode(fract(gatePick.mul(23.1)), [0xe0478f, 0x3fa7e0, 0xf2c230, 0x5bc85b, 0xeeeeee]);
           const painted = mix(mix(mix(ribbed, pieceCol, fill.mul(wall)), color(0x121212), outline.mul(wall)), tagCol, tag.mul(wall));
-          surface.assign(mix(surface, mix(painted, color(0x3a3c3d), band(rise, 0, 0.07, fw.y)), gate));
-          finish.assign(mix(finish, vec3(0.48, mix(float(0.6), float(0.1), step(0.5, gateFinish)), slats.mul(-0.008)), gate));
+          surface.assign(mix(surface, mix(painted, color(0x3a3c3d), bar), gate));
+          finish.assign(mix(finish, vec3(widenedRoughness(0.48, drawn.mul(drawn).oneMinus().mul(SLAT.slope ** 2 / 4)), mix(float(0.6), float(0.1), step(0.5, gateFinish)), 0), gate));
+          tilt.assign(sin(slat.sub(SLAT.groove / 2).mul(Math.PI * 2)).mul(SLAT.slope).mul(drawn).mul(bar.oneMinus()).mul(gate));
         });
         // In the wall plane: the piers, a hood over the windows and the sign band above it, up to a thin coping
         If(behind.lessThan(1), () => {
@@ -926,16 +933,18 @@ function storefront(wall, shop, y) {
           });
           const weather = noise2D(vec2(x.mul(1.3), y.mul(0.5)).add(id)).sub(0.5).mul(0.22).add(1);
           const hood = band(y, SHOP.head, 3.0, fw.y);
+          // Its relief rises over four pixels, which is what slopes taken from 2 x 2 pixels can follow
+          const ledge = band(y, fw.y.mul(2).add(SHOP.head), 3.0, fw.y.mul(4));
           const signFace = mix(signBg.mul(weather), ink, max(signInk, border));
           const face = mix(mix(frameColor.mul(weather), mix(frameColor, color(0x7d8082), 0.6), hood), signFace, signPanel);
           surface.assign(mix(face, surface, behind));
-          finish.assign(mix(vec3(mix(frameRough, float(0.5), signPanel), mix(frameMetal, float(0.05), signPanel), hood.mul(0.012).add(signInk.mul(0.006))), finish, behind));
+          finish.assign(mix(vec3(mix(frameRough, float(0.5), signPanel), mix(frameMetal, float(0.05), signPanel), ledge.mul(0.012).add(signInk.mul(0.006))), finish, behind));
           emission.assign(mix(mix(ink.mul(signInk).mul(1.6), signBg.mul(signInk.oneMinus()).mul(signPanel).mul(0.8), lightSign).mul(glows), emission, behind));
         });
       });
       const seen = max(panes, entryGlass.mul(gate.oneMinus())).clamp(0, 1).toVar();
       // Finish the opaque parts first, so that few of their values stay live through the glass
-      out.assign(mat3(surface, emission, finish));
+      out.assign(mat4(vec4(surface, 0), vec4(emission, 0), vec4(finish, 0), vec4(tilt)));
 
       If(seen.greaterThan(0.001), () => {
         // The room: its back & side walls from the picture of the trade's walls, the floor and the lamps in the ceiling
@@ -993,9 +1002,9 @@ function storefront(wall, shop, y) {
         // Shops are lit by day as well as by night, so their interiors still read through the glass by day
         const glow = interior.mul(shine).mul(lit.mul(0.62).add(0.012)).mul(max(cityUniforms.uInteriorGlow, 0.62));
         const dust = smoothstep(0.95, 0.55, p.y).mul(0.14);
-        out.assign(mat3(
-          mix(surface, interior.mul(mix(0.16, 0.3, lit)).add(dust.mul(0.12)), seen), mix(emission, glow, seen),
-          mix(finish, vec3(dust.add(0.06), 0.02, 0), seen)
+        out.assign(mat4(
+          vec4(mix(surface, interior.mul(mix(0.16, 0.3, lit)).add(dust.mul(0.12)), seen), 0), vec4(mix(emission, glow, seen), 0),
+          vec4(mix(finish, vec3(dust.add(0.06), 0.02, 0), seen), 0), vec4(tilt)
         ));
       });
     });
@@ -1011,12 +1020,13 @@ function createStorefrontMaterial() {
   // to pixel, which the hashes of the seed would turn into noise
   const keeper = varying(attribute('shop', 'vec4')).setInterpolation(THREE.InterpolationSamplingType.FLAT);
   const shop = storefront(attribute('shopWall', 'vec3'), keeper, positionWorld.y);
-  mat.colorNode = shop.element(0);
-  mat.emissiveNode = shop.element(1);
+  mat.colorNode = shop.element(0).xyz;
+  mat.emissiveNode = shop.element(1).xyz;
   mat.roughnessNode = shop.element(2).x;
   mat.metalnessNode = shop.element(2).y;
   const detailFade = float(1).sub(smoothstep(18, 140, length(positionWorld.sub(cameraPosition))));
-  mat.normalNode = bumpNormal(shop.element(2).z.mul(detailFade));
+  const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz;
+  mat.normalNode = bumpNormal(shop.element(2).z.mul(detailFade)).sub(up.mul(shop.element(3).x)).normalize();
   return mat;
 }
 

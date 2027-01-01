@@ -128,7 +128,7 @@ function packParts(parts) {
       normal[v * 4] = Math.round(b.normal[k * 3] * 127 * flip);
       normal[v * 4 + 1] = Math.round(b.normal[k * 3 + 1] * 127);
       normal[v * 4 + 2] = Math.round(b.normal[k * 3 + 2] * 127 * flip);
-      normal[v * 4 + 3] = wheel * 127;
+      normal[v * 4 + 3] = b.driver && k >= b.driver[0] && k < b.driver[1] ? 32 : wheel * 127; // (see carPosition in cars.js)
       for (let e = 0; e < 3; e++) tint[v * 4 + e] = Math.round(Math.sqrt(b.tint[k * 4 + e]) * 255); // (squared in the shader: finer steps in the dark)
       tint[v * 4 + 3] = Math.round(b.tint[k * 4 + 3] * 255);
       for (let e = 0; e < 4; e++) finish[v * 4 + e] = Math.round(b.finish[k * 4 + e] * 255);
