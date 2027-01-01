@@ -25,7 +25,7 @@ let model = 0;
  * mirrored. `lined`: it can be seen from behind too, or its first rows up to that one. hidden([left, right column], [upper,
  * lower row]) says which cells never show
  */
-function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = false, flip = false, closed = true, lined = false, soft = false, hidden }) {
+function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = false, flip = false, closed = true, lined = false, soft = false, hidden, face, on }) {
   const P = [];
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const k = nu - 1 - i;
@@ -37,6 +37,7 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
   if (closed) for (let o = 0; o < P.length; o += nu * 3) for (let c = o; c < o + 3; c++) P[c] = P[c + (nu - 1) * 3] = (P[c] + P[c + (nu - 1) * 3]) / 2; // (no gap where it meets itself)
   const N = normals(P, nu, nv, flip, closed);
   if (soft) soften(N, nu, nv);
+  face?.(N, P);
   const [name, w, h, f] = tile;
   if (!tiles.has(name)) tiles.set(name, { name, w, h, nu, nv, points: P, f });
   const t = tiles.get(name);
@@ -47,7 +48,7 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
       const [a, b, share] = bones(P[o], P[o + 1], P[o + 2], u, v);
       mesh.position.push(P[o] * side, P[o + 1], P[o + 2], kind);
       mesh.normal.push(N[o] * side, N[o + 1], N[o + 2]);
-      mesh.uv.push(t, u, v);
+      mesh.uv.push(t, ...(on ? on(c, side) : [u, v]));
       mesh.skin.push(side < 0 ? OTHER_SIDE[a] : a, side < 0 ? OTHER_SIDE[b] : b, Math.round(share * 255), model);
     }
     lods.forEach((lod, level) => {
@@ -69,6 +70,7 @@ function sheet({ nu, nv, at, bones, kind, tile, lods, mirror = false, half = fal
       }
     });
   }
+  return { P, N };
 }
 
 // Light goes on under skin, so that its shape shows less in shades than that of other things does: evens out how it faces,
@@ -231,7 +233,7 @@ const bothSides = (columns) => [...columns, ...columns.map((c) => HEAD_NU - 1 - 
 const HEAD_LODS = [
   [bothSides([0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 23]),
     [0, 2, 4, 6, 9, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 42, 44, 45, 47, 49, 50, 51, 52]],
-  [bothSides([0, 2, 4, 6, 8, 11, 14, 17, 19, 21, 23]), [0, 4, 6, 9, 11, 13, 15, 17, 20, 23, 25, 27, 30, 32, 34, 36, 39, 42, 45, 48, 51, 52]],
+  [bothSides([0, 2, 4, 6, 8, 11, 14, 17, 19, 21, 23]), [0, 4, 6, 9, 11, 13, 15, 17, 20, 23, 25, 27, 30, 32, 34, 36, 39, 42, 45, 48, 49, 51, 52]],
   [bothSides([0, 2, 5, 8, 14, 23]), [0, 4, 6, 11, 20, 25, 28, 36, 40, 45, 49, 52]]
 ];
 // (nobody sees the skull: every head has hair or a hat on)
@@ -262,15 +264,16 @@ function headShape(f) {
   const own = curveThrough(LANDMARKS[0], marks), usual = curveThrough(LANDMARKS[0], LANDMARKS[woman]), n = SKULL_ROWS.length, r = NECK[woman] + neck;
   // the neck, with the muscles from behind the ears to the notch between the collarbones
   const column = (x, y, z) => {
-    const d = stick(x, y, z, 0, 1.44, -0.02, 0, 1.63, -0.014, r, r * 0.97);
-    return melt(d, stick(Math.abs(x), y, z, 0.012, 1.485, 0.028, woman ? 0.0435 : 0.052, 1.63, -0.012, 0.0085, 0.011), 0.02);
+    const d = stick(x, y, z, 0, 1.44, -0.03, 0, 1.63, woman ? -0.004 : 0, r, r * 0.97), to = Math.abs(x), chin = LANDMARKS[woman][1] - CHIN_Y;
+    const muscles = melt(d, stick(to, y, z, 0.012, 1.485, 0.028, woman ? 0.0435 : 0.052, 1.63, -0.012, 0.0085, 0.011), 0.02);
+    return melt(muscles, stick(to, y, z, 0.002, 1.578 + chin, 0.084, 0.018, 1.588 + chin + 0.6 * Math.min(0, f.chinUp / 1e4 + 0.004), 0.034, 0.013, 0.016), 0.02); // (the floor of the mouth)
   };
   const point = (i, j) => {
     const a = -(COLUMNS[i] * PI) / 180, skull = j < n, under = j - n - FACE_ROWS.length;
     if (under === 2) return trunk(woman, NECK_ROWS[2], a, -0.006);
     if (under >= 0) return aroundNeck(woman, a, NECK_ROWS[under], 0, under ? -0.014 : -0.003).map((q, k) => (k > 1 ? q - lean(NECK_ROWS[under]) : q)); // (which it gets at the end)
     const row = skull ? 1.7 + 0.1 * Math.sin((SKULL_ROWS[j] * PI) / 180) : FACE_ROWS[j - n], y = skull ? 0 : usual(row), from = skull ? 1.7 : Math.max(y, 1.634); // (the jaw & what is under it are seen from inside the mouth)
-    const up = skull ? (SKULL_ROWS[j] * PI) / 180 : Math.atan2(y - from, 0.095);
+    const up = skull ? (SKULL_ROWS[j] * PI) / 180 : Math.atan2(y - from, 0.095) - 0.33 * ease(1.56, 1.53, row) * ease(85, 40, COLUMNS[i]); // (the last ones down the throat)
     let t = average[j][i];
     TRAITS.forEach(([ty, ta, high, wide], k) => { t += ((shape[k] * 1.25 + SOFTER[woman][k]) / 1e4) * bell(row, ty, high) * bell(COLUMNS[i], ta, wide); });
     if (row < 1.64) {
@@ -319,7 +322,7 @@ function head(f) {
     while (i < COLUMNS.length - 2 && COLUMNS[i + 1] > degrees) i++;
     return lerp(along(sides[i]), along(sides[i + 1]), clamp((COLUMNS[i] - degrees) / (COLUMNS[i] - COLUMNS[i + 1]), 0, 1));
   };
-  sheet({
+  const skin = sheet({
     nu: HEAD_NU, nv: HEAD_NV, half: true, soft: true, kind: KIND.SKIN, tile: [`face${model}`, 512, 512, f], lods: HEAD_LODS, hidden: UNDER_HAIR, bones: (x, y, z, u, v) => (v * (HEAD_NV - 1) > HEAD_NV - 3.5 ? [BONE.CHEST, BONE.CHEST, 0] : neckBones(x, y)),
     at: (u, v, i, j) => {
       const p = at(i, j), y = FACE_ROWS[j - SKULL_ROWS.length];
@@ -330,25 +333,55 @@ function head(f) {
       return p;
     }
   });
-  // Ears: flush with the cheek at the front, standing off the head at the back
-  const side = (y, z) => { // (how far out the head is there)
-    let j = SKULL_ROWS.length;
-    while (at(5, j)[1] > y && j < 40) j++;
-    let i = 1;
-    while (i < 9 && at(i, j)[2] < z) i++;
-    const p = at(i - 1, j), q = at(i, j);
-    return -lerp(p[0], q[0], clamp((z - p[2]) / (q[2] - p[2]), 0, 1));
-  }, size = (woman ? 0.92 : 1) * (f.ears ?? 1) * 1e-3, middle = woman ? 1.65 : 1.655, x0 = side(middle, 0.012);
-  sheet({
-    nu: 25, nv: 9, mirror: true, flip: true, kind: KIND.SKIN, tile: ['ear', 192, 128], lods: [[[0, 1, 2, 3, 4, 5, 6, 8, 10, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24], [0, 2, 3, 4, 6, 7, 8]], [10, [0, 3, 5, 6, 8]], null], bones: neckBones,
-    at: (u, v, i, j) => {
-      const r = EAR_RINGS[j], [ex, ey] = earPoint(u, Math.min(1, r)), y = middle + ey * size, z = -(ex + ey * 0.13) * size, cheek = ease(-5, -11.5, ex);
-      const on = (q) => side(y, q), stands = x0 - 0.001 + (ex + 12) * 0.3 * size + earHeight(ex, ey) * size;
-      if (j < 8) return [lerp(Math.max(stands, on(z) + 0.001), on(z) + 0.0006 + Math.max(0, earHeight(ex, ey)) * size, cheek), y, z];
-      // (behind its edge, back to the head; at the front, on into the cheek)
-      const bx = earPoint(u, lerp(0.72, 1.2, cheek))[0], by = earPoint(u, lerp(0.72, 0.97, cheek))[1], back = -(bx + by * 0.13) * size;
-      return [side(middle + by * size, back) - lerp(0.003, 0.0012, cheek), middle + by * size, back];
+  // The skin of the head's side `y` up & `z` forwards: [how far out it is, its place in the face's picture, which way it faces]
+  const [across, down] = HEAD_LODS[0], corners = [];
+  for (let b = 1; b < down.length; b++) for (let a = 1; a < across.length && across[a] < HEAD_NU / 2; a++) {
+    const quad = [[a - 1, b - 1], [a - 1, b], [a, b - 1], [a, b]].map(([i, j]) => down[j] * HEAD_NU + across[i]), near = quad.some((o) => Math.abs(skin.P[o * 3 + 1] - 1.655) < 0.045 && Math.abs(skin.P[o * 3 + 2]) < 0.04);
+    if (near) corners.push([quad[0], quad[1], quad[2]], [quad[2], quad[1], quad[3]]);
+  }
+  const beside = (y, z) => {
+    let best = null, off = 1;
+    for (const [p, q, t] of corners) {
+      const py = skin.P[p * 3 + 1], pz = skin.P[p * 3 + 2], ay = skin.P[q * 3 + 1] - py, az = skin.P[q * 3 + 2] - pz, by = skin.P[t * 3 + 1] - py, bz = skin.P[t * 3 + 2] - pz, l = ay * bz - az * by;
+      if (Math.abs(l) < 1e-12) continue;
+      const v = ((y - py) * bz - (z - pz) * by) / l, w = (ay * (z - pz) - az * (y - py)) / l, out = Math.max(0, -v, -w, v + w - 1);
+      if (out >= off) continue;
+      off = out;
+      best = [[p, 1 - v - w], [q, v], [t, w]];
+      if (!out) break;
     }
+    const sum = (of) => best.reduce((n, [o, share]) => n + of(o) * share, 0);
+    return [-sum((o) => skin.P[o * 3]), sum((o) => o % HEAD_NU) / (HEAD_NU - 1), sum((o) => Math.floor(o / HEAD_NU)) / (HEAD_NV - 1), [-1, 1, 1].map((k, c) => k * sum((o) => skin.N[o * 3 + c]))];
+  };
+  // Ears: they grow out of the cheek at the front & stand off the head at the back
+  const size = (woman ? 0.92 : 1) * (f.ears ?? 1) * 1e-3, middle = woman ? 1.65 : 1.655, x0 = beside(middle, 0.012)[0], EAR = 25, places = [];
+  const ear = (i, j) => {
+    const u = i / (EAR - 1), r = EAR_RINGS[j], [ex, ey] = earPoint(u, Math.min(1, r)), cheek = ease(-5, -11.5, ex), put = (x, y) => [middle + y * size, -(x + y * 0.13) * size];
+    if (r > 1) { // (behind its edge, back to the head; at the front, on under the cheek)
+      const [y, z] = put(earPoint(u, lerp(0.72, 1.2, cheek))[0], earPoint(u, lerp(0.72, 0.97, cheek))[1]);
+      return [(places[j * EAR + i] = beside(y, z))[0] - lerp(0.003, 0.0012, cheek), y, z];
+    }
+    const [y, z] = put(ex, ey), here = (places[j * EAR + i] = beside(y, z))[0], high = earHeight(ex, ey) * size;
+    return [lerp(Math.max(x0 - 0.001 + (ex + 12) * 0.3 * size + high, here + 0.001), here + 0.0002 + Math.max(0, high), cheek), y, z];
+  };
+  const FLAP = [18, 23, 3], RIM = 6; // (the columns & the first ring of the part in front, which is skin of the face, in its picture too)
+  const whole = sheet({
+    nu: EAR, nv: 9, mirror: true, flip: true, kind: KIND.SKIN, tile: ['ear', 192, 128], bones: neckBones, at: (u, v, i, j) => ear(i, j),
+    lods: [[[0, 1, 2, 3, 4, 5, 6, 8, 10, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24], [0, 2, 3, 4, 6, 7, 8]], [[0, 2, 5, 7, 10, 12, 15, 18, 20, 23, 24], [0, 3, 5, 6, 8]], null],
+    hidden: ([a, b], [c]) => a >= FLAP[0] && b <= FLAP[1] && c >= (b < FLAP[1] ? FLAP[2] : RIM)
+  });
+  const of = (c) => (FLAP[2] + Math.floor(c / 6)) * EAR + FLAP[0] + (c % 6);
+  sheet({
+    nu: 6, nv: 6, mirror: true, flip: true, closed: false, kind: KIND.SKIN, tile: [`face${model}`], bones: neckBones, at: (u, v, i, j) => ear(FLAP[0] + i, FLAP[2] + j),
+    lods: [[[0, 2, 3, 4, 5], [0, 1, 3, 4, 5]], [[0, 2, 5], [0, 2, 3, 5]], null],
+    hidden: ([, b], [c]) => b === FLAP[1] - FLAP[0] && c < RIM - FLAP[2], // (the top of the ear's bowl is the ear's)
+    face: (N) => { // (at its edge it faces the way the cheek does)
+      for (let c = 0; c < 36; c++) {
+        const k = ease(0, 4, Math.floor(c / 6)) * ease(5.6, 3, c % 6), n = [0, 1, 2].map((d) => lerp(whole.N[of(c) * 3 + d], places[of(c)][3][d], k)), l = Math.hypot(...n);
+        for (let d = 0; d < 3; d++) N[c * 3 + d] = n[d] / l;
+      }
+    },
+    on: (c, side) => { const [, u, v] = places[of(c)]; return [side > 0 ? 1 - u : u, v]; }
   });
 }
 
@@ -953,6 +986,7 @@ function sculptPeople() {
   for (const female of [0, 1]) {
     for (const [hair, face, skin, traits] of HEADS[female]) {
       const f = { ...FACES[face], ...traits, ...Object.fromEntries(OWN.map((name, k) => [name, traits.own[k] * APART[k] + LIKE_PHOTOS[female][k]])), woman: female, deep: +(skin[0] > 3), roots: ROOTS[hair] ?? HAIRLINE };
+      f.chinUp = Math.max(f.chinUp, -140);
       add({ type: 'head', name: hair, female, skin, grey: face === 'old' }, () => {
         const first = mesh.position.length;
         head(f);
