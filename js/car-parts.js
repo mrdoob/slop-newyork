@@ -1,7 +1,7 @@
 import { PI, clamp, lerp, gradient, stuff, GLOW } from './modelling.js';
 import { DECALS } from './car-decals.js';
 import {
-  onEnd, sideGlass, DARK_GLASS, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, BRAKE, RUN, AMBER, lamp
+  onEnd, sideGlass, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, farGrille, BRAKE, RUN, AMBER, lamp
 } from './car-body.js';
 
 // What is bolted on to the cars' bodies (car-body.js), and what is inside them: wheels, mirrors, wipers, lamps' insides,
@@ -24,12 +24,12 @@ const tilt = (b, mark, a, y, z) => {
  * A left wheel about its hub, its face towards +x. style: { rim (radius), width, spokes, twin (pairs), wide, dish, finish,
  * cap: a hubcap, steel: a plain steel wheel, dark: painted black }
  */
-function buildWheel(b, R, { rim, width, spokes = 5, twin = false, wide = 0.05, dish = 0.03, finish = SATIN, steel = false, cap = false, dark: black = false }, level) {
+function buildWheel(b, R, { rim, width, spokes = 5, twin = false, wide = 0.05, dish = 0.03, finish = SATIN, steel = false, cap = false, dark: black = false, out = 0 }, level) {
   if (black) finish = stuff(0x1a1b1d, 0.45);
   const n = [36, 20, 12, 8][level], h = width / 2, wall = R - rim;
   if (level === 3) {
-    const h1 = h * 0.8 + 0.06; // (out of the flat arch behind it, see addFarBody)
-    b.lathe([[0, h1], [rim, h1]], n, cap || steel ? finish : { ...finish, tint: finish.tint.map((v, i) => (i < 3 ? v * 0.55 : v)) });
+    const h1 = max(h * 0.8 + 0.06, out); // (out of the flat arch behind it, see addFarBody)
+    b.lathe([[0, h1], [rim, h1]], n, cap || steel ? finish : { ...finish, tint: finish.tint.map((v, i) => (i < 3 ? v * 0.8 : v)) });
     b.lathe([[rim, h1], [R, h1], [R, -h]], n, RUBBER);
     return;
   }
@@ -91,7 +91,7 @@ function addWells(b, s, f, level) {
 }
 
 /** One side of a car far away: a few rings of points on its body's surface, with patches for the lamps & wheel arches */
-function addFarBody(b, s, f) {
+function addFarBody(b, s, f, glass, pane) {
   const c = s.cabin, z0 = s.zRear, z1 = s.zFront;
   // Where a level ray from inside, at [x, z] = [0, from], leaves the body towards a point
   const out = (from, x, y, z) => {
@@ -100,12 +100,13 @@ function addFarBody(b, s, f) {
     for (let i = 0; i < 18; i++) { const t = (a + e) / 2; if (f(dx * t, y, from + dz * t) < 0) a = t; else e = t; }
     return [dx * a, y, from + dz * a];
   };
-  const patch = (rows, material) => {
+  const patch = (rows, material, hollow = false) => {
     for (let j = 0; j + 1 < rows.length; j++) {
       for (let i = 0; i + 1 < rows[j].length; i++) {
-        const q = [rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]], m = material(j, (q[0][2] + q[1][2]) / 2);
-        const k = q.map((p) => { const n = gradient(f, max(p[0], 1e-3), p[1], p[2]); return b.vertex(...p, p[0] ? n[0] : 0, n[1], n[2], m); });
-        b.index.push(k[0], k[2], k[1], k[0], k[3], k[2]);
+        const q = [rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]], m = material(j, (q[0][2] + q[1][2]) / 2, i);
+        const to = m ? b : glass, k = q.map((p) => { const n = gradient(f, max(p[0], 1e-3), p[1], p[2]); return to.vertex(...p, p[0] ? n[0] : 0, n[1], n[2], m ?? pane(i)); });
+        to.index.push(k[0], k[2], k[1], k[0], k[3], k[2]);
+        if (hollow && m && j < 2) b.quad(q, LINING); // (its inside)
       }
     }
   };
@@ -115,29 +116,58 @@ function addFarBody(b, s, f) {
   const rim = level((z) => f.edge(z) - 0.035), sill = level((z) => f.sill(z) + 0.05);
   patch([rim.map(([, , z]) => top(clamp(z, z0 + 0.1, z1 - 0.1))).map((p) => (p[2] < c.cowl && p[2] > c.deck ? [0, f.edge(p[2]), p[2]] : p)), rim, level((z) => lerp(f.sill(z), f.edge(z), 0.45)), sill, sill.map(([, y, z]) => [0, y, z])],
     (j, z) => (j === 3 ? UNDER : !j && s.bed && z < s.bed[1] ? PLASTIC : PAINT));
-  const ring = (y, back, front) => [[0, 1], [0.75, 1], [1, 0.9], [1, 0.6], [1, 0.35], [1, 0.1], [0.7, 0], [0, 0]].map(([x, t]) => {
+  // (with a corner where the side windows end)
+  const end = clamp((c.glassEnd - c.roofRear) / (c.roofFront - c.roofRear), 0.12, 0.8);
+  const ring = (y, back, front) => [[0, 1], [0.87, 1], [1, 0.92], [1, (0.92 + end) / 2], [1, end], [1, min(0.1, end * 0.5)], [0.7, 0], [0, 0]].map(([x, t]) => {
     const z = lerp(back, front, t);
     return out(clamp(z, c.roofRear + 0.15, c.roofFront - 0.15), x, y(clamp(z, back, front)), z);
   });
   const roof = ring((z) => f.roofY(clamp(z, c.roofRear, c.roofFront)) - 0.1, c.roofRear, c.roofFront);
   const foot = ring((z) => f.edge(z) + 0.05, c.deck, c.cowl);
-  const blind = s.blindFrom ? c.pillars[s.blindFrom - 1] : -9;
-  patch([roof.map(([, , z]) => top(clamp(z, c.roofRear, c.roofFront))), roof, foot, foot.map(([x, y, z]) => [x, y - 0.12, z])], (j, z) => (j === 1 && z > blind ? DARK_GLASS : PAINT));
+  patch([roof.map(([, , z]) => top(clamp(z, c.roofRear, c.roofFront))), roof, foot, foot.map(([x, y, z]) => [x, y - 0.12, z])], (j, _, i) => (j === 1 && (i === 0 || i === 2 || i === 3 || (i === 6 && !s.noBackGlass && !s.barnDoors)) ? null : PAINT), true);
   for (const wz of [s.wheelZ, -s.wheelZ]) {
     const x = f.side(f.shoulder(wz), wz) + 0.012, at = (r, a) => b.vertex(x, s.wheelRadius + sin(a) * r, wz + cos(a) * r, 1, 0, 0, UNDER);
     const middle = at(0, 0), arc = Array.from({ length: 7 }, (_, i) => at(f.archR, (i / 6) * (PI + 0.4) - 0.2));
     for (let i = 0; i < 6; i++) b.index.push(middle, arc[i + 1], arc[i]);
   }
   for (const [{ inner: [u0, y0, t0], outer: [u1, y1, t1] }, dir, m] of [[s.front.lamp, 1, FAR_HEAD], [s.rear.lamp, -1, BRAKE]]) {
+    // (in strips, round the corner)
     const p = (x, y) => {
       let a = 0, e = dir * 4;
       for (let i = 0; i < 16; i++) { const z = (a + e) / 2; if (f(x, y, z) < 0) a = z; else e = z; }
       return [x, y, a + dir * 0.03];
     };
-    const x1 = min(u1, f.W(dir * 2.2) - 0.12), quad = [p(u0, y0), p(x1, y1), p(x1, t1), p(u0, t0)];
-    b.quad(dir > 0 ? quad : quad.reverse(), m);
-    if (dir > 0) b.quad([p(0, y0 - 0.06), p(u0 - 0.08, y0 - 0.06), p(u0 - 0.05, t0), p(0, t0)], GLOSS);
+    const at = (t, y, out = 0.03) => { const [x, , z] = onEnd(s, f, dir, lerp(u0, u1, t), y); return [x + 0.02 * t, y, z + dir * out]; };
+    for (let i = 0; i < 3; i++) {
+      const [a, e] = [i / 3, (i + 1) / 3], quad = [at(a, lerp(y0, y1, a)), at(e, lerp(y0, y1, e)), at(e, lerp(t0, t1, e)), at(a, lerp(t0, t1, a))];
+      b.quad(dir > 0 ? quad : quad.reverse(), m);
+    }
+    for (const t of dir > 0 ? s.front.lamp.projectors : []) {
+      const y = lerp((y0 + t0) / 2, (y1 + t1) / 2, t), h = min((t0 - y0) * 0.36, 0.05), w = h / (u1 - u0);
+      b.quad([at(t - w, y - h, 0.04), at(t + w, y - h, 0.04), at(t + w, y + h, 0.04), at(t - w, y + h, 0.04)], HEAD);
+    }
+    if (dir > 0) b.quad([p(0, y0 - 0.06), p(u0 - 0.08, y0 - 0.06), p(u0 - 0.05, t0), p(0, t0)], farGrille(s.front.grille));
   }
+}
+
+/** What the windows show from afar: everything below them as one dark sheet, seats & a driver, a box for each part */
+function addFarCabin(b, s, f, driver) {
+  const c = s.cabin, rows = s.interior.seats, w = f.W(0) - 0.09, seatY = s.seatY ?? f.edge(0) - 0.4, tall = s.seatTall ?? 0.58;
+  const y = (z) => f.edge(z) - 0.03;
+  b.quad([[-w, y(c.cowl), c.cowl], [w, y(c.cowl), c.cowl], [w, y(c.deck), c.deck], [-w, y(c.deck), c.deck]], CARPET);
+  const fabric = s.leather ? LEATHER : CLOTH, back = (x, z, half) => b.box([x, seatY + tall / 2, z - 0.08], [half, tall / 2, 0.06], fabric);
+  rows.forEach((z, i) => {
+    if (i) back(0, z, w - 0.09);
+    for (const x of [-0.38, 0.38]) {
+      if (!i) back(x, z, 0.24);
+      b.box([x, seatY + tall + 0.08, z - 0.17], [0.11, 0.07, 0.04], fabric);
+    }
+  });
+  if (!driver) return;
+  const { shirt, skin, hair } = looks(s), x = s.driverX ?? 0.38, z = rows[0] + 0.06;
+  b.box([x, seatY + 0.34, z + 0.1], [0.2, 0.19, 0.1], shirt);
+  b.box([x, seatY + 0.66, z + 0.03], [0.062, 0.14, 0.08], skin);
+  b.box([x, seatY + 0.775, z + 0.025], [0.07, 0.045, 0.092], hair);
 }
 
 /** A decal's rectangle in the atlas of car-decals.js as [u0, v0, u1, v1] on a flat quad, facing forwards (dir 1) or back (-1) */
@@ -192,11 +222,11 @@ function addSide(b, s, f, level) {
     const pts = Array.from({ length: 9 }, (_, i) => { const t = i / 8, zz = lerp(c.roofFront - 0.12, c.roofRear + 0.12, t); return [f.rail(zz) - 0.07, f.roofY(zz) + (i % 8 ? 0.024 : -0.03), zz]; });
     b.tube(pts, [0.014, 0.014], level < 1 ? 8 : 4, s.railDark ? GLOSS : SATIN);
   }
-  if (level < 1) addLampInsides(b, s, f);
+  if (level < 3) addLampInsides(b, s, f, level);
 }
 
 /** Projectors with their bezels behind the headlamps' lenses, and the running light */
-function addLampInsides(b, s, f) {
+function addLampInsides(b, s, f, level) {
   const { inner: [u0, b0, t0], outer: [u1, b1, t1], projectors = [0.4], bowls, drl } = s.front.lamp;
   const place = (u, y, sink) => { // on the car's face at u round the corner
     const [x, , z] = onEnd(s, f, 1, u, y);
@@ -206,13 +236,15 @@ function addLampInsides(b, s, f) {
   for (const t of projectors) {
     const u = lerp(u0, min(u1, 1.05), t), y = lerp((b0 + t0) / 2, (b1 + t1) / 2, t), r = min((t0 - b0) * (bowls ? 0.46 : 0.36), 0.052);
     const [[x, , z]] = place(u, y, 0.045);
-    b.lathe([[0, 0.012], [r * 0.5, 0.009], [r * 0.8, 0]], 18, HEAD, { at: [x, y, z], axis: 'z' });
-    b.lathe([[r * 0.8, 0.002], [r, 0.024], [r * 1.08, 0.022], [r * 1.08, -0.01]], 18, bowls ? BOWL : CHROME, { at: [x, y, z], axis: 'z' });
+    const round = [18, 12, 8][level];
+    b.lathe(level < 2 ? [[0, 0.012], [r * 0.5, 0.009], [r * 0.8, 0]] : [[0, 0.012], [r * 0.8, 0]], round, HEAD, { at: [x, y, z], axis: 'z' });
+    b.lathe(level < 2 ? [[r * 0.8, 0.002], [r, 0.024], [r * 1.08, 0.022], [r * 1.08, -0.01]] : [[r * 0.8, 0], [r * 1.08, 0.022]], round, bowls ? BOWL : CHROME, { at: [x, y, z], axis: 'z' });
   }
   const strip = (from, to, m) => {
     const pts = [];
-    for (let i = 0; i <= 10; i++) { const t = i / 10, [p] = place(lerp(from[0], to[0], t), lerp(from[1], to[1], t), 0.016); pts.push(p); }
-    b.tube(pts, [0.004, 0.005], 6, m);
+    const n = [10, 5, 2][level];
+    for (let i = 0; i <= n; i++) { const t = i / n, [p] = place(lerp(from[0], to[0], t), lerp(from[1], to[1], t), 0.016); pts.push(p); }
+    b.tube(pts, [0.004, 0.005], level ? 4 : 6, m, { caps: !level });
   };
   const lo = 0.013;
   if (drl === 'under' || drl === 'l' || drl === 'clamp') strip([u0 + 0.02, b0 + lo], [u1 - 0.02, b1 + lo], RUN);
@@ -324,7 +356,7 @@ function addDashboard(b, s, f, level, y0) {
   b.quad([[-half, y0, zd + 0.3], [half, y0, zd + 0.3], [half, yt, zd + 0.3], [-half, yt, zd + 0.3]].reverse(), CARPET);
   const dx = s.driverX ?? 0.38;
   // The instruments under their hood, vents, screen, radio & glovebox
-  b.box([dx, yt + 0.02, zd + 0.1], [0.19, 0.045, 0.08], LEATHER, 0.03, level ? 1 : 3);
+  b.box([dx, yt + 0.02, zd + 0.1], [0.19, 0.045, 0.08], LEATHER, 0.03, [3, 1, 0][level]);
   const face = (x, y, w, h, m, z = zd + 0.017) => b.quad([[x + w, y - h, z], [x - w, y - h, z], [x - w, y + h, z], [x + w, y + h, z]], m);
   face(dx, yt + 0.02, 0.15, 0.032, SCREEN, zd + 0.019);
   if (level < 2) {
@@ -341,7 +373,7 @@ function addDashboard(b, s, f, level, y0) {
     b.tube([[0, y0 + 0.24, zd - 0.16], [0, y0 + 0.34, zd - 0.19]], 0.012, 6, CHROME);
     b.box([0, y0 + 0.36, zd - 0.195], [0.022, 0.028, 0.026], LEATHER, 0.02, 2);
   }
-  addSteeringWheel(b, dx, yt - 0.04, zd - 0.1, level);
+  if (level < 2) addSteeringWheel(b, dx, yt - 0.04, zd - 0.1, level);
 }
 
 /** Someone sitting: head, neck, trunk & arms on the wheel */
@@ -361,6 +393,8 @@ function addPerson(b, x, z, y, level, { shirt, skin, hair, drives = true, wheel 
   for (const e of [-0.1, 0.1]) if (level < 2) b.tube([[x + e, y + 0.07, z + 0.16], [x + e, y + 0.1, z + 0.6]], 0.075, 7, stuff(0x20242e, 0.9));
 }
 
+const looks = (s) => (s.person === 'officer' ? { shirt: stuff(0x0c1424, 0.9), skin: stuff(0x8a5a40, 0.6), hair: stuff(0x0a0e18, 0.7) } : { shirt: stuff(0x39465c, 0.9), skin: stuff(0xa9785a, 0.6), hair: stuff(0x17120f, 0.9) });
+
 /** Everything seen through the windows */
 function addCabin(b, s, f, level, { driver = true } = {}) {
   const c = s.cabin, rows = s.interior.seats, y0 = f.sill(0) + 0.07;
@@ -368,7 +402,7 @@ function addCabin(b, s, f, level, { driver = true } = {}) {
   const zEnd = rows[rows.length - 1] - 0.25;
   const w = f.W(0) - 0.09;
   b.quad([[-w, y0, c.cowl - 0.1], [w, y0, c.cowl - 0.1], [w, y0, zEnd], [-w, y0, zEnd]], CARPET);
-  if (level < 2) addDashboard(b, s, f, level, y0);
+  addDashboard(b, s, f, level, y0);
   rows.forEach((z, i) => {
     if (i === 0) for (const e of [-1, 1]) addSeat(b, e * 0.38, z, seatY, 0.255, level, { fabric, tall });
     else addSeat(b, 0, z, seatY + 0.02, w - 0.09, level, { fabric, tall: tall - 0.03, heads: [-0.38, 0.38] });
@@ -390,8 +424,8 @@ function addCabin(b, s, f, level, { driver = true } = {}) {
     }
   }
   if (driver) {
-    const zd = min(rows[0] + 0.86, c.cowl - 0.38), look = s.person === 'officer' ? { shirt: stuff(0x0c1424, 0.9), skin: stuff(0x8a5a40, 0.6), hair: stuff(0x0a0e18, 0.7) } : { shirt: stuff(0x39465c, 0.9), skin: stuff(0xa9785a, 0.6), hair: stuff(0x17120f, 0.9) };
-    addPerson(b, s.driverX ?? 0.38, rows[0] + 0.06, seatY - 0.02, level, { ...look, wheel: [f.edge(c.cowl) - 0.02, zd - 0.12] });
+    const zd = min(rows[0] + 0.86, c.cowl - 0.38);
+    addPerson(b, s.driverX ?? 0.38, rows[0] + 0.06, seatY - 0.02, level, { ...looks(s), wheel: [f.edge(c.cowl) - 0.02, zd - 0.12] });
   }
 }
 
@@ -462,4 +496,4 @@ function addPoliceKit(b, s, f, level) {
   } else (b.later ??= []).push(() => addSideDecal(b, f, s.doors[0], s.doors[2], 0.69, 0.92, DECALS.nypd, 3, PAINT));
 }
 
-export { addSideDecal, addPerson, addSeat, addSteeringWheel, addTaxiSigns, addPoliceKit, buildWheel, addWells, addFarBody, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };
+export { addSideDecal, addPerson, addSeat, addSteeringWheel, addTaxiSigns, addPoliceKit, buildWheel, addWells, addFarBody, addFarCabin, addPlate, addSide, addMiddle, addCabin, tilt, LINING, TRIM, GREY, LEATHER, CLOTH, CARPET };

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { modelCar, BODY_SPECS } from '../js/car-models.js';
 
 // The most triangles a body with its four wheels & glass may have at each level of detail
-const BUDGET = [150000, 48000, 14000, 3000];
+const BUDGET = [150000, 50000, 23000, 3500];
 
 for (const kind of Object.keys(BODY_SPECS)) {
   test(`${kind}: every level of detail is a whole vehicle within its budget`, () => {
@@ -12,7 +12,7 @@ for (const kind of Object.keys(BODY_SPECS)) {
       const { body, glass, wheel } = modelCar(kind, level);
       const triangles = body.triangles + (glass?.triangles ?? 0) + wheel.triangles * 4;
       assert.ok(triangles < BUDGET[level], `level ${level} has ${triangles} triangles`);
-      assert.equal(!!glass, level < 2, 'the near levels have clear glass');
+      assert.ok(glass, 'clear glass, with a cabin behind it');
       const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
       for (const b of [body, glass, wheel]) {
         if (!b) continue;

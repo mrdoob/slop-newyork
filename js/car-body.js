@@ -20,11 +20,11 @@ const CHROME = stuff(0xd4d8dc, 0.12, { metal: 1 });
 const SATIN = stuff(0x9a9ea3, 0.35, { metal: 1 });
 const STEEL = stuff(0x55585c, 0.5, { metal: 1 });
 const BOWL = stuff(0xb8bcc2, 0.18, { metal: 1 });
-const DARK_GLASS = stuff(0x06080a, 0.04, { metal: 0.004 });
 
 const lamp = (hex, glow, power = 1, rough = 0.12) => stuff(hex, rough, { metal: 0.004, glow, power });
 const HEAD = lamp(0xe8eef4, GLOW.HEAD);
-const FAR_HEAD = lamp(0x9aa1a8, GLOW.HEAD); // (seen from afar: its dark inside & bright lens in one)
+const FAR_HEAD = stuff(0x2e3236, 0.25, { metal: 0.004 }); // (the inside of a headlamp from afar, around the projectors)
+const farGrille = (g) => (!g || g.solid ? GLOSS : stuff(g.dark ? 0x141517 : 0x26292c, 0.4, { metal: 0.3 })); // (likewise, its bars & the gaps between them)
 const RUN = lamp(0xe8eef4, GLOW.RUN);
 const AMBER = lamp(0xc85a08, GLOW.TURN);
 const TAIL = lamp(0x6a0508, GLOW.TAIL, 0.35);
@@ -246,7 +246,8 @@ function cutSkin(s, f, level, lining = false) {
   const foot = (x, y, z) => y - f.sill(z) - 0.012;
   if (level === 2) skin.fine(foot, q.cut);
   skin.cut(foot, 'under', [0]);
-  if (s.cladding) skin.cut((x, y) => y - s.cladding, 'clad', [0]);
+  // (the bumper in front is painted: nearby, its seam cuts it out of the cladding)
+  if (s.cladding) skin.cut((x, y, z) => max(y - s.cladding, level > 1 ? z - s.wheelZ - 0.25 : -1), 'clad', [0]);
 
   // A pickup's bed, open
   if (s.bed) {
@@ -292,7 +293,7 @@ function cutSkin(s, f, level, lining = false) {
     }
   }
   if (front.intake) panel(front.intake.outline, front.intake.round, 'intake');
-  if (level < 2 && front.fogs) {
+  if (front.fogs) {
     const [x, y, w, h] = front.fogs, p = shape([[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]], min(w, h) * 0.6);
     fine((u, v, z) => (near(z, 0.6) ? p(uf(u, z), v) : 1), 0.03);
     skin.cut((u, v, z) => (near(z, 0.6) ? p(uf(u, z), v) : 1), 'fog', [0, 'clad']);
@@ -391,5 +392,5 @@ function shutLines(s, f, skin, dlo, { near, far, level }) {
 
 export {
   bodyShape, onEnd, cutter, sideGlass, lampOutline, mirrored, cutSkin, DETAIL,
-  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, DARK_GLASS, HEAD, FAR_HEAD, RUN, AMBER, TAIL, LENS, TAIL_BAR, BRAKE, REVERSE, lamp
+  PAINT, GAP, SEAM, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, farGrille, RUN, AMBER, TAIL, LENS, TAIL_BAR, BRAKE, REVERSE, lamp
 };

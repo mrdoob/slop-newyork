@@ -1955,7 +1955,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     if (hasView && !visible(c.x, c.z, 18)) return;
 
     const L = lampState(c);
-    fleet.add(c.bodyType, Math.hypot(c.x - camX, camY, c.z - camZ), c.x, 0, c.z, rotY, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, L, c.dirt);
+    fleet.add(c, c.bodyType, Math.hypot(c.x - camX, camY, c.z - camZ), c.x, 0, c.z, rotY, c.pitch, c.roll, 0, c.wheelSpin, c.steer, c.paint, L, c.dirt);
     if (glare) glare.add(spec, bodyMatrix(c), L, lampTint(c.blinkPhase));
 
     // Soft Under-Car Contact Shadow (AO) stays flat on the asphalt, sized to the body kind
@@ -1984,7 +1984,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, p
     busShadowInst.setMatrixAt(i, dummy.matrix);
 
     const L = lampState(b);
-    fleet.add('bus', Math.hypot(b.x - camX, camY, b.z - camZ), b.x, 0, b.z, rotY, b.pitch, b.roll, 0, b.wheelSpin, b.steer, b.paint, L, b.dirt);
+    fleet.add(b, 'bus', Math.hypot(b.x - camX, camY, b.z - camZ), b.x, 0, b.z, rotY, b.pitch, b.roll, 0, b.wheelSpin, b.steer, b.paint, L, b.dirt);
     if (glare) glare.add(BODY_SPECS.bus, bodyMatrix(b), L, 1);
     considerLit(b, sinY, cosY);
   }
@@ -2489,7 +2489,7 @@ function createHighwayTraffic(scene, lanes, fleet, crunch = () => {}, glare = nu
       const pitch = -Math.atan(slope);
       lamps[0] = c.acc < -1.2 ? 1 : 0;
       c.spin = (c.spin + (c.v * dt) / BODY_SPECS[c.kind].wheelRadius) % (Math.PI * 2);
-      fleet.add(c.kind, Math.sqrt(d2), x, y, z, yaw, 0, 0, pitch, c.spin, 0, c.paint, lamps, c.dirt);
+      fleet.add(c, c.kind, Math.sqrt(d2), x, y, z, yaw, 0, 0, pitch, c.spin, 0, c.paint, lamps, c.dirt);
       if (glare && dip >= 1) glare.add(BODY_SPECS[c.kind], m4.compose(pos.set(x, y, z), q.setFromEuler(euler.set(pitch, yaw, 0)), ONE), lamps, c.tint, ease(dip));
 
       if (d2 < HWY_LIGHT_DIST_SQ && dip > 1) {

@@ -2,16 +2,16 @@ import { Builder, clamp } from './modelling.js';
 import { BODY_SPECS } from './car-specs.js';
 import { BUS_SPEC, modelBus } from './bus.js';
 import * as body from './car-body.js';
-import { buildWheel, addWells, addFarBody, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
+import { buildWheel, addWells, addFarBody, addFarCabin, addPlate, addSide, addMiddle, addCabin, LINING, TRIM } from './car-parts.js';
 import { addTaxiSigns, addPoliceKit } from './car-parts.js';
 import { DECALS } from './car-decals.js';
 
 // Puts a car together at a level of detail: 0 close by, with a cabin behind clear glass, to 3 far away
 
-const { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, DARK_GLASS, RUN, TAIL, LENS, TAIL_BAR, BRAKE, AMBER, REVERSE } = body;
+const { PAINT, GAP, PLASTIC, UNDER, GLOSS, CHROME, SATIN, BOWL, RUN, TAIL, LENS, TAIL_BAR, BRAKE, AMBER, REVERSE } = body;
 
 function regionsOf(s, level) {
-  const clear = level < 2, deep = level === 0 ? 1 : 0;
+  const deep = level === 0 ? 1 : 0;
   const front = s.front, grille = front.grille ?? {};
   const bar = grille.dark ? GLOSS : CHROME;
   const r = {
@@ -20,23 +20,23 @@ function regionsOf(s, level) {
     frame: { m: GLOSS, sink: 0.002 * deep }, frit: { m: GLOSS, sink: 0.004 * deep }, frit2: { m: GLOSS, sink: 0.004 * deep },
     arch: { open: 0.035, m: UNDER, wall: PAINT }, arch2: { open: 0.035, m: UNDER, wall: PAINT },
     clad: { m: PLASTIC }, bumper: { m: s.chrome ? CHROME : PLASTIC }, bumper2: { m: PLASTIC },
-    head: { m: level ? body.FAR_HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC },
+    head: { m: BOWL, sink: 0.05, wall: PLASTIC }, // (the same at every level, or the lamps would pop)
     ...(s.rear.shelf
       ? { bezel: { m: GAP, sink: 0.004 * deep, wall: PAINT }, tail: { m: TAIL_BAR, sink: 0.001 * deep }, lens: { m: LENS, sink: 0.007 * deep, wall: TAIL }, rib: { m: TAIL, sink: 0.007 * deep, wall: TAIL } }
       : { tail: { m: TAIL, sink: 0.003 * deep, wall: GAP }, lens: { m: TAIL_BAR, sink: 0.006 * deep, wall: TAIL } }),
     brake: { m: BRAKE, sink: 0.006 * deep, wall: TAIL },
     turn: { m: s.rear.lamp.turn === 'amber' ? AMBER : BRAKE, sink: 0.006 * deep, wall: TAIL }, reverse: { m: REVERSE, sink: 0.006 * deep, wall: TAIL },
-    grilleFrame: { m: grille.blackFrame ? GLOSS : CHROME }, grille: { m: GAP, sink: 0.05 * deep, wall: PLASTIC }, bar: { m: bar, sink: 0.012 * deep },
-    intake: { m: GAP, sink: 0.05 * deep, wall: PLASTIC }, fog: { m: level ? RUN : BOWL, sink: 0.03 * deep, wall: PLASTIC },
+    grilleFrame: { m: grille.blackFrame ? GLOSS : CHROME }, grille: { m: level > 1 && !grille.solid ? body.farGrille(grille) : GAP, sink: 0.05 * deep, wall: PLASTIC }, bar: { m: bar, sink: 0.012 * deep },
+    intake: { m: GAP, sink: 0.05 * deep, wall: PLASTIC }, fog: { m: BOWL, sink: 0.03, wall: PLASTIC },
     bed: { open: s.bed?.[3] ?? 0.1, m: PLASTIC },
     valance: { m: PLASTIC, sink: 0.012 * deep }, press: { m: PAINT, sink: 0.014 * deep }, well: { m: s.bed ? PLASTIC : PAINT, sink: 0.02 * deep },
     skid: { m: SATIN }, applique: { m: GLOSS, sink: 0.004 * deep }
   };
   for (let i = 0; i < 4; i++) {
     r[`door${i}`] = { m: PAINT };
-    for (const name of [`side${i}`, 'front', 'back']) r[name] = clear ? { open: 0.036, m: body.RUBBER } : { m: DARK_GLASS };
+    for (const name of [`side${i}`, 'front', 'back']) r[name] = { open: 0.036, m: body.RUBBER };
   }
-  if (clear && s.blindFrom) for (let i = s.blindFrom; i < 4; i++) r[`side${i}`] = { m: PAINT };
+  if (s.blindFrom) for (let i = s.blindFrom; i < 4; i++) r[`side${i}`] = { m: PAINT };
   return r;
 }
 
@@ -69,12 +69,12 @@ function modelCar(kind, level, { driver = true } = {}) {
   const s = BODY_SPECS[kind], f = body.bodyShape(s);
   const b = new Builder(), glass = new Builder(), wheel = new Builder();
   const skin = level < 3 && remember(`${s.skin}${level}`, () => body.cutSkin(s, f, level).skin);
-  if (skin) b.surface(skin, regionsOf(s, level)); else addFarBody(b, s, f);
-  if (level < 2) {
+  if (skin) b.surface(skin, regionsOf(s, level)); else addFarBody(b, s, f, glass, (i) => (s.privacyGlass && i > 2 ? PRIVACY : GLASS));
+  if (level < 3) {
     // The lining: the skin again, coarser, from inside
     const c = s.cabin;
-    const lining = remember(`${s.skin}lining`, () => {
-    const { skin: lining } = body.cutSkin(s, f, 1, true);
+    const lining = remember(`${s.skin}lining${Math.max(level, 1)}`, () => {
+    const { skin: lining } = body.cutSkin(s, f, Math.max(level, 1), true);
     const keep = [[], []];
     lining.R.forEach((region, i) => {
       const z = [0, 1, 2].reduce((a, k) => a + lining.P[lining.T[i * 3 + k] * 3 + 2] / 3, 0);
@@ -91,7 +91,7 @@ function modelCar(kind, level, { driver = true } = {}) {
     glass.surface(skin, {
       ...Object.fromEntries(['front', 'side0', ...(s.privacyGlass ? [] : ['side1', 'side2', 'back'])].map((k) => [k, { m: GLASS, sink: 0.006, noWall: true }])),
       ...(s.privacyGlass ? Object.fromEntries(['side1', 'side2', 'back'].map((k) => [k, { m: PRIVACY, sink: 0.006, noWall: true }])) : {}),
-      ...(level === 0 ? { head: { m: GLASS, sink: 0.001, noWall: true }, fog: { m: GLASS, sink: 0.001, noWall: true } } : {})
+      head: { m: GLASS, sink: 0.001, noWall: true }, fog: { m: GLASS, sink: 0.001, noWall: true }
     });
   }
   if (skin) addWells(b, s, f, level);
@@ -103,12 +103,10 @@ function modelCar(kind, level, { driver = true } = {}) {
   glass.mirror([0, 0]);
   for (const add of b.later ?? []) add();
   addMiddle(b, s, f, level);
-  if (level < 2) {
-    addCabin(b, s, f, level, { driver });
-    addPlate(b, f, s.plates[0], 1, s.zFront - 0.8, DECALS[kind === 'taxi' ? 'plateTaxi' : 'plate0']);
-    addPlate(b, f, s.plates[1], -1, s.zRear + 0.8, DECALS[kind === 'taxi' ? 'plateTaxi' : 'plate0'], level || !s.rear.shelf ? 0 : 0.018);
-  }
-  buildWheel(wheel, s.wheelRadius, s.wheel, level);
+  if (level < 3) addCabin(b, s, f, level, { driver }); else addFarCabin(b, s, f, driver);
+  addPlate(b, f, s.plates[0], 1, s.zFront - 0.8, DECALS[kind === 'taxi' ? 'plateTaxi' : 'plate0'], 0, undefined, level < 3);
+  addPlate(b, f, s.plates[1], -1, s.zRear + 0.8, DECALS[kind === 'taxi' ? 'plateTaxi' : 'plate0'], level || !s.rear.shelf ? 0 : 0.018, undefined, level < 3);
+  buildWheel(wheel, s.wheelRadius, { ...s.wheel, out: f.side(f.shoulder(s.wheelZ), s.wheelZ) + 0.03 - s.wheelX }, level);
   const made = { spec: s, f, body: b, glass: glass.triangles ? glass : null, wheel };
   _cache.set(key, made);
   return made;
