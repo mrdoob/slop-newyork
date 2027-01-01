@@ -165,9 +165,11 @@ function addFarCabin(b, s, f, driver) {
   });
   if (!driver) return;
   const { shirt, skin, hair } = looks(s), x = s.driverX ?? 0.38, z = rows[0] + 0.06;
+  const [from] = b.mark();
   b.box([x, seatY + 0.34, z + 0.1], [0.2, 0.19, 0.1], shirt);
   b.box([x, seatY + 0.66, z + 0.03], [0.062, 0.14, 0.08], skin);
   b.box([x, seatY + 0.775, z + 0.025], [0.07, 0.045, 0.092], hair);
+  b.driver = [from, b.mark()[0]];
 }
 
 /** A decal's rectangle in the atlas of car-decals.js as [u0, v0, u1, v1] on a flat quad, facing forwards (dir 1) or back (-1) */
@@ -425,7 +427,9 @@ function addCabin(b, s, f, level, { driver = true } = {}) {
   }
   if (driver) {
     const zd = min(rows[0] + 0.86, c.cowl - 0.38);
+    const [from] = b.mark();
     addPerson(b, s.driverX ?? 0.38, rows[0] + 0.06, seatY - 0.02, level, { ...looks(s), wheel: [f.edge(c.cowl) - 0.02, zd - 0.12] });
+    b.driver = [from, b.mark()[0]]; // (the vertices that a parked car hides)
   }
 }
 
