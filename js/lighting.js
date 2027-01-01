@@ -78,7 +78,7 @@ const TIME_PRESETS = {
     sunDir: skyDirection(71, 180), // solar noon, 12:57
     lightColor: 0xfff5e8,
     lightIntensity: 6.6,
-    hemiSky: 0xaad2ff,
+    hemiSky: 0xcfe0ff, // with the environment's, the light of a clear sky: about 10,000 K
     hemiGround: 0xb89678, // Warm sunlit masonry & pavement bounce
     hemiIntensity: 1.58,
     skyTop: 0x225ea8,
@@ -92,10 +92,10 @@ const TIME_PRESETS = {
     mieCoefficient: 0.02, // the clearest air of the day
     cloudCoverage: 0.32,
     cloudDensity: 0.35,
-    skyExposure: 0.07,
+    skyExposure: 0.06,
     nightFactor: 0.0,
-    glowZenith: 0x000000,
-    glowHorizon: 0x000000
+    glowZenith: 0x3a4048, // the light scattered more than once, which whitens the sky: without it, it and the shade turn teal
+    glowHorizon: 0x7a8694
   },
   twilight: {
     id: 'twilight',
