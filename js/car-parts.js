@@ -1,7 +1,7 @@
 import { PI, clamp, lerp, gradient, stuff, GLOW } from './modelling.js';
 import { DECALS } from './car-decals.js';
 import {
-  sideGlass, DARK_GLASS, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, BRAKE, RUN, AMBER, lamp
+  onEnd, sideGlass, DARK_GLASS, PAINT, PLASTIC, UNDER, RUBBER, GLOSS, CHROME, SATIN, STEEL, BOWL, HEAD, FAR_HEAD, BRAKE, RUN, AMBER, lamp
 } from './car-body.js';
 
 // What is bolted on to the cars' bodies (car-body.js), and what is inside them: wheels, mirrors, wipers, lamps' insides,
@@ -199,13 +199,7 @@ function addSide(b, s, f, level) {
 function addLampInsides(b, s, f) {
   const { inner: [u0, b0, t0], outer: [u1, b1, t1], projectors = [0.4], bowls, drl } = s.front.lamp;
   const place = (u, y, sink) => { // on the car's face at u round the corner
-    let z = s.zFront, x = u;
-    for (let i = 0; i < 30; i++) {
-      x = u - max(0, s.zFront - 0.2 - z);
-      const d = f(x, y, z);
-      if (abs(d) < 5e-4) break;
-      z -= d;
-    }
+    const [x, , z] = onEnd(s, f, 1, u, y);
     const n = gradient(f, x, y, z, [0, 0, 0]);
     return [[x - n[0] * sink, y, z - n[2] * sink], n];
   };

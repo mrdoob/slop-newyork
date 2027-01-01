@@ -17,6 +17,10 @@ function loadModule(source, { imports = {}, globals = {}, filename = 'module.js'
     const fields = names(bindings.slice(1, -1)).map(([name, local]) => `${name}: ${local}`);
     return `const { ${fields.join(', ')} } = ${target};`;
   });
+  code = code.replace(/^import\s+([\w$]+)\s+from\s+(['"])([^'"\n]+)\2\s*;/gm, (_declaration, name, _quote, specifier) => {
+    if (!Object.hasOwn(imports, specifier)) throw new Error(`Missing import stub: ${specifier}`);
+    return `const { default: ${name} } = imports[${JSON.stringify(specifier)}];`;
+  });
   code = code.replace(/^export\s*\{([^}]+)\}\s*;/gm, (_declaration, bindings) => {
     exported.push(...names(bindings));
     return '';

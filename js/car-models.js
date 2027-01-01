@@ -45,6 +45,16 @@ const PRIVACY = { tint: [0, 0, 0, 1], finish: [0.03, 0, 0, 1] };
 
 const _cache = new Map(), _skins = new Map();
 const remember = (key, make) => { if (!_skins.has(key)) _skins.set(key, make()); return _skins.get(key); };
+
+// Where the low beam & the tail lamp of the left (+x) side are, for the light they cast (traffic.js): on the body's skin, in
+// front of the outer projector & at the middle of the tail lamp
+for (const s of Object.values(BODY_SPECS)) {
+  const f = body.bodyShape(s);
+  const at = ({ inner: [u0, b0, t0], outer: [u1, b1, t1] }, dir, reach, t) =>
+    body.onEnd(s, f, dir, u0 + (Math.min(u1, reach) - u0) * t, (b0 + t0 + (b1 + t1 - b0 - t0) * t) / 2);
+  s.headlight = at(s.front.lamp, 1, 1.05, (s.front.lamp.projectors ?? [0.4]).at(-1));
+  s.taillight = at(s.rear.lamp, -1, 1, 0.5);
+}
 BODY_SPECS.bus = BUS_SPEC;
 
 /** { body, glass, wheel }: Builders. wheel: the left one, about its hub. `driver`: with someone at the wheel */

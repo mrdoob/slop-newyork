@@ -40,7 +40,7 @@ function keyboardHarness(nyc = {}) {
       './helicopter.js': {},
       './bicycle.js': {},
       './pedestrians.js': {},
-      './vehicle-lights.js': {},
+      './vehicle-lights.js': { lampScale: () => 0 },
       './landmarks.js': {},
       './park-ground.js': { parkGroundHeight: () => null, parkTerrainHeight: () => null },
       './building-collision.js': polygonCollision,
