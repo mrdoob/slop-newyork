@@ -892,7 +892,7 @@ test('extended cascade ceiling preserves texel-snapped X/Y bounds, downstream fa
   }
 });
 
-test('changing the time of day blends: the sun moves across the sky, and between sun and moon the light fades out and in', () => {
+test('changing the time of day blends: the sun moves across the sky, sets and rises, and the moon takes over below the horizon', () => {
   const clock = { ms: 0, now() { return this.ms; } };
   const { LightingSystem, THREE, cityUniforms } = loadLighting({ performance: clock });
   const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true });
@@ -912,33 +912,47 @@ test('changing the time of day blends: the sun moves across the sky, and between
   const midday = { dir: light.position.clone(), intensity: light.intensity, glow: cityUniforms.uInteriorGlow.value };
   lighting.applyPreset('midday', true);
   assert.ok(angle(midday.dir, light.position) < 1e-9 && midday.intensity === light.intensity, 'ends exactly on the preset');
-  assert.ok(Math.abs(angle(golden.dir, halfway.dir) + angle(halfway.dir, midday.dir) - angle(golden.dir, midday.dir)) < 1e-6
+  assert.ok(halfway.dir.y > golden.dir.y && halfway.dir.y < midday.dir.y
     && angle(golden.dir, halfway.dir) > 0.3 && angle(halfway.dir, midday.dir) > 0.3, 'the sun moves along the sky');
   assert.ok(halfway.intensity > golden.intensity && halfway.intensity < midday.intensity);
   assert.ok(halfway.glow < golden.glow && halfway.glow > midday.glow);
 
-  // midday to midnight: the sun fades out where it is, then the moon fades in where it is
-  lighting.transitionTo('midnight', 2);
-  const moonDir = lighting.to.lightDir;
-  let darkest = Infinity, previous = Infinity, rising = false;
-  for (let ms = 0; ms <= 2000; ms += 50) {
-    at(2000 + ms);
-    assert.ok(angle(light.position, midday.dir) < 1e-9 || angle(light.position, moonDir) < 1e-9, `no swing at ${ms} ms`);
-    darkest = Math.min(darkest, light.intensity);
-    if (light.intensity > previous) rising = true;
-    else assert.ok(!rising || light.intensity === previous, `fades out, then in (${ms} ms)`);
-    previous = light.intensity;
+  // between day and night the sun goes all the way to the horizon, where its light is out, and the moon takes over
+  let now = 2000;
+  for (const [day, night] of [['midday', 'midnight'], ['golden', 'twilight'], ['midday', 'twilight'], ['golden', 'midnight']]) {
+    for (const [from, to] of [[day, night], [night, day]]) {
+      lighting.applyPreset(from, true);
+      const start = { dir: light.position.clone(), intensity: light.intensity };
+      lighting.transitionTo(to, 2);
+      let previous = start, lowest = Infinity;
+      for (let ms = 0; ms <= 2000; ms += 10) {
+        at(now + ms);
+        const shown = { dir: light.position.clone(), intensity: light.intensity };
+        const label = `${from} to ${to}, ${ms} ms`;
+        assert.ok(shown.dir.y >= 0 && Math.abs(shown.dir.length() - 1) < 1e-6, `never from below (${label})`);
+        assert.ok(Math.abs(shown.intensity - previous.intensity) < 1, `no jump in strength (${label})`);
+        const turned = angle(shown.dir, previous.dir);
+        assert.ok(turned < 0.03 || Math.max(shown.intensity, previous.intensity) < 1, `no jump while it shines (${label})`);
+        if (!lighting.state.moon) lowest = Math.min(lowest, shown.dir.y);
+        previous = shown;
+      }
+      assert.ok(lowest < 0.05, `the sun gets down to the horizon (${from} to ${to}: ${lowest})`);
+      const end = light.intensity;
+      lighting.applyPreset(to, true);
+      assert.ok(Math.abs(end - light.intensity) < 1e-9 && angle(previous.dir, light.position) < 1e-9, 'ends on the preset');
+      now += 2000;
+    }
   }
-  assert.ok(darkest < 1e-9 && Math.abs(light.intensity - 0.5) < 1e-9, 'dark between the two, the moon at the end');
 
   // changing again partway through carries on from what is shown, without a jump
+  lighting.applyPreset('midnight', true);
   lighting.transitionTo('golden', 2);
-  at(4600);
+  at(now + 1500);
   const shown = { intensity: light.intensity, dir: light.position.clone(), glow: cityUniforms.uInteriorGlow.value };
   lighting.transitionTo('twilight', 2);
-  at(4600);
+  at(now + 1500);
   assert.ok(Math.abs(light.intensity - shown.intensity) < 1e-9 && angle(light.position, shown.dir) < 1e-9
     && Math.abs(cityUniforms.uInteriorGlow.value - shown.glow) < 1e-9, 'no jump when changing partway through');
-  at(6600);
+  at(now + 3500);
   assert.ok(Math.abs(cityUniforms.uInteriorGlow.value - 1.25) < 1e-9, 'and it arrives at the new time of day');
 });
