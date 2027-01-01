@@ -22,6 +22,7 @@ function noise(x, y) {
   return a + (b - a) * s + (c - a + (a - b - c + d) * s) * t;
 }
 const fbm = (x, y) => 0.55 * noise(x, y) + 0.3 * noise(x * 2.1 + 7, y * 2.1 + 3) + 0.15 * noise(x * 4.3 + 1, y * 4.3 + 9);
+const hypot = (x, y) => Math.sqrt(x * x + y * y); // (many times faster than Math.hypot)
 const bell = (x, at, w) => { const t = (x - at) / w; return t > 3 || t < -3 ? 0 : Math.exp(-t * t); };
 // How much of a pixel is within w of a line that is d away
 const ink = (d, w) => ease(w + 0.0009, w - 0.0004, Math.abs(d));
@@ -36,13 +37,13 @@ const cover = (q, k, r, g, b, m = 0) => { q.r = lerp(q.r, r, k); q.g = lerp(q.g,
 // ---- Skin ----
 // The tones of the average face, men's & women's, summed up into maps: half a millimetre a cell, from the middle outwards & from
 // the forehead down
-const MAP_W = 161, MAP_H = 470, MAP_TOP = 1.766, _maps = {};
+const MAP_W = 161, MAP_H = 470, MAP_TOP = 1.766, _maps = { skin: [], lip: [], brow: [] };
 function toneMap(name, woman) {
-  if (_maps[name + woman]) return _maps[name + woman];
-  const map = _maps[name + woman] = new Float32Array(MAP_W * MAP_H * 3), spots = TONES[name][woman].split(' ').map(Number);
+  if (_maps[name][woman]) return _maps[name][woman];
+  const map = _maps[name][woman] = new Float32Array(MAP_W * MAP_H * 3), spots = TONES[name][woman].split(' ').map(Number);
   for (let k = 0; k < spots.length; k += 8) {
     const [x, y, long, wide, slope, r, g, b] = spots.slice(k, k + 8), c = Math.cos((slope * PI) / 180), s = Math.sin((slope * PI) / 180);
-    const w = 3 * Math.hypot(long * c, wide * s), h = 3 * Math.hypot(long * s, wide * c), top = (MAP_TOP - EYE_Y) * 1e4;
+    const w = 3 * hypot(long * c, wide * s), h = 3 * hypot(long * s, wide * c), top = (MAP_TOP - EYE_Y) * 1e4;
     for (let j = Math.max(0, Math.ceil((top - y - h) / 5)); j < MAP_H && j * 5 < top - y + h; j++) for (let i = Math.max(0, Math.ceil((x - w) / 5)); i < MAP_W && i * 5 < x + w; i++) {
       const dx = i * 5 - x, dy = top - j * 5 - y, m = Math.exp(-0.5 * (((c * dx + s * dy) / long) ** 2 + ((c * dy - s * dx) / wide) ** 2)) / 100, n = (j * MAP_W + i) * 3;
       map[n] += m * r; map[n + 1] += m * g; map[n + 2] += m * b;
@@ -94,14 +95,14 @@ function face(q, s) {
     }
     tint(q, front * (1 - 0.45 * deep) * bell(y, 1.6335, 0.0042) * ease(0.0185, 0.012, x), 1.25, 1.12, 1.1); // (light comes through the nose)
     for (let k = 0; k < 3; k++) { // moles
-      const at = Math.hypot(s.x - 0.1 * (grain(f.own[1] + 80, k) - 0.5), y - 1.6 - 0.1 * grain(f.own[2] + 330, k + 9)), size = 0.0009 * grain(f.own[3] + 30, k);
+      const at = hypot(s.x - 0.1 * (grain(f.own[1] + 80, k) - 0.5), y - 1.6 - 0.1 * grain(f.own[2] + 330, k + 9)), size = 0.0009 * grain(f.own[3] + 30, k);
       if (size > 0.0004) tint(q, 0.7 * front * ease(size + 0.0006, size - 0.0002, at), 0.5, 0.34, 0.28);
     }
     // nostrils
     if (x < 0.026 && Math.abs(y - 1.637) < 0.014) {
       const wx = (x - 0.0125) / 0.0068, wy = (y - 1.6378) / 0.0066;
-      tint(q, 0.35 * front * bell(Math.hypot(wx, wy), 1, 0.16) * ease(-0.45, 0.35, wx) * ease(-1.05, -0.6, wy) * ease(1.1, 0.7, wy), 0.6, 0.42, 0.4);
-      tint(q, (0.75 - 0.25 * woman) * front * ease(1.3, 0.5, Math.hypot((x - 0.0076) / (0.0041 - 0.0006 * woman), (y - 1.6312 - 0.12 * (x - 0.0076)) / 0.0015)), 0.36, 0.22, 0.2);
+      tint(q, 0.35 * front * bell(hypot(wx, wy), 1, 0.16) * ease(-0.45, 0.35, wx) * ease(-1.05, -0.6, wy) * ease(1.1, 0.7, wy), 0.6, 0.42, 0.4);
+      tint(q, (0.75 - 0.25 * woman) * front * ease(1.3, 0.5, hypot((x - 0.0076) / (0.0041 - 0.0006 * woman), (y - 1.6312 - 0.12 * (x - 0.0076)) / 0.0015)), 0.36, 0.22, 0.2);
     }
     // lips, soft at their edges, & the dark between them
     const mouth = x < 0.05 && Math.abs(my) < 0.025, [up, down, line] = mouth ? lipEdges(x, f) : [0, 0, 0], c = x / MOUTH_X, at = my - line;
@@ -127,12 +128,12 @@ function face(q, s) {
     const near = Math.abs(ex) < 0.018 && Math.abs(ey) < 0.014, [lidUp, lidDown] = near ? eyeOpening(ex, f) : [0, 0], e = near ? ex / (EYE_WIDE * (1 + f.eyeWide * 1e-3)) : 9;
     if (made) tint(q, 0.5 * bell(ex, 0.002, 0.014) * bell(ey, 0.0075, 0.0035), 0.6, 0.42, 0.45);
     if (Math.abs(e) < 1) {
-      const eye = ease(-0.0004, 0.0004, Math.min(lidUp - ey, ey - lidDown)), r = Math.hypot(ex, ey - 0.0003), iris = ease(0.0062, 0.0052, r);
+      const eye = ease(-0.0004, 0.0004, Math.min(lidUp - ey, ey - lidDown)), r = hypot(ex, ey - 0.0003), iris = ease(0.0062, 0.0052, r);
       const white = 0.36 - 0.27 * ease(0.0042, 0, lidUp - ey) - 0.24 * e * e, fibre = (0.6 + 0.6 * noise(Math.atan2(ey, ex) * 9, r * 300)) * (1 - 0.7 * ease(0.0044, 0.006, r)) * (1 + 0.5 * ease(0.001, -0.004, ey));
       cover(q, eye, lerp(white, hue[0] * fibre, iris), lerp(white * 0.86, hue[1] * fibre, iris), lerp(white * 0.8, hue[2] * fibre, iris));
       cover(q, eye * ease(0.0028, 0.002, r), 0.004, 0.004, 0.004);
       tint(q, eye * iris * ease(0.0036, 0.0006, lidUp - ey), 0.35, 0.35, 0.35);
-      cover(q, eye * ease(0.0011, 0.0004, Math.hypot(s.x < 0 ? ex + 0.0017 : ex - 0.0017, ey - 0.0018)), 0.7, 0.72, 0.75);
+      cover(q, eye * ease(0.0011, 0.0004, hypot(s.x < 0 ? ex + 0.0017 : ex - 0.0017, ey - 0.0018)), 0.7, 0.72, 0.75);
       tint(q, eye * bell(ex, -0.0135, 0.0022), 0.95, 0.55, 0.5);
       q.h *= 1 - eye;
     }
@@ -158,7 +159,7 @@ function face(q, s) {
     }
   }
   // the roots of the hair: single hairs beyond its line, shadow behind it
-  const up = Math.atan2(s.y - 1.7, Math.hypot(s.x, s.z + 0.004)), beyond = f.roots(Math.abs((round * 180) / PI)) - (up * 180) / PI;
+  const up = Math.atan2(s.y - 1.7, hypot(s.x, s.z + 0.004)), beyond = f.roots(Math.abs((round * 180) / PI)) - (up * 180) / PI;
   if (beyond < 9) {
     const hairs = 0.7 * noise(round * 160 + 0.15 * beyond, up * 14) + 0.3 * noise(round * 330, up * 30);
     tint(q, 0.6 * clamp(ease(6.5, 0, beyond) * (0.7 + 0.9 * hairs) - 0.4 * ease(0, 6, beyond), 0, 1), ...(age ? [0.62, 0.62, 0.64] : [0.15, 0.115, 0.1]));
@@ -167,7 +168,7 @@ function face(q, s) {
 const skin = (q, s) => dark(q, 0.93 + 0.1 * fbm(s.x * 60, s.y * 60) + 0.05 * (grain(s.i, s.j) - 0.5));
 
 // Freckles: one in every other square, each somewhere else in it, larger & darker or less
-const spots = (x, y) => { const i = Math.floor(x), j = Math.floor(y), r = grain(i + 31, j + 400); return r < 0.5 ? 0 : 1.6 * (r - 0.3) * ease(0.1 + 0.28 * r, 0.1, Math.hypot(x - i - 0.35 - 0.3 * grain(j, i + 9), y - j - 0.35 - 0.3 * grain(i, j + 77))); };
+const spots = (x, y) => { const i = Math.floor(x), j = Math.floor(y), r = grain(i + 31, j + 400); return r < 0.5 ? 0 : 1.6 * (r - 0.3) * ease(0.1 + 0.28 * r, 0.1, hypot(x - i - 0.35 - 0.3 * grain(j, i + 9), y - j - 0.35 - 0.3 * grain(i, j + 77))); };
 
 // ---- Hair ----
 // Locks `n` round the head: how close to the middle of one u is (0 to 1), & a number of its own
@@ -205,7 +206,7 @@ const crumple = (q, s, depth, scale = 14) => { q.h += depth * folds(s.x * scale 
 const seam = (q, d, k = 0.55) => { const l = ink(d, 0.0007); dark(q, 1 - k * l); q.h -= 0.0012 * l; };
 const stitches = (q, d, along, r, g, b) => cover(q, ink(d, 0.0006) * (Math.sin(along * 1300) > -0.3 ? 0.75 : 0), r, g, b, 0);
 const button = (q, x, y, r, tone) => {
-  const d = Math.hypot(x, y);
+  const d = hypot(x, y);
   if (d < r * 1.6) { cover(q, ease(r + 0.0014, r - 0.0012, d), tone, tone, tone, 0); q.h += 0.0007 * ease(r, r * 0.8, d); dark(q, 1 - 0.4 * ink(d - r, 0.0007)); }
 };
 // Stripes (across what `y` runs along) & checks, in lighter or darker shades of the dye
@@ -324,7 +325,7 @@ const PAINT = {
     const back = bell(s.u, 0.75, 0.2);
     tint(q, 0.45 * ease(0.65, 1, s.v) + 0.3 * back * (bell(s.v, 0.5, 0.07) + bell(s.v, 0.06, 0.09)), 0.95, 0.72, 0.68);
     dark(q, 1 - 0.28 * back * (bell(s.v, 0.47, 0.018) + bell(s.v, 0.53, 0.018)) - 0.2 * bell(s.u, 0.25, 0.2) * (bell(s.v, 0.5, 0.025) + bell(s.v, 0.25, 0.025)));
-    const nail = Math.hypot((s.u - 0.75) / 0.13, (s.v - 0.88) / 0.085);
+    const nail = hypot((s.u - 0.75) / 0.13, (s.v - 0.88) / 0.085);
     tint(q, 0.5 * bell(nail, 1.05, 0.14), 0.7, 0.5, 0.47); tint(q, ease(1, 0.85, nail), 1.16, 1.06, 1.05); tint(q, ease(1, 0.85, nail) * ease(0.93, 0.95, s.v), 1.1, 1.2, 1.2);
   },
   ear: (q, s) => {
@@ -337,7 +338,7 @@ const PAINT = {
     const deep = ease(0, -6, h);
     tint(q, on * 0.75, 1.02, 0.84, 0.8); // (thin & full of blood)
     tint(q, 0.8 * deep, 0.56, 0.4, 0.37);
-    tint(q, 0.55 * bell(Math.hypot((x + 5.5) / 3, (y + 4) / 4), 0, 1), 0.3, 0.19, 0.17); // (the way in)
+    tint(q, 0.55 * bell(hypot((x + 5.5) / 3, (y + 4) / 4), 0, 1), 0.3, 0.19, 0.17); // (the way in)
     tint(q, 0.4 * on * ease(-16, -26, y), 1.06, 0.9, 0.88);
   },
   // where hair gets shorter & thinner into the skin
@@ -354,7 +355,7 @@ const PAINT = {
   cap: (q, s) => {
     weave(q, s);
     for (let k = 0; k < 3; k++) seam(q, (((s.u * 6 + 0.5) % 1) - 0.5) * 0.06, 0.12);
-    cover(q, ease(0.017, 0.015, Math.hypot(s.x, s.y - 1.768)) * ease(0.012, 0.011, Math.hypot(s.x, s.y - 1.768)) * (s.z > 0 ? 1 : 0), 0.7, 0.68, 0.62);
+    cover(q, ease(0.017, 0.015, hypot(s.x, s.y - 1.768)) * ease(0.012, 0.011, hypot(s.x, s.y - 1.768)) * (s.z > 0 ? 1 : 0), 0.7, 0.68, 0.62);
   },
   peak: (q, s) => { weave(q, s); q.h += 0.0008 * Math.sin(s.v * 40); },
 
@@ -381,7 +382,7 @@ const PAINT = {
     seam(q, s.v - 0.035, 0.35); seam(q, (0.955 - s.v) * 0.6, 0.25);
     const x = s.x, y = s.y - 1.29;
     if (s.z > 0 && Math.abs(x) < 0.085 && Math.abs(y) < 0.075) { // a print: a skyline in a ring
-      const r = Math.hypot(x, y), wear = 0.75 + 0.25 * noise(x * 900, y * 900), roof = -0.02 + 0.055 * grain(Math.floor(x * 95) + 40, 3) * (1 - r * 9);
+      const r = hypot(x, y), wear = 0.75 + 0.25 * noise(x * 900, y * 900), roof = -0.02 + 0.055 * grain(Math.floor(x * 95) + 40, 3) * (1 - r * 9);
       const on = Math.max(ink(r - 0.066, 0.0022), r < 0.062 && y < roof && y > -0.034 && Math.abs(((x * 95 + 40) % 1) - 0.5) < 0.44 ? 1 : 0);
       cover(q, on * wear * 0.9, 0.62, 0.6, 0.55);
     }
@@ -510,7 +511,7 @@ function flowers(q, x, y) {
   for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) {
     const r = grain(a + 7, b + 90);
     if (r < 0.35) continue;
-    const dx = x * 30 - a - 0.2 - 0.6 * grain(a, b), dy = y * 30 - b - 0.2 - 0.6 * grain(b + 50, a), d = Math.hypot(dx, dy), petal = 0.17 + 0.2 * r * Math.abs(Math.cos(Math.atan2(dy, dx) * 2.5 + r * 9));
+    const dx = x * 30 - a - 0.2 - 0.6 * grain(a, b), dy = y * 30 - b - 0.2 - 0.6 * grain(b + 50, a), d = hypot(dx, dy), petal = 0.17 + 0.2 * r * Math.abs(Math.cos(Math.atan2(dy, dx) * 2.5 + r * 9));
     if (d > 0.45) continue;
     cover(q, ease(petal + 0.03, petal - 0.03, d), 0.72, 0.6 - 0.25 * r, 0.55 - 0.2 * r);
     cover(q, ease(0.09, 0.06, d), 0.55, 0.33, 0.05);
@@ -566,7 +567,7 @@ function paintTile(t) {
     const far = (relief[Math.max(0, y - 5) * w + x] + relief[Math.min(h - 1, y + 5) * w + x] + relief[y * w + Math.max(0, x - 5)] + relief[y * w + Math.min(w - 1, x + 5)]) / 4;
     const light = clamp((1 + 0.75 * slope - 0.25 * Math.abs(side) + 45 * (relief[at] - far)), 0.35, 1.6);
     const m = color[at * 4 + 3], k = light / (hair ? DYE_RANGE : lerp(1, DYE_RANGE, m));
-    for (let n = 0; n < 3; n++) data[o + n] = ENCODE[Math.round(clamp(color[at * 4 + n] * k, 0, 1) * 4096)];
+    for (let n = 0; n < 3; n++) data[o + n] = ENCODE[clamp(color[at * 4 + n] * k, 0, 1) * 4096 + 0.5 | 0];
     data[o + 3] = Math.round(clamp(m, 0, 1) * 255);
   }
   return data;

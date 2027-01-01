@@ -51,7 +51,7 @@ function modelCars() {
 const carsModelled = modelCars();
 
 const build = (...what) => {
-  const arrays = _made.get(what.join()) ?? carArrays(...what);
+  const key = what.join(), arrays = _made.has(key) ? _made.get(key) : carArrays(...what); // (null: no glass)
   return arrays && geometryOf(arrays);
 };
 

@@ -219,13 +219,13 @@ function getCrackTexture() {
         const i = y * N + x;
         const u = (x / N * CRACK_TILE + warpX[i] * warp) / size, v = (y / N * CRACK_TILE + warpY[i] * warp) / size;
         const iu = Math.floor(u), iv = Math.floor(v);
-        let nearest = 0, id = 0, n = 0;
+        let nearest = 0, closest = Infinity, id = 0, n = 0;
         for (let q = iv - 1; q <= iv + 1; q++) {
           for (let p = iu - 1; p <= iu + 1; p++, n++) {
             const c = ((q + cells) % cells) * cells + ((p + cells) % cells);
-            nearX[n] = p + px[c] - u;
-            nearY[n] = q + py[c] - v;
-            if (nearX[n] ** 2 + nearY[n] ** 2 <= nearX[nearest] ** 2 + nearY[nearest] ** 2) {
+            const dx = nearX[n] = p + px[c] - u, dy = nearY[n] = q + py[c] - v, d = dx * dx + dy * dy;
+            if (d <= closest) {
+              closest = d;
               nearest = n;
               id = c;
             }
@@ -237,7 +237,7 @@ function getCrackTexture() {
         for (n = 0; n < 9; n++) {
           if (n === nearest) continue;
           const dx = nearX[n] - ax, dy = nearY[n] - ay;
-          edge = Math.min(edge, ((nearX[n] + ax) * dx + (nearY[n] + ay) * dy) / (2 * Math.hypot(dx, dy)));
+          edge = Math.min(edge, ((nearX[n] + ax) * dx + (nearY[n] + ay) * dy) / (2 * Math.sqrt(dx * dx + dy * dy)));
         }
         edge *= size;
         data[i * 4 + channel] = Math.max(0, Math.min(255, edge / CRACK_RANGE * 255));

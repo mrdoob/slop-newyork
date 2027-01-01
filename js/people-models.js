@@ -133,14 +133,17 @@ const LIKE_PHOTOS = [[0, 125, 110, 0, 20, 10, 0, 30, 0, 0, -60, 0, 25, 0, 6], [9
 const APART = [1.9, 1.4, 1, 1.4, 1.7, 1.5, 1.4, 1.3, 1, 1, 1.5, 1.5, 1.4, 1.6, 1.1]; // how much further apart people are than the scans
 const SOFTER = [[-6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [-19, -5, -5, -6, 8, 4, 0, -8, 12, 8, 0, 0, 0]]; // & how far out, as TRAITS
 
-/** How many times wider a face is than the average man's at (x, y) on that one */
-const widening = (f, x, y) => 1 + f.noseWide * 1e-3 * bell(y, NOSE_Y - 0.002, 0.016) * ease(0.034, 0.016, x) + f.mouthWide * 1e-3 * bell(y, MOUTH_Y, 0.013) * ease(0.046, 0.022, x)
-  + f.faceWide * 1e-3 * ease(0.03, 0.065, x) * ease(1.6, 1.655, y) + f.jawWide * 1e-3 * ease(0.02, 0.05, x) * ease(1.65, 1.6, y) + f.chinWide * 1e-3 * bell(x, 0.03, 0.02) * ease(1.6, 1.575, y);
+/** How many times wider a face is than the average man's at the height y, as a function of x on that one */
+function widening(f, y) {
+  const nose = f.noseWide * 1e-3 * bell(y, NOSE_Y - 0.002, 0.016), mouth = f.mouthWide * 1e-3 * bell(y, MOUTH_Y, 0.013);
+  const face = f.faceWide * 1e-3 * ease(1.6, 1.655, y), jaw = f.jawWide * 1e-3 * ease(1.65, 1.6, y), chin = f.chinWide * 1e-3 * ease(1.6, 1.575, y);
+  return (x) => 1 + nose * ease(0.034, 0.016, x) + mouth * ease(0.046, 0.022, x) + face * ease(0.03, 0.065, x) + jaw * ease(0.02, 0.05, x) + (chin && chin * bell(x, 0.03, 0.02));
+}
 /** Where on the average man's face what is `x` metres from the middle of this one is */
 function sameOnAverage(f, x, y) {
-  const wide = x / (f.woman ? NARROW : 1);
+  const wide = x / (f.woman ? NARROW : 1), widen = widening(f, y);
   let at = wide;
-  for (let k = 0; k < 3; k++) at = wide / widening(f, at, y);
+  for (let k = 0; k < 3; k++) at = wide / widen(at);
   return at;
 }
 
@@ -279,7 +282,7 @@ function headShape(f) {
       t = -melt(-t, -out, lerp(0.018, 0.004, ease(60, 20, COLUMNS[i])));
       if (row < 1.55) t = lerp(out, t, ease(1.53, 1.55, row));
     }
-    const x = Math.sin(a) * Math.cos(up) * t, wide = skull ? 1 + f.faceWide * 1e-3 : widening(f, Math.abs(x) / (woman ? NARROW : 1), row);
+    const x = Math.sin(a) * Math.cos(up) * t, wide = skull ? 1 + f.faceWide * 1e-3 : widening(f, row)(Math.abs(x) / (woman ? NARROW : 1));
     const front = skull ? 1 : ease(1.53, 1.56, row) * ease(112, 62, COLUMNS[i]); // (the neck stays as it is)
     return [x * lerp(1, wide, front), from + Math.sin(up) * t + (skull ? 0 : (own(row) - y) * lerp(front, 1, ease(1.6, 1.65, row)) + 0.0021 * bell(row, 1.633, 0.0062) * ease(3, 8, COLUMNS[i]) * ease(17, 11, COLUMNS[i])), Math.cos(a) * Math.cos(up) * t - 0.004];
   };

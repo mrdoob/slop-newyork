@@ -5,7 +5,7 @@ import { hashPos } from './random.js';
 function placeStreetTrees(points, existingSites, isClear) {
   const cells = new Map();
   const insert = (site) => {
-    const key = Math.floor(site.x / 4) + ',' + Math.floor(site.z / 4);
+    const key = Math.floor(site.x / 4) * 100000 + Math.floor(site.z / 4);
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key).push(site);
   };
@@ -14,7 +14,7 @@ function placeStreetTrees(points, existingSites, isClear) {
     const cx = Math.floor(x / 4), cz = Math.floor(z / 4);
     for (let ix = cx - 1; ix <= cx + 1; ix++) {
       for (let iz = cz - 1; iz <= cz + 1; iz++) {
-        for (const s of cells.get(ix + ',' + iz) || []) {
+        for (const s of cells.get(ix * 100000 + iz) || []) {
           if ((s.x - x) ** 2 + (s.z - z) ** 2 < 9) return true;
         }
       }

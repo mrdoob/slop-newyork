@@ -4,6 +4,20 @@
 const COMPILE_POOL = 16;
 const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
 
+/** Hides what has no lights in it, which every compileAsync() would otherwise go through looking for them. Returns what it hid */
+function hideUnlit(root, hidden = []) {
+  for (const child of root.children) {
+    let lit = false;
+    child.traverse((o) => { lit ||= o.isLight === true; });
+    if (lit) hideUnlit(child, hidden);
+    else if (child.visible) {
+      child.visible = false;
+      hidden.push(child);
+    }
+  }
+  return hidden;
+}
+
 async function precompileShaders({ renderer, scene, camera, rendering, loading }) {
   const { renderPipeline, passes: passNodes } = rendering;
   const [gBuffer] = passNodes;
@@ -70,6 +84,8 @@ async function precompileShaders({ renderer, scene, camera, rendering, loading }
   const rendererLighting = renderer.lighting;
   // Compiling the lighting updates the pass it reads: a nested render of the scene, which would build shaders of its own
   gBuffer.updateBefore = () => {};
+  const hidden = hideUnlit(scene);
+  for (const object of jobs.flat()) object.visible = true;
   for (const { node, jobs } of passes) {
     renderer.setRenderTarget(node.renderTarget);
     renderer.setMRT(node.getMRT());
@@ -88,6 +104,7 @@ async function precompileShaders({ renderer, scene, camera, rendering, loading }
     };
     await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
   }
+  for (const o of hidden) o.visible = true;
   delete gBuffer.updateBefore;
   camera.layers.mask = cameraMask;
   renderer.lighting = rendererLighting;

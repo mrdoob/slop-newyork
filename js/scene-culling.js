@@ -35,8 +35,6 @@ const _m = new THREE.Matrix4();
 const _wm = new THREE.Matrix4();
 const _size = new THREE.Vector3();
 const _a = new THREE.Vector3();
-const _b = new THREE.Vector3();
-const _c = new THREE.Vector3();
 
 const triangleCount = (geo) => (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
 
@@ -278,7 +276,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
       if (!s) sideKeys.set(k, (s = { side: mat.side, shadowSide: mat.shadowSide }));
       return s;
     };
-    const cellKey = (x, z) => Math.floor(x / PROXY_CELL) + ',' + Math.floor(z / PROXY_CELL);
+    const cellKey = (x, z) => Math.floor(x / PROXY_CELL) * 100000 + Math.floor(z / PROXY_CELL);
 
     const sources = [];
     for (const root of roots) {
@@ -337,17 +335,22 @@ function setupSceneCulling(scene, roots, shadow = null) {
         const idx = geo.index;
         const start = geo.drawRange.start;
         const end = Math.min(idx ? idx.count : pos.count, start + geo.drawRange.count);
+        const world = new Float64Array(pos.count * 3);
+        for (let i = 0; i < pos.count; i++) {
+          _a.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+          world[i * 3] = _a.x;
+          world[i * 3 + 1] = _a.y;
+          world[i * 3 + 2] = _a.z;
+        }
         for (let t = start; t + 2 < end; t += 3) {
           const i0 = idx ? idx.getX(t) : t;
           const i1 = idx ? idx.getX(t + 1) : t + 1;
           const i2 = idx ? idx.getX(t + 2) : t + 2;
-          _a.fromBufferAttribute(pos, i0).applyMatrix4(o.matrixWorld);
-          _b.fromBufferAttribute(pos, i1).applyMatrix4(o.matrixWorld);
-          _c.fromBufferAttribute(pos, i2).applyMatrix4(o.matrixWorld);
-          const key = cellKey((_a.x + _b.x + _c.x) / 3, (_a.z + _b.z + _c.z) / 3);
+          const ax = world[i0 * 3], az = world[i0 * 3 + 2], bx = world[i1 * 3], bz = world[i1 * 3 + 2], cx = world[i2 * 3], cz = world[i2 * 3 + 2];
+          const key = cellKey((ax + bx + cx) / 3, (az + bz + cz) / 3);
           let list = bySide.get(key);
           if (!list) bySide.set(key, (list = []));
-          list.push(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, _c.x, _c.y, _c.z);
+          list.push(ax, world[i0 * 3 + 1], az, bx, world[i1 * 3 + 1], bz, cx, world[i2 * 3 + 1], cz);
         }
       }
       o.castShadow = false;

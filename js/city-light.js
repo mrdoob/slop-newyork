@@ -252,9 +252,9 @@ function createScreenLight(scene, map, screens, channels, radianceOf) {
       for (const p of near) {
         const dx = p.x - x, dy = p.y - y, dz = p.z - z;
         const d2 = dx * dx + dy * dy + dz * dz;
-        const distance = Math.sqrt(d2);
+        const distance = Math.sqrt(d2), reach = d2 / SCREEN_REACH ** 2;
         const facing = -(dx * p.nx + dy * p.ny + dz * p.nz) / distance;
-        const flux = facing * p.area / (d2 + p.area / Math.PI) * (1 - (distance / SCREEN_REACH) ** 4);
+        const flux = facing * p.area / (d2 + p.area / Math.PI) * (1 - reach * reach);
         if (flux < 0.002) continue;
         const steps = Math.floor(distance / 6);
         let blocked = false;
@@ -284,7 +284,8 @@ function createScreenLight(scene, map, screens, channels, radianceOf) {
   const cells = w * h * d;
   const data = new Uint16Array(cells * stride);
   for (let i = 0; i < cells; i++) for (let c = 0; c < stride; c++) {
-    data[(Math.floor(c / 4) * cells + i) * 4 + c % 4] = THREE.DataUtils.toHalfFloat(light[i * stride + c]);
+    const value = light[i * stride + c];
+    if (value) data[(Math.floor(c / 4) * cells + i) * 4 + c % 4] = THREE.DataUtils.toHalfFloat(value);
   }
   const cast = new THREE.Data3DTexture(data, w, h, d * channels);
   cast.format = THREE.RGBAFormat;
