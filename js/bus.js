@@ -53,7 +53,7 @@ const CURB_PANES = [[2.9, 4.25], [1.4, 2.8], [-0.1, 1.3], [-0.9, -0.2], [-3.5, -
 /** One side's skin, cut into regions. side: 1 the street's, -1 the curb's */
 function cutSide(f, side, level) {
   const s = BUS_SPEC;
-  const q = [{ n: [26, 60], cut: 0.11, bend: 0.3, rounds: 2 }, { n: [18, 44], cut: 0.2, bend: 0.35, rounds: 1 }, { n: [10, 26], cut: 0.4, bend: 0.5, rounds: 1 }, { n: [5, 12], cut: 0, bend: 0.9, rounds: 1 }][level];
+  const q = [{ n: [26, 60], cut: 0.11, bend: 0.3, rounds: 2 }, { n: [18, 44], cut: 0.2, bend: 0.35, rounds: 1 }, { n: [10, 26], cut: 0.4, bend: 0.5, rounds: 1 }, { n: [8, 20], cut: 0, bend: 0.9, rounds: 1 }][level];
   const shell = new Surface(f), fan = 0.16;
   shell.sheet(...q.n, (u, v) => {
     const a = (u - 0.5) * PI, e = v < fan ? v / fan - 1 : v > 1 - fan ? (v - 1 + fan) / fan : 0, p = (e * PI) / 2;
@@ -97,13 +97,11 @@ function cutSide(f, side, level) {
   }
 
   // The livery's gold & light blue sweep up from the front wheels, and the panels' seams
-  if (level < 3) {
-    const wave = (z) => 0.36 + 0.86 * clamp((z - 0.4) / 4.6, 0, 1) ** 1.7;
-    const paint = [0];
-    skin.cut((x, y, z) => (z < 0.4 || z > 5.75 ? 1 : y - wave(z)), 'gold', paint);
-    skin.cut((x, y, z) => (z < 0.4 ? 1 : y - wave(z) + 0.1), 'sky', ['gold']);
-    skin.cut((x, y, z) => (z < 0.4 ? 1 : y - wave(z) + 0.2), 'body', ['sky']);
-  }
+  const wave = (z) => 0.36 + 0.86 * clamp((z - 0.4) / 4.6, 0, 1) ** 1.7;
+  const paint = [0];
+  skin.cut((x, y, z) => (z < 0.4 || z > 5.75 ? 1 : y - wave(z)), 'gold', paint);
+  skin.cut((x, y, z) => (z < 0.4 ? 1 : y - wave(z) + 0.1), 'sky', ['gold']);
+  skin.cut((x, y, z) => (z < 0.4 ? 1 : y - wave(z) + 0.2), 'body', ['sky']);
   if (level < 1) {
     for (const z of [2.6, 1.3, 0, -1.3, -2.6, -4.6]) for (const from of [0, 'gold', 'sky', 'body']) {
       skin.cut((x, y, zz) => (x < 1 ? 1 : max(abs(zz - z) - 0.003, y - y0 + 0.05)), 'gap', [from]);
@@ -119,7 +117,7 @@ const REGIONS = (level) => {
     0: { m: (x, y, z, n) => (n[1] < -0.6 ? UNDER : PAINT) }, body: { m: PAINT }, gold: { m: GOLD }, sky: { m: SKY }, gap: { m: SEAM }, slit: { m: GAP },
     band: { m: GLOSS }, mask: { m: GLOSS }, front: pane, pane, door: { m: GLOSS, sink: 0.02 * deep },
     ...Object.fromEntries(['arch', 'arch2'].map((k) => [k, level < 3 ? { open: 0.05, m: PAINT } : { m: UNDER, sink: 0.2, noWall: true }])), bumper: { m: PLASTIC },
-    head: { m: level ? FAR_HEAD : BOWL, sink: 0.05 * deep, wall: PLASTIC }, louvre: { m: GAP, sink: 0.05 * deep }, slat: { m: PLASTIC, sink: 0.012 * deep },
+    head: level < 3 ? { m: BOWL, sink: 0.05, wall: PLASTIC } : { m: PAINT }, louvre: { m: GAP, sink: 0.05 * deep }, slat: { m: PLASTIC, sink: 0.012 * deep },
     brake: { m: BRAKE }, tail: { m: TAIL_BAR }, turn: { m: AMBER }, reverse: { m: REVERSE }
   };
 };
@@ -134,9 +132,9 @@ function modelBus(level) {
     const skin = cutSide(f, side, level);
     b.surface(skin, regions);
     if (level < 3) addWells(b, s, f, level);
-    if (level < 3) addBusSide(b, f, side, level);
+    addBusSide(b, f, side, level);
     if (clear) {
-      glass.surface(skin, { pane: tinted, front: tinted, ...(level ? {} : { head: { ...tinted, sink: 0.001 } }) });
+      glass.surface(skin, { pane: tinted, front: tinted, head: { ...tinted, sink: 0.001 } });
       // The lining: the same skin from inside
       b.surface(skin, Object.fromEntries([0, 'body', 'gold', 'sky', 'band', 'mask', 'door'].map((k) => [k, { m: WALL, sink: 0.05, noWall: true }])), { inside: true });
     }
@@ -149,23 +147,33 @@ function modelBus(level) {
 }
 
 function addBusSide(b, f, side, level) {
-  // The mirror on its arm, ahead of the corner
-  const k = level ? 1 : 3;
-  b.tube([[1.05, 2.5, 5.6], [1.24, 2.52, 5.95], [1.36, 2.42, 6.02], [1.36, 2.2, 6.02]], 0.018, level ? 4 : 8, PLASTIC);
-  b.box([1.36, 2.0, 6.02], [0.11, 0.2, 0.06], PLASTIC, 0.05, k);
-  if (level < 2) b.quad([[1.45, 1.83, 5.957], [1.27, 1.83, 5.957], [1.27, 2.17, 5.957], [1.45, 2.17, 5.957]], stuff(0x9aa4ae, 0.03, { metal: 1 }));
-  if (level < 1) {
+  if (level < 3) {
+    // The mirror on its arm, ahead of the corner
+    const k = level ? 1 : 3;
+    b.tube([[1.05, 2.5, 5.6], [1.24, 2.52, 5.95], [1.36, 2.42, 6.02], [1.36, 2.2, 6.02]], 0.018, level ? 4 : 8, PLASTIC);
+    b.box([1.36, 2.0, 6.02], [0.11, 0.2, 0.06], PLASTIC, 0.05, k);
+    if (level < 2) b.quad([[1.45, 1.83, 5.957], [1.27, 1.83, 5.957], [1.27, 2.17, 5.957], [1.45, 2.17, 5.957]], stuff(0x9aa4ae, 0.03, { metal: 1 }));
+  }
+  // (how far the front reaches at x, y)
+  const front = (x, y) => { let a = 4, e = 7; for (let i = 0; i < 20; i++) { const m = (a + e) / 2; if (f(x, y, m) < 0) a = m; else e = m; } return a; };
+  if (level < 3) {
     // Headlamps: two round ones & a running light behind the lens
     for (const x of [0.8, 0.98]) {
-      const z = 5.83 - 0.1 * x * x - (x > 0.9 ? 0.05 : 0);
-      b.lathe([[0, 0.012], [0.035, 0.008], [0.05, 0]], 16, HEAD, { at: [x, 0.81, z], axis: 'z' });
-      b.lathe([[0.05, 0.002], [0.062, 0.02], [0.066, 0.018], [0.066, -0.01]], 16, CHROME, { at: [x, 0.81, z], axis: 'z' });
+      const z = front(x, 0.81) - 0.04;
+      b.lathe([[0, 0.012], [0.035, 0.008], [0.05, 0]], [16, 12, 8][level], HEAD, { at: [x, 0.81, z], axis: 'z' });
+      b.lathe([[0.05, 0.002], [0.062, 0.02], [0.066, 0.018], [0.066, -0.01]], [16, 12, 8][level], CHROME, { at: [x, 0.81, z], axis: 'z' });
     }
-    b.tube([[0.7, 0.735, 5.79], [0.9, 0.75, 5.75], [1.06, 0.76, 5.66]], 0.007, 6, RUN);
+    b.tube([0.72, 0.9, 1.06].map((x) => [x, 0.737 + (x - 0.7) * 0.07, front(x, 0.75) - 0.02]), 0.007, level ? 4 : 6, RUN);
+  } else {
+    const at = (x, y, out = 0.02) => [x, y, front(x, y) + out];
+    for (const x of [0.8, 0.98]) b.quad([at(x - 0.05, 0.76, 0.03), at(x + 0.05, 0.76, 0.03), at(x + 0.05, 0.86, 0.03), at(x - 0.05, 0.86, 0.03)], HEAD);
+    for (const [x0, x1] of [[0.66, 0.9], [0.9, 1.12]]) b.quad([at(x0, 0.72), at(x1, 0.73), at(x1, 0.89), at(x0, 0.87)], FAR_HEAD);
+  }
+  if (level < 2) {
     // Side marker lamps
     for (const z of [5.1, 0.6, -5.4]) b.box([f.side(0.98, z), 0.98, z], [0.006, 0.018, 0.045], z < -3 ? TAIL_BAR : AMBER, 0.005);
   }
-  if (side < 0) {
+  if (side < 0 && level < 3) {
     // The route beside the front door
     const [u0, v0, u1, v1] = DECALS.route, y = 2.62, h = 0.09, x = f.side(y, 3.4) + 0.004;
     // (turned over with its side: the lettering runs the other way)

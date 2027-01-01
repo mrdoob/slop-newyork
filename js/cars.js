@@ -304,9 +304,12 @@ class CarFleet {
     for (const kind in this.batches) this.batches[kind].begin();
   }
 
-  add(kind, distance, ...rest) {
-    let level = 0;
-    while (level < 3 && distance > REACH[level]) level++;
+  /** `car`: what it is drawn for, which remembers its level: at the edge of one it would flicker between two */
+  add(car, kind, distance, ...rest) {
+    let level = car.detail ?? 0;
+    while (level < 3 && distance > REACH[level] * 1.05) level++;
+    while (level > 0 && distance < REACH[level - 1]) level--;
+    car.detail = level;
     this.batches[kind].add(level, ...rest);
   }
 
