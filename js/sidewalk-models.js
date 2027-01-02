@@ -24,7 +24,7 @@ const at = (x, y, w, h) => [x / PICTURE, 1 - (y + h) / PICTURE, (x + w) / PICTUR
 // white, for whatever has nothing printed on it.
 const PRINTS = {
   map: at(4, 4, 196, 372), poster: at(204, 4, 196, 372), bills: at(408, 4, 400, 72), permits: at(408, 84, 400, 124), mail: at(408, 216, 300, 100), litter: at(408, 324, 300, 60),
-  tape: at(4, 384, 120, 120),
+  tape: at(4, 384, 120, 120), parking: at(824, 4, 124, 190), button: at(956, 4, 64, 100),
   board: at(4, 516, 152, 220), menu: at(4, 740, 248, 124), page: at(4, 868, 92, 92), title: at(100, 868, 152, 48)
 };
 
@@ -67,6 +67,17 @@ function paintSidewalkPrints(c) {
   fill('#f3f4ee', 408, 320, 304, 68);
   text('LITTER ONLY', 558, 344, '900 30px', '#1c4a34', 280);
   text('NO HOUSEHOLD TRASH', 558, 370, '700 16px', '#1c4a34', 280);
+  // On the poles: when not to park, & the button to cross
+  fill('#f7f6f0', 820, 0, 204, 206);
+  c.strokeStyle = '#c8202a'; c.lineWidth = 3; c.strokeRect(829, 9, 114, 180);
+  fill('#c8202a', 829, 9, 114, 62);
+  text('NO', 886, 27, '900 25px', '#ffffff');
+  text('PARKING', 886, 53, '900 23px', '#ffffff', 104);
+  text('8 AM - 6 PM', 886, 92, '800 20px', '#c8202a', 104);
+  text('EXCEPT SUNDAY', 886, 116, '800 15px', '#c8202a', 104);
+  text('\u2190\u2192', 886, 154, '900 50px', '#c8202a', 104);
+  text('TO', 988, 20, '800 14px', '#1a1c1e'); text('CROSS', 988, 37, '800 15px', '#1a1c1e', 56);
+  text('PUSH', 988, 62, '800 15px', '#1a1c1e', 56); text('BUTTON', 988, 79, '800 14px', '#1a1c1e', 56);
   // The side of a cardboard box
   fill('#f4ead8', 0, 380, 128, 128);
   fill('#d9c19a', 0, 436, 128, 14);
@@ -522,11 +533,11 @@ const MODELS = {
   cartons, basket, newsbox, mailbox, rack, bicycle, tub, trough, table, chair, board, produce, flowers, cart, kitchen, kiosk, shed, shedEnd
 };
 
-/** The Builder of an object, close by or far away */
-function modelObject(name, far = false) {
+/** The Builder of an object, close by or far away. `models`: where it is from */
+function modelObject(name, far = false, models = MODELS) {
   const b = new Builder();
-  MODELS[name](b, far);
+  models[name](b, far);
   return b;
 }
 
-export { MODELS, BAGS, BAY, GLOW, PICTURE, modelObject, paintSidewalkPrints };
+export { MODELS, BAGS, BAY, GLOW, PICTURE, modelObject, paintSidewalkPrints, print, rod, turned };

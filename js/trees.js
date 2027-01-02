@@ -941,6 +941,7 @@ function createTreeField(renderer, sites, colliders = []) {
   }));
   const worldBounds = new THREE.Box3();
   const plantedSites = new Set();
+  const trunks = []; // what people & vehicles bump into: { x, y, z, radius }
 
   // Allocate for candidate sites; N counts only trees clear of buildings.
   const capacity = sites.length;
@@ -989,6 +990,7 @@ function createTreeField(renderer, sites, colliders = []) {
     if (!clearOfBuildings(worldBounds)) return;
     const i = N++;
     plantedSites.add(t);
+    trunks.push({ x: t.x, y: t.y || 0, z: t.z, radius: SPECIES[sp].trunk.r * Math.max(dummy.scale.x, dummy.scale.z) });
     tier[i] = Math.min(2, t.tier || 0);
     tint.setHex(SPECIES[sp].tints[Math.floor(r3 * 2.999)]).multiplyScalar(0.82 + r1 * 0.36);
     instanceData.set([
@@ -1247,7 +1249,7 @@ function createTreeField(renderer, sites, colliders = []) {
     triangles: geos.map((v) => v.map((l) => l.map((g) => g && g.userData.triangles))),
     cards: geos.map((v) => v.map((l) => l.map((g) => g && g.userData.cards)))
   };
-  return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites };
+  return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites, trunks };
 }
 
 export { createTreeField };

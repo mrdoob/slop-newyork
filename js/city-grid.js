@@ -59,6 +59,7 @@ import {
 } from './tsl-materials.js';
 import { createRoadPaintChunkBuilder } from './road-paint.js';
 import { pointInPolygon, polygonArea, polygonBounds } from './polygon.js';
+import { parkLampGeometries } from './street-lights.js';
 import { prand, minStdRandom } from './random.js';
 import { batchStaticGroupMeshes, geometryFromArrays } from './batching.js';
 import { GEO } from './nyc-geodata.js';
@@ -2265,13 +2266,8 @@ function buildCityGrid(scene) {
     group.add(benchInst);
   }
   if (lampMatrices.length) {
-    const poleGeo = mergeGeometries([
-      new THREE.CylinderGeometry(0.15, 0.2, 0.7, 8).translate(0, 0.35, 0),
-      new THREE.CylinderGeometry(0.055, 0.085, 3.1, 8).translate(0, 2.25, 0),
-      new THREE.CylinderGeometry(0.13, 0.07, 0.2, 8).translate(0, 3.85, 0)
-    ]);
+    const { pole: poleGeo, glass: globeGeo } = parkLampGeometries();
     const poleMat = new THREE.MeshStandardNodeMaterial({ color: 0x1c201d, roughness: 0.45, metalness: 0.6 });
-    const globeGeo = new THREE.SphereGeometry(0.27, 12, 8).translate(0, 4.17, 0);
     const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, lampMatrices.length);
     const globeInst = new THREE.InstancedMesh(globeGeo, createParkLampGlobeMaterial(), lampMatrices.length);
     lampMatrices.forEach((m, i) => {

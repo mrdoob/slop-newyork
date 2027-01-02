@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, float, color, positionWorld, uniform, mod, fract, step, smoothstep, mix } from 'three/tsl';
+import { uniform } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   AVENUES,
@@ -7,7 +7,7 @@ import {
   ALL_AVENUES,
   ALL_STREETS,
   streetZ,
-  SIGNAL_TIMING,
+  avenueX,
   blockAt,
   fromOldFrame,
   CENTRAL_PARK_BOUNDS as CPB,
@@ -19,6 +19,10 @@ import { createTreeField } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeStreetTrees } from './tree-placements.js';
 import { createSubwayEntranceParts } from './street-props.js';
+import {
+  COBRA, CROOK, CROOKED, SIGNAL, StreetSigns, avenueSign, streetSign, poleGeometries, headGeometries,
+  createSignalLensMaterial, createWalkSignalMaterial, createLampGlassMaterial
+} from './street-lights.js';
 import { createSubwayEntrances } from './subway-entrances.js';
 import { placeSidewalkObjects } from './sidewalk-sites.js';
 import { SidewalkObjects } from './sidewalk-objects.js';
@@ -29,82 +33,6 @@ import { bryantParkLawn } from './landmarks.js';
 import { parkTreePlan } from './park-trees.js';
 
 // Instanced street furniture, traffic signals, trees and nearby light pools.
-
-function createStreetSignBladeTexture(label) {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 64;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#0d6b3f';
-  ctx.fillRect(0, 0, 256, 64);
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(4, 4, 248, 56);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 30px Inter, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, 128, 34);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * TSL 3-Aspect Traffic Signal Lens Material (Red y=5.78, Amber y=5.42, Green y=5.06)
- * Driven by the shared signal clock and SIGNAL_TIMING (city-config.js), which js/traffic.js obeys.
- */
-function createTrafficSignalLensMaterial(isAvenueHead, clock) {
-  const { cycle, avenueAmber, avenueRed, streetAmber } = SIGNAL_TIMING;
-  const mat = new THREE.MeshBasicNodeMaterial();
-  mat.colorNode = Fn(() => {
-    const t = mod(clock, cycle);
-    const wy = positionWorld.y;
-    const isTopRed = step(5.60, wy);
-    const isBottomGreen = float(1.0).sub(step(5.24, wy));
-    const isMidAmber = float(1.0).sub(isTopRed).mul(float(1.0).sub(isBottomGreen));
-
-    // Avenue phase: Green, then Amber from avenueAmber, Red from avenueRed
-    // Street phase: Red until avenueRed, then Green, Amber from streetAmber
-    const greenActive = isAvenueHead
-      ? float(1.0).sub(step(avenueAmber, t))
-      : step(avenueRed, t).mul(float(1.0).sub(step(streetAmber, t)));
-    const amberActive = isAvenueHead
-      ? step(avenueAmber, t).mul(float(1.0).sub(step(avenueRed, t)))
-      : step(streetAmber, t);
-    const redActive = isAvenueHead
-      ? step(avenueRed, t)
-      : float(1.0).sub(step(avenueRed, t));
-
-    const activeMask = isTopRed.mul(redActive)
-      .add(isMidAmber.mul(amberActive))
-      .add(isBottomGreen.mul(greenActive));
-
-    const lensHue = mix(
-      mix(color(0x18ff68), color(0xffaa10), isMidAmber),
-      color(0xff2424),
-      isTopRed
-    );
-    return mix(color(0x14181e), lensHue.mul(1.35), activeMask);
-  })();
-  return mat;
-}
-
-// Pedestrian signal for crossing alongside the avenue: WALK, then a flashing hand until the avenue's amber, then a
-// steady hand
-function createWalkSignalMaterial(clock) {
-  const { cycle, avenueAmber, walk } = SIGNAL_TIMING;
-  const mat = new THREE.MeshBasicNodeMaterial();
-  mat.colorNode = Fn(() => {
-    const t = mod(clock, cycle);
-    const isWalk = float(1.0).sub(step(walk, t));
-    const isFlashing = step(walk, t).mul(float(1.0).sub(step(avenueAmber, t)));
-    const handLit = float(1.0).sub(isFlashing.mul(step(0.5, fract(t))));
-    const hand = mix(color(0x14181e), color(0xff5518), handLit);
-    return mix(hand, color(0xf4f9ff), isWalk);
-  })();
-  return mat;
-}
 
 /** `buildings`: the blocks' awnings & sheds (buildings.js). `taken`: what else stands on the ground */
 function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], taken = [] } = {}) {
@@ -124,75 +52,33 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
 
   // Shared materials
   const poleMetalMat = new THREE.MeshStandardNodeMaterial({
-    color: 0x3b4046,
-    roughness: 0.45,
-    metalness: 0.78
+    color: 0x8f9597, // hot-dip galvanized
+    roughness: 0.5,
+    metalness: 0.7
   });
   const signalHousingMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xe6a817, // Authentic NYC DOT school-bus/marigold yellow housing
-    roughness: 0.38,
-    metalness: 0.35,
+    color: 0xe0a015,
+    roughness: 0.42,
     side: THREE.DoubleSide // the tunnel visors are open half-tubes
   });
-  const aveSignalLensMat = createTrafficSignalLensMaterial(true, signalClock);
-  const streetSignalLensMat = createTrafficSignalLensMaterial(false, signalClock);
-  const walkSignalGlow = createWalkSignalMaterial(signalClock);
-  // Cobra-head LED streetlight lens & pedestrian post-top globe: pale diffuser by day, warm white after dusk
-  const lampBulbGlow = new THREE.MeshBasicNodeMaterial();
-  lampBulbGlow.colorNode = mix(color(0x8f918c), color(0xfff1d6).mul(2.1), smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
-  const pedGlobeGlow = new THREE.MeshBasicNodeMaterial();
-  pedGlobeGlow.colorNode = mix(color(0xd4d2c8), color(0xffe4b0).mul(1.95), smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
-  const streetBladeMat = new THREE.MeshStandardNodeMaterial({
-    map: createStreetSignBladeTexture('5TH AVE · 42 ST'),
-    roughness: 0.32
-  });
-
-  // 12-inch three-section signal head (origin at its centre, y = 5.42): yellow housing, a tunnel visor over each lens
-  // and a hanger to the mast arm, lenses on both faces (+-z) so it reads from both approaches; the lens material
-  // picks red / amber / green from each lens's world height (5.78 / 5.42 / 5.06)
-  const HEAD_W = 0.4;
-  const HEAD_H = 1.12;
-  const HEAD_D = 0.28;
-  const LENS_R = 0.145;
-  const LENS_Y = [0.36, 0, -0.36];
-  const bothFaces = (geo) => [geo, geo.clone().rotateY(Math.PI)];
-  const signalHousingGeo = mergeGeometries([
-    new THREE.BoxGeometry(HEAD_W, HEAD_H, HEAD_D),
-    new THREE.BoxGeometry(0.07, 0.2, 0.07).translate(0, HEAD_H / 2 + 0.1, 0),
-    ...LENS_Y.flatMap((ly) => bothFaces(
-      new THREE.CylinderGeometry(LENS_R + 0.03, LENS_R + 0.03, 0.24, 14, 1, true, Math.PI / 2, Math.PI)
-        .rotateX(Math.PI / 2).translate(0, ly, HEAD_D / 2 + 0.12)
-    ))
-  ]);
-  const signalLensGeo = mergeGeometries(LENS_Y.flatMap((ly) => bothFaces(new THREE.CircleGeometry(LENS_R, 18).translate(0, ly, HEAD_D / 2 + 0.004))));
-  // Pedestrian signal: housing with the WALK / hand face lit on both sides (+-z, toward the crosswalk's far end)
-  const walkHousingGeo = new THREE.BoxGeometry(0.34, 0.4, 0.24);
-  const walkPanelGeo = mergeGeometries(bothFaces(new THREE.PlaneGeometry(0.27, 0.31).translate(0, 0, 0.125)));
-  // Cobra-head luminaire on the end of the arm: flattened grey housing, flat lens underneath
-  const lampHousingGeo = new THREE.SphereGeometry(1, 14, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.36, 0.11, 0.17);
-  const lampLensGeo = new THREE.CircleGeometry(1, 16).rotateX(Math.PI / 2).scale(0.3, 1, 0.13).translate(0, -0.005, 0);
-  // Classic NYC cast-iron pedestrian post-top globe lightpole (fluted base + shaft + decorative capital + opal globe)
-  const pedLampPostGeo = mergeGeometries([
-    new THREE.CylinderGeometry(0.11, 0.16, 0.85, 10).translate(0, 0.425, 0),
-    new THREE.CylinderGeometry(0.065, 0.085, 2.75, 10).translate(0, 2.22, 0),
-    new THREE.CylinderGeometry(0.14, 0.07, 0.16, 10).translate(0, 3.62, 0)
-  ]);
-  const pedGlobeGeo = new THREE.SphereGeometry(0.23, 8, 6).translate(0, 3.84, 0);
+  const crookMat = new THREE.MeshStandardNodeMaterial({ color: 0x1b1e1c, roughness: 0.45, metalness: 0.5 });
+  const poles = poleGeometries(), heads = headGeometries();
 
   // =========================================================================
   // 1. NYC CANTILEVERED TRAFFIC SIGNALS, STREET BLADES & WALK SIGNALS
   // =========================================================================
-  const poleMatrices = [];
-  const armMatrices = [];
-  const yellowBoxMatrices = [];
-  const aveLensMatrices = [];
-  const streetLensMatrices = [];
-  const streetBladeMatrices = [];
-  const walkBoxMatrices = [];
+  const signalMatrices = [];
+  const octagonalMatrices = [];
+  const crookMatrices = [];
+  const headMatrices = [[], []]; // for the avenue's traffic, and for the street's
+  const walkMatrices = [[], []]; // for crossing with the avenue's traffic, and across it
+  const signs = new StreetSigns();
+  const details = []; // what shows of the poles from close by (sidewalk-objects.js)
+  const furniture = []; // what the player bumps into
+  const solid = (x, z, radius, height, y = 0) => furniture.push({ minX: x - radius, maxX: x + radius, minZ: z - radius, maxZ: z + radius, minY: y, maxY: y + height, furniture: 'solid', thin: true });
+  const southSt = streetZ(14);
   const audioSignals = [];
   const signalIntersections = [];
-  const lampHeadMatrices = [];
-  const pedPostMatrices = [];
   const cobraLampSites = [];
   const streetPointSites = [];
   // Only nearby poles can conflict, even with street furniture across the whole island.
@@ -282,65 +168,32 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
           placedSignal = true;
         }
 
-        // Vertical pole (6.4m tall)
-        dummy.position.set(px, 3.3, pz);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0.14, 6.4, 0.14);
-        dummy.updateMatrix();
-        poleMatrices.push(dummy.matrix.clone());
+        // The pole, with its mast arm over the avenue & a street light on top
+        const yaw = c.armDir > 0 ? 0 : Math.PI, y = 0.22;
+        signalMatrices.push(new THREE.Matrix4().makeRotationY(yaw).setPosition(px, y, pz));
+        details.push({ kind: 'signalDetail', x: px, z: pz, yaw, seed: 0 });
+        solid(px, pz, 0.14, 8);
+        cobraLampSites.push({ x: px + c.armDir * SIGNAL.lampX, y: y + SIGNAL.lampY - 0.05, z: pz, tx: px + c.armDir * 2.8, tz: pz - c.sz * 1.4 });
+        // Two signal heads hang from the arm: the avenue's faces up & down the avenue, the cross street's along the street
+        SIGNAL.heads.forEach((out, i) => headMatrices[i].push(new THREE.Matrix4().makeRotationY(i * Math.PI / 2).setPosition(px + c.armDir * out, SIGNAL.headY, pz)));
 
-        // NYC DOT Green Street Name Sign Blade mounted on pole (y = 4.65m)
-        dummy.position.set(px + c.armDir * 0.68, 4.65, pz);
-        dummy.scale.set(1.38, 0.34, 0.08);
-        dummy.updateMatrix();
-        streetBladeMatrices.push(dummy.matrix.clone());
-
-        // Pedestrian "WALK / DON'T WALK" signal on the pole at crosswalk level (y = 3.15m), facing across the street
-        dummy.position.set(px + c.armDir * 0.24, 3.15, pz);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        walkBoxMatrices.push(dummy.matrix.clone());
+        // For people on foot, across the street & across the avenue
+        const walk = [[px + c.armDir * 0.34, pz, 0], [px, pz - c.sz * 0.36, Math.PI / 2]];
+        walk.forEach(([x, z, turn], i) => walkMatrices[i].push(new THREE.Matrix4().makeRotationY(turn).setPosition(x, 3.1, z)));
         // These panels share the avenue WALK phase; rejected/unplaced poles never become sound sources.
-        audioSignals.push({ x: dummy.position.x, y: dummy.position.y, z: dummy.position.z, isAvenue: true });
+        audioSignals.push({ x: walk[0][0], y: 3.1, z: walk[0][1], isAvenue: true });
 
-        // Cantilever horizontal mast arm reaching 6.5m over the avenue
-        const armX = px + c.armDir * 3.25;
-        dummy.position.set(armX, 6.1, pz);
-        dummy.scale.set(6.5, 0.11, 0.11);
-        dummy.updateMatrix();
-        armMatrices.push(dummy.matrix.clone());
-
-        // Intersection corner cobra-head luminaire overhanging the crosswalk & corner sidewalk
-        const cornerLampX = px + c.armDir * 1.85;
-        dummy.position.set(cornerLampX, 6.22, pz);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        lampHeadMatrices.push(dummy.matrix.clone());
-        cobraLampSites.push({
-          x: cornerLampX,
-          y: 6.18,
-          z: pz,
-          tx: px + c.armDir * 2.8,
-          tz: pz - c.sz * 1.4
-        });
-
-        // Two NYC yellow signal heads hanging from the mast arm: the avenue's (3.1 m out, facing up & down the avenue)
-        // and the cross street's (5.5 m out, turned to face along the street)
-        for (const armDist of [3.1, 5.5]) {
-          dummy.position.set(px + c.armDir * armDist, 5.42, pz);
-          dummy.rotation.set(0, armDist < 4.0 ? 0 : Math.PI / 2, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          yellowBoxMatrices.push(dummy.matrix.clone());
-          (armDist < 4.0 ? aveLensMatrices : streetLensMatrices).push(dummy.matrix.clone());
-        }
-        dummy.rotation.set(0, 0, 0);
+        // The names of both, and which way their traffic goes
+        signs.add(px + c.armDir * 0.74, 4.36, pz, 0, 1.28, 0.25, streetSign(st, px > avenueX('5')));
+        signs.add(px, 4.68, pz - c.sz * 0.74, Math.PI / 2, 1.28, 0.25, avenueSign(ave, st.z, southSt));
+        if (streetRun[2]) signs.arrow(px + c.armDir * 0.6, 3.9, pz, 'x', streetRun[2]);
+        if (avenueRun.dir && !ave.hasMedian) signs.arrow(px, 3.9, pz - c.sz * 0.6, 'z', avenueRun.dir);
       }
     }
   }
 
   // =========================================================================
-  // 2. MID-BLOCK AVENUE & STREET ORNAMENTAL ACORN & COBRA STREETLIGHTS
+  // 2. STREET LIGHTS: OCTAGONAL POLES WITH COBRA HEADS, BISHOP'S CROOKS IN THE OLDER NEIGHBOURHOODS
   //    Placed directly along the true curb edges of every city block (BLOCKS)
   //    and verified with blockAt(x, z) so no pole ever stands in any roadway.
   // =========================================================================
@@ -376,119 +229,23 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
       // Confirm this curb edge fronts an open roadway
       if (blockAt(mx + outX * 2.5, mz + outZ * 2.5)) continue;
 
-      const isAvenueEdge = Math.abs(uz) > 0.65;
-      if (isAvenueEdge) {
-        const armYaw = Math.atan2(-outZ, outX);
-        const cobraFracs = inx > 0 ? [0.26, 0.72] : [0.32, 0.78];
-        for (const f of cobraFracs) {
-          const cx = p0.x + dx * f;
-          const cz = p0.z + dz * f;
-          const lx = cx + inx * 1.08;
-          const lz = cz + inz * 1.08;
-          const headX = lx + outX * 2.6;
-          const headZ = lz + outZ * 2.6;
-          if (
-            !isOnSidewalk(lx, lz, 0.55) ||
-            blockAt(cx + outX * 2.5, cz + outZ * 2.5) ||
-            blockAt(headX, headZ) ||
-            !isClearOfPoles(lx, lz, 6.5)
-          ) {
-            continue;
-          }
-          addPole(lx, lz, 0.45);
-
-          // Tall ornamental streetlight pole
-          dummy.position.set(lx, 4.65, lz);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(0.12, 9.1, 0.12);
-          dummy.updateMatrix();
-          poleMatrices.push(dummy.matrix.clone());
-
-          // Upper luminaire bracket arm overhanging the street
-          dummy.position.set(lx + outX * 1.15, 8.9, lz + outZ * 1.15);
-          dummy.rotation.set(0, armYaw, 0);
-          dummy.scale.set(2.3, 0.09, 0.09);
-          dummy.updateMatrix();
-          armMatrices.push(dummy.matrix.clone());
-
-          // NYC DOT cobra-head LED luminaire on the end of the arm, lens facing the street
-          dummy.position.set(headX, 8.82, headZ);
-          dummy.rotation.set(0, armYaw, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          lampHeadMatrices.push(dummy.matrix.clone());
-          dummy.rotation.set(0, 0, 0);
-
-          cobraLampSites.push({
-            x: headX,
-            y: 8.76,
-            z: headZ,
-            tx: lx + outX * 3.4,
-            tz: lz + outZ * 3.4
-          });
-        }
-
-        // Historic NYC cast-iron pedestrian post-top globe lightpoles along avenue sidewalks (with PointLights)
-        const pedFracs = len >= 48 ? [0.16, 0.50, 0.84] : [0.24, 0.76];
-        for (const f of pedFracs) {
-          const cx = p0.x + dx * f;
-          const cz = p0.z + dz * f;
-          const px = cx + inx * 1.42;
-          const pz = cz + inz * 1.42;
-          if (
-            !isOnSidewalk(px, pz, 0.55) ||
-            blockAt(cx + outX * 2.2, cz + outZ * 2.2) ||
-            !isClearOfPoles(px, pz, 5.2)
-          ) {
-            continue;
-          }
-          addPole(px, pz, 0.4);
-
-          dummy.position.set(px, 0.18, pz);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          pedPostMatrices.push(dummy.matrix.clone());
-          streetPointSites.push({
-            x: px,
-            y: 4.02,
-            z: pz,
-            color: 0xffe0aa,
-            intensity: 30,
-            dist: 14.5
-          });
-        }
-      } else if (len >= 36) {
-        // Cross-street cast-iron pedestrian post-top globe lightpoles along north and south block curbs
-        const crossFracs = len >= 115 ? [0.20, 0.40, 0.60, 0.80] : [0.24, 0.50, 0.76];
-        for (const f of crossFracs) {
-          const cx = p0.x + dx * f;
-          const cz = p0.z + dz * f;
-          const px = cx + inx * 1.22;
-          const pz = cz + inz * 1.22;
-          if (
-            !isOnSidewalk(px, pz, 0.55) ||
-            blockAt(cx + outX * 2.2, cz + outZ * 2.2) ||
-            !isClearOfPoles(px, pz, 5.5)
-          ) {
-            continue;
-          }
-          addPole(px, pz, 0.4);
-
-          dummy.position.set(px, 0.18, pz);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          pedPostMatrices.push(dummy.matrix.clone());
-          streetPointSites.push({
-            x: px,
-            y: 4.02,
-            z: pz,
-            color: 0xffe0aa,
-            intensity: 28,
-            dist: 14.0
-          });
-        }
+      const isAvenue = Math.abs(uz) > 0.65, crooked = CROOKED.has(b.district);
+      if (!isAvenue && len < 36) continue;
+      const along = isAvenue
+        ? (!crooked ? (inx > 0 ? [0.22, 0.5, 0.76] : [0.26, 0.5, 0.8]) : len >= 48 ? [0.16, 0.5, 0.84] : [0.24, 0.76])
+        : len >= 115 ? [0.2, 0.4, 0.6, 0.8] : [0.24, 0.5, 0.76];
+      const inset = crooked ? 1.3 : 1.1, yaw = Math.atan2(-outZ, outX);
+      for (const f of along) {
+        const cx = p0.x + dx * f, cz = p0.z + dz * f, px = cx + inx * inset, pz = cz + inz * inset;
+        if (!isOnSidewalk(px, pz, 0.55) || blockAt(cx + outX * 2.5, cz + outZ * 2.5) || !isClearOfPoles(px, pz, 5.5)) continue;
+        const { x: out, y } = crooked ? CROOK : COBRA;
+        addPole(px, pz, 0.45);
+        (crooked ? crookMatrices : octagonalMatrices).push(new THREE.Matrix4().makeRotationY(yaw).setPosition(px, 0.22, pz));
+        details.push({ kind: crooked ? 'crookDetail' : 'octagonalDetail', x: px, z: pz, yaw, seed: 0 });
+        solid(px, pz, crooked ? 0.18 : 0.14, 7.5);
+        const x = px + outX * out, z = pz + outZ * out;
+        if (crooked) streetPointSites.push({ x, y: y + 0.1, z, color: 0xffe2b4, intensity: 62, dist: 19 });
+        else cobraLampSites.push({ x, y: y + 0.17, z, tx: px + outX * 3.4, tz: pz + outZ * 3.4 });
       }
     }
   }
@@ -508,25 +265,28 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
     return inst;
   }
 
-  addMatrixArrayInstanced(unitCyl, poleMetalMat, poleMatrices);
-  addMatrixArrayInstanced(unitBox, poleMetalMat, armMatrices);
-  addMatrixArrayInstanced(signalHousingGeo, signalHousingMat, yellowBoxMatrices);
-  addMatrixArrayInstanced(signalLensGeo, aveSignalLensMat, aveLensMatrices, false);
-  addMatrixArrayInstanced(signalLensGeo, streetSignalLensMat, streetLensMatrices, false);
-  addMatrixArrayInstanced(unitBox, streetBladeMat, streetBladeMatrices);
-  addMatrixArrayInstanced(walkHousingGeo, signalHousingMat, walkBoxMatrices);
-  addMatrixArrayInstanced(walkPanelGeo, walkSignalGlow, walkBoxMatrices, false);
-  addMatrixArrayInstanced(lampHousingGeo, poleMetalMat, lampHeadMatrices);
-  addMatrixArrayInstanced(lampLensGeo, lampBulbGlow, lampHeadMatrices, false);
-  const pedPosts = addMatrixArrayInstanced(pedLampPostGeo, poleMetalMat, pedPostMatrices);
-  // ~28k posts: they cast as 4-sided base + shaft (16 triangles instead of 120; scene-culling.js shadow stand-ins)
-  if (pedPosts) {
-    pedPosts.userData.shadowStandIn = mergeGeometries([
-      new THREE.CylinderGeometry(0.12, 0.18, 0.85, 4, 1, true).translate(0, 0.425, 0),
-      new THREE.CylinderGeometry(0.072, 0.094, 2.85, 4, 1, true).translate(0, 2.275, 0)
-    ]);
+  // Poles are drawn from far, though thin: they make the street's perspective
+  const signalPoles = addMatrixArrayInstanced(poles.signal, poleMetalMat, signalMatrices);
+  const octagonals = addMatrixArrayInstanced(poles.octagonal, poleMetalMat, octagonalMatrices);
+  const crooks = addMatrixArrayInstanced(poles.crook, crookMat, crookMatrices);
+  octagonals.userData.shadowStandIn = poles.octagonalShadow;
+  crooks.userData.shadowStandIn = poles.crookShadow;
+  const ledGlass = createLampGlassMaterial(0xa9aca8, 0xfff1d6, 2.1), warmGlass = createLampGlassMaterial(0xd9d6c8, 0xffe4b0, 1.95);
+  const lamps = [
+    addMatrixArrayInstanced(poles.signalLens, ledGlass, signalMatrices, false),
+    addMatrixArrayInstanced(poles.octagonalLens, ledGlass, octagonalMatrices, false),
+    addMatrixArrayInstanced(poles.teardrop, warmGlass, crookMatrices, false)
+  ];
+  for (const mesh of [signalPoles, octagonals, crooks, ...lamps]) mesh.userData.cullDistance = 1150;
+  addMatrixArrayInstanced(heads.housing, signalHousingMat, headMatrices.flat());
+  const walkHousing = new THREE.BoxGeometry(0.46, 0.4, 0.2), walkFace = new THREE.PlaneGeometry(0.4, 0.33).translate(0, 0, 0.103);
+  const walkFaces = mergeGeometries([walkFace, walkFace.clone().rotateY(Math.PI)]);
+  addMatrixArrayInstanced(walkHousing, signalHousingMat, walkMatrices.flat());
+  for (const i of [0, 1]) {
+    addMatrixArrayInstanced(heads.lenses, createSignalLensMaterial(i === 0, signalClock), headMatrices[i], false);
+    addMatrixArrayInstanced(walkFaces, createWalkSignalMaterial(i === 0, signalClock), walkMatrices[i], false);
   }
-  addMatrixArrayInstanced(pedGlobeGeo, pedGlobeGlow, pedPostMatrices, false);
+  group.add(signs.mesh());
 
   // =========================================================================
   // 3. CON EDISON ORANGE/WHITE STRIPED STEAM STACKS, NYCDOT SAWHORSE BARRICADES
@@ -580,6 +340,7 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
   for (let sIdx = 0; sIdx < steamLocations.length; sIdx++) {
     const { x: sx, z: sz, windX, windZ } = steamLocations[sIdx];
     addFootprint(sx, sz, 2, 2); // stack + sawhorse barricades
+    solid(sx, sz, 0.95, 3);
 
     // 5-Band Alternating Orange & White Candy-Cane ConEd Steam Stack (height = 2.85m)
     for (let b = 0; b < 5; b++) {
@@ -738,7 +499,10 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
   hydrantInst.instanceMatrix.needsUpdate = true;
   group.add(hydrantInst);
 
-  for (const [x, z] of hydrantPositions) addFootprint(x, z, 0.4, 0.4, true);
+  for (const [x, z] of hydrantPositions) {
+    addFootprint(x, z, 0.4, 0.4, true);
+    solid(x, z, 0.15, 0.8, 0.2);
+  }
 
   // =========================================================================
   // 6. LUSH TREES: PARKS & PLAZAS, CENTRAL PARK WOODLANDS, AVENUE & CROSS-STREET TREES
@@ -789,6 +553,7 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
     footprints.push({ minX: x - ex, maxX: x + ex, minZ: z - ez, maxZ: z + ez, obb: { cx: x, cz: z, hx, hz, cs, sn }, pedestrianOnly: true });
   }
   for (const { x, z } of parkTreeSites || []) addFootprint(x, z, 0.8, 0.8, true);
+  for (const { x, y, z, radius } of treeField.trunks) solid(x, z, radius, 5, y);
 
   const grateMat = createTreeGrateMaterial();
   const pitCurbMat = new THREE.MeshStandardNodeMaterial({ color: 0x484642, roughness: 0.88 });
@@ -845,7 +610,7 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
     standing: [...colliders, ...taken, ...footprints],
     keepFree: [{ x: -11.6, z: streetZ(37) + 12, r: 2.5 }] // (where the player starts on foot)
   });
-  const sidewalkObjects = new SidewalkObjects(placed.sites);
+  const sidewalkObjects = new SidewalkObjects([...placed.sites, ...details]);
   scene.add(sidewalkObjects.group);
   for (const f of placed.footprints) footprints.push(f);
   for (const { kind, x, z, yaw, n, d, sz } of placed.sites) {
@@ -863,6 +628,7 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
   // =========================================================================
   for (const s of parkLampSites || []) {
     streetPointSites.push({ x: s.x, y: s.y, z: s.z, color: 0xffe4b4, intensity: 32, dist: 14.0 });
+    solid(s.x, s.z, 0.15, 4.5, s.y - 4.17);
   }
 
   const STREETLIGHT_SPOT_POOL = 36;
@@ -1000,7 +766,7 @@ function buildStreetDetails(scene, renderer, colliders = [], { buildings = [], t
 
   scene.add(group);
   return {
-    group, footprints, hydrants: hydrantPositions, signalClock, signalIntersections, audioSignals, treeField, sidewalkObjects, colliders: placed.colliders, update
+    group, footprints, hydrants: hydrantPositions, signalClock, signalIntersections, audioSignals, treeField, sidewalkObjects, colliders: [...placed.colliders, ...furniture], update
   };
 }
 

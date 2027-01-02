@@ -3,6 +3,7 @@ import { Fn, attribute, cross, mix, normalLocal, smoothstep, step, texture, uv, 
 import { cityUniforms, withPreviousPosition } from './tsl-materials.js';
 import { pack } from './cars.js';
 import { MODELS, GLOW, PICTURE, modelObject, paintSidewalkPrints } from './sidewalk-models.js';
+import { POLE_MODELS } from './street-lights.js';
 import { partsOf } from './sidewalk-sites.js';
 
 let _material = null;
@@ -52,7 +53,7 @@ class ObjectBatch {
   constructor(name, far, max) {
     this.count = 0;
     this.max = max;
-    const geometry = pack([[modelObject(name, far)]]);
+    const geometry = pack([[modelObject(name, far, name in POLE_MODELS ? POLE_MODELS : MODELS)]]);
     // (interleaved: WebGPU allows 8 vertex buffers)
     this.data = new THREE.InstancedInterleavedBuffer(new Float32Array(max * STRIDE), STRIDE);
     ['objectPlace', 'objectTurn', 'objectStretch', 'objectPaint'].forEach((key, i) => geometry.setAttribute(key, new THREE.InterleavedBufferAttribute(this.data, key === 'objectStretch' ? 2 : 4, i * 4)));
@@ -100,11 +101,12 @@ const NEAR = 34; // m from the camera up to which things have all their detail, 
 const STEP = 5; // m the camera moves before they are chosen again
 const CELL = 32;
 // How far off each kind is still drawn, down to a few pixels (m)
-const RANGE = { shed: 520, kitchen: 280, cart: 280, kiosk: 280, newsbox: 190, mailbox: 190, rack: 170, tub: 170, basket: 160, tables: 160, pile: 150, produce: 150, flowers: 150, board: 130 };
-// The most there are of each around any place on the island, near & far (tests/sidewalk-sites.test.cjs)
+const RANGE = { shed: 520, kitchen: 280, cart: 280, kiosk: 280, newsbox: 190, mailbox: 190, rack: 170, tub: 170, basket: 160, tables: 160, pile: 150, produce: 150, flowers: 150, board: 130, signalDetail: 60, octagonalDetail: 60, crookDetail: 60 };
+// The most there are of each around any place on the island, near & far
 const ROOM = {
   bag0: [40, 240], bag1: [40, 230], bag2: [34, 190], cartons: [10, 34], basket: [16, 84], newsbox: [40, 156], mailbox: [2, 6], rack: [28, 134], bicycle: [28, 120], tub: [20, 60],
-  trough: [14, 42], table: [16, 46], chair: [32, 92], board: [6, 18], produce: [6, 10], flowers: [4, 10], cart: [6, 30], kitchen: [5, 20], kiosk: [6, 32], shed: [150, 680], shedEnd: [14, 130]
+  trough: [14, 42], table: [16, 46], chair: [32, 92], board: [6, 18], produce: [6, 10], flowers: [4, 10], cart: [6, 30], kitchen: [5, 20], kiosk: [6, 32], shed: [150, 680], shedEnd: [14, 130],
+  signalDetail: [8], octagonalDetail: [48], crookDetail: [48] // (only from close by, over shapes that always show: street-lights.js)
 };
 
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
@@ -116,9 +118,9 @@ class SidewalkObjects {
     this.group = new THREE.Group();
     this.group.name = 'SidewalkObjects';
     this.batches = {};
-    for (const name of Object.keys(MODELS)) {
-      this.batches[name] = [0, 1].map((far) => new ObjectBatch(name, !!far, ROOM[name][far]));
-      this.batches[name][0].mesh.castShadow = true;
+    for (const name of Object.keys(ROOM)) {
+      this.batches[name] = ROOM[name].map((max, far) => new ObjectBatch(name, !!far, max));
+      this.batches[name][0].mesh.castShadow = name in MODELS;
     }
     this.batches.shed[1].mesh.castShadow = this.batches.shedEnd[1].mesh.castShadow = true;
     this.all = Object.values(this.batches).flat();
@@ -191,7 +193,7 @@ class SidewalkObjects {
           for (const site of cells.get(ix * 65536 + iz) ?? []) {
             const d2 = (site.x - camera.x) ** 2 + (site.z - camera.z) ** 2;
             if (d2 > reach) continue;
-            const far = Math.sqrt(d2 + camera.y ** 2) - (site.d ?? 0) / 2 < NEAR ? 0 : 1, items = this.items(site);
+            const far = Math.sqrt(d2 + camera.y ** 2) - (site.d ?? 0) / 2 < NEAR || site.kind in POLE_MODELS ? 0 : 1, items = this.items(site);
             if (!far && items.some((i) => i.half)) this.near.push(site);
             for (const item of items) this.batches[item.model][far].add(item);
           }
