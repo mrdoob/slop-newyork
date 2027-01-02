@@ -36,7 +36,7 @@ import {
 } from './tsl-materials.js';
 import { GEO } from './nyc-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
-import { createBuildingFootprints, partyWallHeight } from './building-footprints.js';
+import { createBuildingFootprints, facadeSeed, partyWallHeight } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
@@ -402,11 +402,12 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     // The survey has no building-use data; choose retail independently of facade style and roof details.
     const storefronts = !inPark && !landmark && b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
     if (tower) {
+      const look = { facade: mat, seed: facadeSeed({ seed }), storefronts };
       surveyedBuckets[mat].push(...towerRecords(tower, landmark?.name, { cx: b.cx, cz: b.cz, year: b.year, tone, storefronts, seed }));
       towers.push({ tower, name: landmark?.name, glass: mat > 1 && mat < 5 });
       const footprints = [];
       for (const { to, from, overhang, polygon } of tower.slabs) {
-        colliders.push({ ...polygonBounds(polygon.outer), minY: overhang ? from : 0, maxY: to + 0.22, polygon });
+        colliders.push({ ...polygonBounds(polygon.outer), minY: overhang ? from : 0, maxY: to + 0.22, polygon, look });
         if (!from) footprints.push({ h: to + 0.22, pts: polygon.outer, holes: polygon.holes });
       }
       const bare = { cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
@@ -416,10 +417,11 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       continue;
     }
     const record = { ...b, tone, storefronts, ...(landmark?.height && { height: landmark.height }) };
+    const look = { facade: mat, seed: facadeSeed(record, surveyedBuckets[mat].length), storefronts }; // for reflections of it
     surveyedBuckets[mat].push(record);
     if (inPark) {
       for (const polygon of b.polygons) {
-        colliders.push({ ...polygonBounds(polygon.outer), minY: b.base, maxY: b.base + b.height + 0.22, polygon });
+        colliders.push({ ...polygonBounds(polygon.outer), minY: b.base, maxY: b.base + b.height + 0.22, polygon, look });
       }
       continue;
     }
@@ -433,7 +435,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     for (const polygon of b.polygons) {
       const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
       const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
-      colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon });
+      colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon, look });
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
     const neighbours = nearbyReserves(b, 6);
@@ -733,6 +735,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   return {
     group,
     colliders,
+    facades: facades.map(([create, opts]) => ({ glass: create === createCurtainWallMaterial, ...opts })),
     allBlocks,
     update,
     updateLights: storefrontDetails.updateLights
