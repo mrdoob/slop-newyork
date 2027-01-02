@@ -30,6 +30,9 @@ function slopeFrame(slope, points) {
   return { normal: [-gx / l, 1 / l, -gz / l], width, along: (p) => ((p.x * gz - p.y * gx) / fall - from) / width };
 }
 
+/** The whole number that tells a building from the others of its facade style, the `index`-th of them (its looks: buildingLook(), tsl-materials.js) */
+const facadeSeed = (record, index) => Math.floor(record.seed ?? index * 29) % 1000;
+
 // One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours, groundFloor }) and
 // 1 km cell. Explicit wall coordinates keep window bays metre-sized on any angle. With a `storefrontMaterial`, the
 // ground floor of every shop wall (up to its bucket's `groundFloor` height) goes into one storefront mesh per cell
@@ -68,7 +71,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       let cell = cells.get(key);
       if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [] }));
       const height = record.height, foot = 0.22 + (record.base ?? 0), top = height + foot;
-      const seed = Math.floor(record.seed ?? index * 29) % 1000 + 0.1 + 0.8 * (record.tone ?? 0.5);
+      const seed = facadeSeed(record, index) + 0.1 + 0.8 * (record.tone ?? 0.5);
       const neighbours = getNeighbours && height <= 60 && record.from === undefined ? getNeighbours(record) : [];
       const awningShops = new Set((record.awnings ?? []).map(a => a.shop));
 
@@ -157,4 +160,4 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
   return group;
 }
 
-export { createBuildingFootprints, partyWallHeight };
+export { createBuildingFootprints, facadeSeed, partyWallHeight };

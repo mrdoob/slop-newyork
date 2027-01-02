@@ -1005,7 +1005,9 @@ function createStorefrontMaterial() {
   mat.metalnessNode = shop.element(2).y;
   const detailFade = float(1).sub(smoothstep(18, 140, length(positionWorld.sub(cameraPosition))));
   const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz;
-  mat.normalNode = bumpNormal(shop.element(2).z.mul(detailFade)).sub(up.mul(shop.element(3).x)).normalize();
+  // The windows stay flat up to their frames, or their edges would mirror something else
+  const relief = mix(bumpNormal(shop.element(2).z.mul(detailFade)), normalView, smoothstep(0.3, 0.2, shop.element(2).x));
+  mat.normalNode = relief.sub(up.mul(shop.element(3).x)).normalize();
   return mat;
 }
 
@@ -1065,9 +1067,27 @@ function createBuildingEntrance(facade, trim, local, modern = false) {
 
 // Four hashes (0..1) that tell one building from the next, constant over it and worked out per vertex: its colour, its
 // window frames, whether it has a stone base... `seed`: a whole number for each building
-const buildingLook = (seed) => varying(vec4(
+const buildingLook = (seed) => vec4(
   hash2D(vec2(seed, 3.1)), hash2D(vec2(seed, 17.7)), hash2D(vec2(seed, 41.3)), hash2D(vec2(seed, 89.9))
-));
+);
+
+// What a look makes of the colours & windows of its facade style. Shared with what reflections show of a building
+// (building-reflections.js).
+const curtainWallTones = (look, glass, frame) => ({
+  frame: frame.mul(look.x.mul(0.5).add(0.72)),
+  glass: mix(glass, mix(color(0x21332f), color(0x2b2620), step(0.5, look.z)), look.y.mul(0.6))
+});
+const masonryTones = (look, stone, trim, brickShare) => {
+  const brickOnly = step(0.99, brickShare);
+  const reds = pickNode(look.y, [stone, 0x7a4537, 0x8d5444, 0x65382f, 0x9a6248, 0x84503f]);
+  const buffs = pickNode(look.y, [0xb39c78, 0xa08562, 0xaaa08c, 0x8f5442, 0xc6bda8, 0x76543f, 0x99755a]);
+  return { brick: mix(buffs, reds, brickOnly), stone: mix(mix(stone, color(0xb3aea2), look.y.mul(0.75)), trim, brickOnly) };
+};
+/** Of a window's bay and storey, what the wall takes on each side of the opening, and whether (1) it lies between piers that run up the whole front */
+const masonryWindow = (look, front = float(1.0)) => {
+  const piers = step(0.66, fract(look.z.mul(5.7))).mul(front);
+  return { piers, x: mix(pickNode(fract(look.y.mul(3.9)), [0.25, 0.28, 0.21], float), float(0.15), piers), y: mix(pickNode(fract(look.x.mul(6.1)), [0.21, 0.17], float), float(0.19), piers) };
+};
 
 /**
  * The flat roof of a building at world xz (gx, gy: its gradients across the pixel): rolls of roofing felt a metre wide,
@@ -1184,9 +1204,8 @@ function createCurtainWallMaterial(opts = {}) {
   const floorIdx = floor(gridV);
   const isMechFloor = float(1.0).sub(step(1.0, mod(floorIdx.add(uSeed), 16.0))).mul(step(4.0, floorIdx));
   // Towers of one style differ in the tint of their glass & the finish of their frames
-  const look = buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed));
-  const frameTone = cFrame.mul(look.x.mul(0.5).add(0.72));
-  const glassTone = mix(cGlass, mix(color(0x21332f), color(0x2b2620), step(0.5, look.z)), look.y.mul(0.6));
+  const look = varying(buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed)));
+  const { frame: frameTone, glass: glassTone } = curtainWallTones(look, cGlass, cFrame);
 
   const roof = roofColor(isRoof, look);
 
@@ -1243,7 +1262,9 @@ function createCurtainWallMaterial(opts = {}) {
       .mul(float(1.0).sub(smoothstep(0.15, 0.6, max(fw.x, fw.y))));
     const along = normalize(cross(vec3(0, 1, 0), normalWorldGeometry).add(vec3(1e-5, 0, 0)));
     const bend = cameraViewMatrix.transformDirection(along).mul(tilt.x).add(cameraViewMatrix.transformDirection(vec3(0, 1, 0)).mul(tilt.y));
-    return normalize(bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade)).add(bend));
+    // The glass stays flat up to its frame, or its edge would mirror something else
+    const relief = mix(bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade)), normalView, isGlassPane.mul(entrance.mask.oneMinus()));
+    return normalize(relief.add(bend));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -1409,14 +1430,14 @@ function createPreWarBuildingMaterial(opts = {}) {
   const open = float(1.0).sub(solid);
   const front = float(1.0).sub(back);
   // What tells this building from its neighbours: brick or limestone and its colour, the window frames, the base
-  const look = buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed));
+  const look = varying(buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed)));
   // Surveyed buildings also differ in their windows: punched ones of three proportions or, in a third of them, wide ones
   // between piers that run up the whole front, with panels (spandrels) from one to the next
   const pick = (value, factor) => fract(value.mul(factor));
-  const piers = footprintLocal ? step(0.66, pick(look.z, 5.7)).mul(front).toVar() : float(0.0);
-  const effHalfX = footprintLocal
-    ? mix(pickNode(pick(look.y, 3.9), [0.25, 0.28, 0.21], float), float(0.15), piers).toVar() : float((1.0 - windowRatioX) * 0.5);
-  const effHalfY = footprintLocal ? mix(pickNode(pick(look.x, 6.1), [0.21, 0.17], float), float(0.19), piers).toVar() : float((1.0 - windowRatioY) * 0.5);
+  const share = footprintLocal && masonryWindow(look, front);
+  const piers = share ? share.piers.toVar() : float(0.0);
+  const effHalfX = share ? share.x.toVar() : float((1.0 - windowRatioX) * 0.5);
+  const effHalfY = share ? share.y.toVar() : float((1.0 - windowRatioY) * 0.5);
   // Their ornament: stone lintels, upright (soldier) bricks or whole surrounds
   const dress = pick(look.w, 9.7);
   const wallX = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), fw.x).mul(open);
@@ -1469,12 +1490,9 @@ function createPreWarBuildingMaterial(opts = {}) {
   // sixth, or limestone ashlar with six courses to the floor. Colours are per building; brick buildings may stand on a
   // stone base. Courtyard & party walls use common brick, with weathered parging on some party walls
   const tones = (() => {
-    const brickOnly = step(0.99, uBrickShare);
-    const reds = pickNode(look.y, [cStone, 0x7a4537, 0x8d5444, 0x65382f, 0x9a6248, 0x84503f]);
-    const buffs = pickNode(look.y, [0xb39c78, 0xa08562, 0xaaa08c, 0x8f5442, 0xc6bda8, 0x76543f, 0x99755a]);
-    const stone = mix(mix(cStone, color(0xb3aea2), look.y.mul(0.75)), cTrim, brickOnly);
+    const { brick, stone } = masonryTones(look, cStone, cTrim, uBrickShare);
     return {
-      brick: varying(mix(buffs, reds, brickOnly)),
+      brick: varying(brick),
       stone: varying(stone),
       mortar: mix(color(0x4e4944), color(0xa39b8d), step(0.3, fract(look.z.mul(9.1))))
     };
@@ -1719,7 +1737,8 @@ function createPreWarBuildingMaterial(opts = {}) {
       totalHeight.assign(mix(wallHeight, 0.0, isWindow));
     });
 
-    const bumped = bumpNormal(mix(totalHeight, entrance.relief, entrance.mask).mul(detailFade));
+    // (the glass stays flat up to its frame)
+    const bumped = mix(bumpNormal(mix(totalHeight, entrance.relief, entrance.mask).mul(detailFade)), normalView, glazing.mul(entrance.mask.oneMinus()));
     return normalize(mix(bumped, cameraViewMatrix.transformDirection(airConditioner.element(1)), acCover));
   })();
 
@@ -4016,6 +4035,11 @@ function createContactShadowMaterial({ person = false, bicycle = null } = {}) {
 }
 
 export {
+  buildingLook,
+  curtainWallTones,
+  masonryTones,
+  masonryWindow,
+  boxCoverage,
   canyonSkyAONode,
   cityUniforms,
   WALL_KINDS,
