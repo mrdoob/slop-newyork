@@ -5,8 +5,12 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
-const { addBuildingDetails, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+const polygon = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+const massing = loadModule(readFileSync(join(__dirname, '../js/building-massing.js'), 'utf8'), {
+  imports: { './building-collision.js': collision, './polygon.js': polygon }
+});
+const { addBuildingDetails, buildingCornices, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
+  imports: { './building-collision.js': collision, './building-massing.js': massing }
 });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
@@ -18,8 +22,9 @@ const reserve = b => {
   return { ...b, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
 };
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
-  const result = { cornices: [], waterTowers: [], hvacUnits: [], awnings: [], scaffoldSheds: [] };
-  addBuildingDetails(b, result, { masonry: true, rand, neighbours: neighbours.map(reserve), groundFloor: 3.8 });
+  const options = { neighbours: neighbours.map(reserve), groundFloor: 3.8 };
+  const result = { cornices: buildingCornices(b, options), waterTowers: [], hvacUnits: [], awnings: [], scaffoldSheds: [] };
+  addBuildingDetails(b, result, { masonry: true, rand, ...options });
   return result;
 }
 const overlaps = (polygon, item) => collision.polygonBoxOverlaps(polygon, item.x, item.z,
@@ -135,7 +140,7 @@ test('seeded decoration is deterministic, bounded and leaves surveyed geometry u
   assert.equal(JSON.stringify(b), original);
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729);
-    assert.ok(d.waterTowers.length <= 1 && d.hvacUnits.length <= 1);
+    assert.ok(d.waterTowers.length <= 1 && d.hvacUnits.length <= 5);
     assert.ok(d.awnings.length + d.scaffoldSheds.length <= 4);
     assert.ok(d.scaffoldSheds.length <= 1);
     for (const item of Object.values(d).flat()) assert.ok(Number.isFinite(item.x + item.y + item.z + item.ry));

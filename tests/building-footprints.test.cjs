@@ -5,13 +5,12 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 class Attribute {
-  constructor(array, itemSize) { this.array = Float32Array.from(array); this.itemSize = itemSize; }
+  constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; }
 }
 class Geometry {
   constructor() { this.attributes = {}; }
   setAttribute(name, value) { this.attributes[name] = value; }
-  setIndex(value) { this.index = value; }
-  computeBoundingSphere() { this.bounded = true; }
+  setIndex(value) { this.index = Array.from(value.array); }
 }
 class Mesh {
   constructor(geometry, material) { Object.assign(this, { geometry, material, userData: {} }); }
@@ -27,7 +26,9 @@ const THREE = {
     equals(p) { return this.x === p.x && this.y === p.y; }
   },
   Group: class { constructor() { this.children = []; } add(child) { this.children.push(child); } },
-  BufferGeometry: Geometry, Float32BufferAttribute: Attribute, Mesh,
+  Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } },
+  Sphere: class { constructor(center, radius) { Object.assign(this, { center, radius }); } },
+  BufferGeometry: Geometry, BufferAttribute: Attribute, Mesh,
   ShapeUtils: {
     isClockWise: points => signedArea(points) < 0,
     triangulateShape(outer, holes) {
@@ -38,12 +39,16 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const polygon = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+const massing = loadModule(readFileSync(join(__dirname, '../js/building-massing.js'), 'utf8'), {
+  imports: { './building-collision.js': collision, './polygon.js': polygon }
+});
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+  imports: { './building-collision.js': collision, './building-massing.js': massing }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
-  imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
-    './building-collision.js': collision, './building-details.js': details }
+  imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3, screen: 4 } },
+    './building-collision.js': collision, './building-massing.js': massing, './building-details.js': details }
 });
 const p = (x, z) => ({ x, z });
 const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
@@ -84,6 +89,13 @@ test('arbitrary wall angles preserve dimensions, outward normals and facade attr
     }
   }
   assert.equal(mesh.geometry.index.length, 30, 'eight wall triangles and two roof triangles share one mesh');
+  const { center, radius } = mesh.geometry.boundingSphere;
+  [[center.x, cx], [center.y, 30.22], [center.z, cz]].forEach(([a, b]) => close(a, b));
+  const reach = [];
+  for (let i = 0; i < attrs.position.array.length; i += 3) {
+    reach.push(Math.hypot(attrs.position.array[i] - center.x, attrs.position.array[i + 1] - center.y, attrs.position.array[i + 2] - center.z));
+  }
+  close(radius, Math.max(...reach));
   assert.equal(mesh.castShadow, true);
   assert.equal(mesh.receiveShadow, true);
 });
@@ -233,7 +245,7 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     let state = seed * 7919;
     const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
     b.awnings = [];
-    details.addBuildingDetails(b, { cornices: [], waterTowers: [], hvacUnits: [], awnings: b.awnings, scaffoldSheds: [] },
+    details.addBuildingDetails(b, { waterTowers: [], hvacUnits: [], awnings: b.awnings, scaffoldSheds: [] },
       { masonry: true, rand, neighbours: [b], groundFloor: 3.7 });
     triangulations = [];
     const group = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], shopMaterial);
@@ -257,4 +269,21 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
   }
   assert.ok(checked > 20, 'exercise actual awnings');
+});
+
+test('a roof sinks behind its parapet, whose inner walls face the roof', () => {
+  const b = record(square(), { parapet: massing.parapetOf({ outer: square(), holes: [] }) });
+  const { attributes } = build([b]).children[0].geometry;
+  const at = (i) => attributes.position.array.slice(i * 3, i * 3 + 3), normal = (i) => attributes.normal.array.slice(i * 3, i * 3 + 3);
+  for (let i = 16; i < 32; i++) {
+    const [x, , z] = at(i), [nx, , nz] = normal(i);
+    assert.ok(nx * (5 - x) + nz * (5 - z) > 0);
+    close(Math.max(Math.abs(x - 5), Math.abs(z - 5)), 4.55);
+    assert.equal(attributes.facadeWall.array[i * 3 + 2], 3);
+  }
+  const roof = Array.from({ length: 4 }, (_, k) => attributes.position.array.length / 3 - 4 + k);
+  for (const i of roof) {
+    close(at(i)[1], 60.22 - massing.PARAPET);
+    assert.equal(attributes.facadeWall.array[i * 3 + 2], 1, 'roofing, unlike the coping of the rim');
+  }
 });
