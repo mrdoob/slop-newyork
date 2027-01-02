@@ -87,7 +87,7 @@ async function initApp() {
   loading.mark('cityLight');
 
   await loading.show('Placing trees, streetlights and street furniture...', 'streetDetails');
-  const streetDetails = buildStreetDetails(scene, renderer, allColliders);
+  const streetDetails = buildStreetDetails(scene, renderer, allColliders, { buildings: cityBlocks.allBlocks, taken: cityGrid.footprints });
   loading.mark('streetDetails');
   await loading.show('Creating traffic and pedestrian routes...', 'traffic');
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
@@ -104,6 +104,7 @@ async function initApp() {
     // (people walk close by the buildings turned along their streets too)
     obstacles: allColliders.filter((c) => c.obb && (c.minY ?? 0) < 2.4)
   }, lampGlare, streetDetails.hydrants);
+  streetDetails.sidewalkObjects.clear(trafficSystem.network.edges);
   loading.mark('traffic');
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.fleet, trafficSystem.crunch, lampGlare);
   await loading.show('Adding road markings...', 'roadPaint');
@@ -112,13 +113,16 @@ async function initApp() {
 
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
   await loading.show('Preparing player, vehicles and controls...', 'controllers');
-  const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  const controllerManager = new ThirdPersonControllerManager(scene, [...allColliders, ...streetDetails.colliders]);
   // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
-  trafficSystem.setWorld({
+  const world = {
     ground: (x, z, y) => controllerManager.getGroundHeight(x, z, 'person', y),
     colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
     contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
-  });
+  };
+  trafficSystem.setWorld(world);
+  const { sidewalkObjects } = streetDetails;
+  sidewalkObjects.onHit = (player, item, { x, y, z }, nx, nz, speed) => controllerManager.reportCollision(player, item, 'object', x, y, z, -nx, 0, -nz, speed * 0.3);
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
     const saved = JSON.parse(localStorage.getItem('nyc-player-state'));
@@ -221,6 +225,7 @@ async function initApp() {
       controllerManager.activeMode,
       camera
     );
+    sidewalkObjects.knock(dt, controllerManager.getActiveEntity(), controllerManager.activeMode, world);
     highwayTraffic.update(dt, camera, controllerManager.getActiveEntity(), controllerManager.activeMode);
     if (!document.hidden && now >= nextPlayerSave) {
       savePlayerState();
