@@ -3,7 +3,7 @@ import {
   Fn, If, Loop, Break, bool, float, int, uint, ivec2, vec2, vec3, vec4, uniform, texture, screenCoordinate, screenUV, getViewPosition, pmremTexture,
   unpackOctahedralToNormal, isBackgroundDepth, smoothstep, mix, max, min, floor, fract, step, fwidth, hash, rtt, reflect, uniformArray, textureSize
 } from 'three/tsl';
-import { cityUniforms, buildingLook, curtainWallTones, masonryTones, masonryWindow, boxCoverage } from './tsl-materials.js';
+import { cityUniforms, buildingLook, glassKind, curtainWallTones, curtainWallGrid, masonryTones, masonryWindow, boxCoverage } from './tsl-materials.js';
 import { CENTRAL_PARK_BOUNDS, getIslandBoundsAtZ } from './city-config.js';
 
 // What glossy surfaces mirror: what screen-space reflections find on the screen, and where they find nothing, the buildings,
@@ -28,7 +28,7 @@ const GROUND_COLORS = [[0.075, 0.075, 0.077], [0.33, 0.32, 0.3], [0.055, 0.085, 
  * - `cells`: four whole numbers of 16 bits for each: how high (in HEIGHT_UNIT) the tallest building that touches the cell is,
  *   how high the one in its block of each other size of BLOCKS, and which building it is, or a kind of GROUND counted on from
  *   `first`.
- * - `table`: of every building two texels: [facade style (+ 16 with shops), seed, foot, top] and [its first wall, how many it has].
+ * - `table`: of every building two texels: [facade style (+ 16 with shops), seed, foot, top] and [its first wall, how many it has, tone].
  * - `walls`: of every wall both ends, [x, z, x, z].
  */
 function createCityPlan(colliders, sidewalks, { minX, minZ, cell, ...map }) {
@@ -78,8 +78,8 @@ function createCityPlan(colliders, sidewalks, { minX, minZ, cell, ...map }) {
         lastJ = j;
       }
     }
-    const { facade = 5, seed = index % 1000, storefronts = false } = b.look ?? {};
-    values.set([facade + (storefronts ? 16 : 0), seed, b.minY ?? 0, b.maxY, from, ends.length / 4 - from], index * 8);
+    const { facade = 5, seed = index % 1000, storefronts = false, tone = 0 } = b.look ?? {};
+    values.set([facade + (storefronts ? 16 : 0), seed, b.minY ?? 0, b.maxY, from, ends.length / 4 - from, tone], index * 8);
     const cuts = [];
     for (let j = Math.ceil(row(b.minZ)); j <= row(b.maxZ); j++) {
       const z = minZ + (j + 0.5) * cell;
@@ -261,10 +261,10 @@ function createBuildingReflections({ camera, lighting, colliders, map, shade, si
         If(onTop.not(), () => { normal.assign(vec3(outward.x, 0, outward.y).mul(facing.sign().negate())); });
         const s = p.xz.sub(wall.xy).dot(run).div(length).toConst();
 
-        const look = buildingLook(a.y).toConst();
+        const look = buildingLook(a.y, glassKind(entry(table, owner.mul(2).add(1)).z)).toConst();
         const glass = style((f) => f.glass ? 1 : 0, type).greaterThan(0.5).toConst();
         const tint = style((f) => linear(f.glassTint ?? f.windowGlassColor), type), frame = style((f) => linear(f.frameTint ?? f.trimColor), type);
-        const curtain = curtainWallTones(look, tint, frame);
+        const curtain = curtainWallTones(look, tint, frame), panes = curtainWallGrid(look);
         const brickShare = style((f) => f.brickShare ?? 0, type).toConst();
         const masonry = masonryTones(look, style((f) => linear(f.stoneColor ?? 0xffffff), type), frame, brickShare);
         const opening = masonryWindow(look);
@@ -282,7 +282,7 @@ function createBuildingReflections({ camera, lighting, colliders, map, shade, si
         const pixel = far.add(distance).mul(PIXEL).add(spread.mul(far)).toConst();
         const slant = facing.abs().max(0.1).toConst();
         const width = vec2(pixel.x.div(slant), pixel.y.div(direction.y.pow2().oneMinus().sqrt().max(0.2))).div(vec2(bay, storey)).toConst();
-        const open = vec4(glass.select(vec2(0.055), vec2(opening.x)), glass.select(vec2(0.2, 0.96), vec2(opening.y, opening.y.oneMinus()))).toConst(); // left, right, foot, head
+        const open = vec4(glass.select(vec2(panes.mullion.mul(0.75)), vec2(opening.x)), glass.select(vec2(panes.spandrel, 0.96), vec2(opening.y, opening.y.oneMinus()))).toConst(); // left, right, foot, head
         const inBay = fract(grid).toConst();
         // The windows blend into the wall before they get smaller than a pixel: on a wet road only up and down, into streaks
         const detail = smoothstep(vec2(0.9), vec2(0.35), width).toConst();
