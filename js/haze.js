@@ -106,20 +106,31 @@ function createHaze({ scene, camera, lighting, map, shade, depth }) {
       const half2 = place.w.mul(place.w).sub(off2).toConst();
       If(half2.lessThanEqual(0), () => { Continue(); });
       const half = half2.sqrt().toConst();
-      const from = max(along.sub(half), 0).toConst(), to = min(along.add(half), reach).toConst();
-      If(to.lessThanEqual(from), () => { Continue(); });
+      const from = max(half.negate(), along.negate()).toVar(), to = min(half, reach.sub(along)).toVar(); // from that point
       const beam = beams.element(i).toConst(), color = colors.element(i).toConst();
       const decay = beam.xyz.length().toConst();
+      const aim = beam.xyz.div(decay).toConst();
+      // Only what is inside of the cone: samples that miss a narrow one would show as steps
+      If(beam.w.greaterThan(0), () => {
+        const turn = direction.dot(aim).toConst(), ahead = direction.mul(along).sub(toLamp).dot(aim).toConst(), edge2 = beam.w.mul(beam.w).toConst();
+        const bend = turn.mul(turn).sub(edge2).toConst();
+        const a = bend.abs().lessThan(1e-5).select(1e-5, bend).toConst();
+        const root = edge2.mul(ahead.mul(ahead).add(off2.mul(a))).toConst();
+        If(a.lessThan(0).and(root.lessThanEqual(0).or(ahead.lessThanEqual(0))), () => { Continue(); }); // past it, or behind the lamp
+        const middle = turn.mul(ahead).div(a).negate().toConst(), reachOut = max(root, 0).sqrt().div(a.abs()).toConst();
+        If(a.lessThan(0).or(turn.greaterThan(0)), () => { from.assign(max(from, a.lessThan(0).select(middle.sub(reachOut), middle.add(reachOut)))); });
+        If(a.lessThan(0).or(turn.lessThanEqual(0)), () => { to.assign(min(to, a.lessThan(0).select(middle.add(reachOut), middle.sub(reachOut)))); });
+      });
+      If(to.lessThanEqual(from), () => { Continue(); });
       // Even steps of the angle seen from the lamp, so most samples are close to it
       const off = off2.sqrt().toConst();
-      const a = atan(from.sub(along).div(off)).toConst(), b = atan(to.sub(along).div(off)).toConst();
+      const a = atan(from.div(off)).toConst(), b = atan(to.div(off)).toConst();
       const got = float(0).toVar();
       Loop({ start: int(0), end: int(LAMP_SAMPLES), type: 'int', name: 'k' }, ({ k }) => {
         const t = tan(mix(a, b, float(k).add(dither).div(LAMP_SAMPLES))).mul(off).toConst();
         const d2 = off2.add(t.mul(t)).toConst();
         const d = d2.sqrt().toConst();
         const out = eye.add(direction.mul(along.add(t))).sub(place.xyz).div(d).toConst(); // the way the light goes
-        const aim = beam.xyz.div(decay).toConst();
         const cone = float(0).toVar();
         If(beam.w.lessThan(-4), () => { // dimmer close by, as on what it lights, and too soft to show the few pixels of this pass
           cone.assign(lowBeam(out, aim, vec3(0, 1, 0), 6).mul(d2.div(d2.add(LOW_BEAM.softness))));
