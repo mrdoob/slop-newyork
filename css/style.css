@@ -144,12 +144,30 @@ kbd {
   will-change: transform;
 }
 
-#loading-status {
+.loader-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
   min-height: 2.4em;
   font-size: max(1.2rem, 15px);
   font-weight: 500;
   color: var(--text-2);
 }
+
+#loading-size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.loader-link {
+  position: absolute;
+  bottom: var(--bottom);
+  font-size: max(1.2rem, 15px);
+  color: var(--text-2);
+  text-underline-offset: 0.2em;
+}
+
+.loader-link:hover { color: var(--text); }
 
 @keyframes loader-data {
   to { transform: scaleX(0.1); }
