@@ -132,7 +132,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20270101-readout" />
+  <link rel="stylesheet" href="./css/style.css?v=20270102-loading" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -162,9 +162,29 @@
     <div class="loader">
       <div class="loader-title">Slop New York</div>
       <div class="loader-track" aria-hidden="true"><span id="loading-progress" class="loader-fill"></span></div>
-      <div id="loading-status">Loading city code and data...</div>
+      <div class="loader-row">
+        <div id="loading-status">Loading city code and data...</div>
+        <div id="loading-size" aria-live="off">0.0 MB</div>
+      </div>
     </div>
+    <a class="loader-link" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer">Slop New York on GitHub</a>
   </div>
+  <script>
+    // How much the game has downloaded so far, as compressed on the network. A file that comes from the browser's cache
+    // counts too. It's here because js/loading.js only runs once all the code has arrived.
+    {
+      const sizes = new Map(); // bytes by address, as a preloaded file can be listed twice
+      const observer = new PerformanceObserver((list) => {
+        for (const { name, encodedBodySize } of list.getEntries()) {
+          if (name.startsWith('http')) sizes.set(name, Math.max(encodedBodySize, sizes.get(name) ?? 0));
+        }
+        const bytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+        document.getElementById('loading-size').textContent = `${(bytes / 1e6).toFixed(1)} MB`;
+      });
+      observer.observe({ type: 'navigation', buffered: true });
+      observer.observe({ type: 'resource', buffered: true });
+    }
+  </script>
 
   <!-- 3D WebGPU viewport -->
   <main id="canvas-container" aria-label="3D Interactive Slop New York Viewport"></main>
