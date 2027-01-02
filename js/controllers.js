@@ -767,10 +767,11 @@ class ThirdPersonControllerManager {
     tailRotorDisc.mesh.rotation.z = -Math.PI / 2; // the disc turns about its +y, the tail rotor about +x
     tailRotorPivot.add(tailRotorDisc.mesh);
 
-    // The landing light: a narrow beam at the ground ahead
+    // The landing light: a narrow beam at the ground ahead, which shows only on what it lights
     const landingLight = new THREE.SpotLight(0xfff4e2, 0, 190, 0.17, 0.7, 2);
     landingLight.position.copy(LANDING_LIGHT);
     landingLight.target.position.set(0, -34, 62);
+    landingLight.userData.hazeless = true;
     airframe.add(landingLight, landingLight.target);
 
     this.scene.add(root);
