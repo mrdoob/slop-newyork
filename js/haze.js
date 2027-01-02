@@ -26,12 +26,11 @@ const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) =>
 
 const scatter = (cosine, g) => float(1 + g * g).sub(cosine.mul(2 * g)).pow(-1.5).mul((1 - g * g) / (4 * Math.PI));
 
-/** The `count` lamps that light most of what is in view. Their light fades to nothing before they lose their place.
-    Those with `userData.hazeless` light only surfaces, not the air. */
+/** The `count` lamps that light most of what is in view. Their light fades to nothing before they lose their place. */
 function pickLamps(lights, eye, forward, count, picked = []) {
   picked.length = 0;
   for (const light of lights) {
-    if (!(light.intensity > 0) || light.userData.hazeless) continue;
+    if (!(light.intensity > 0)) continue;
     const e = light.matrixWorld.elements;
     const dx = e[12] - eye.x, dy = e[13] - eye.y, dz = e[14] - eye.z;
     const ahead = dx * forward.x + dy * forward.y + dz * forward.z;

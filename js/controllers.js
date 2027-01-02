@@ -26,7 +26,6 @@ import {
   FAN,
   MAIN_ROTOR,
   TAIL_ROTOR,
-  LANDING_LIGHT,
   crewSeating,
   buildHelicopterBodyGeometry,
   buildHelicopterCabinGeometry,
@@ -767,13 +766,6 @@ class ThirdPersonControllerManager {
     tailRotorDisc.mesh.rotation.z = -Math.PI / 2; // the disc turns about its +y, the tail rotor about +x
     tailRotorPivot.add(tailRotorDisc.mesh);
 
-    // The landing light: a narrow beam at the ground ahead, which shows only on what it lights
-    const landingLight = new THREE.SpotLight(0xfff4e2, 0, 190, 0.17, 0.7, 2);
-    landingLight.position.copy(LANDING_LIGHT);
-    landingLight.target.position.set(0, -34, 62);
-    landingLight.userData.hazeless = true;
-    airframe.add(landingLight, landingLight.target);
-
     this.scene.add(root);
 
     return {
@@ -793,7 +785,6 @@ class ThirdPersonControllerManager {
       mainRotorDisc,
       tailRotorDisc,
       lights: material.userData,
-      landingLight,
       position: new THREE.Vector3(-110, 96, SPAWN_Z - 60),
       heading: 0.62,
       speed: 0, // along the heading...
@@ -1167,17 +1158,14 @@ class ThirdPersonControllerManager {
     const h = this.entities.helicopter;
     const on = h.rotor > 0.02 ? 1 : 0;
     const flash = (period, at, length) => ((elapsed + period - at) % period < length ? 1 : 0);
-    const active = this.activeMode === 'helicopter';
     h.lights.lamps.set(
       on * (1.3 - night * 0.75),
       on * (1.6 + night * 3),
       on * flash(1.25, 0, 0.16) * 14, // the red beacons
       on * Math.max(flash(1.25, 0.6, 0.05), flash(1.25, 0.76, 0.05)) * 40 // the white strobe
     );
-    h.lights.landing.value = active ? night * 22 : 0;
     h.lights.cabin.value = on * night * 0.16;
     h.lights.city.value = night * 0.03;
-    h.landingLight.intensity = active ? 42000 * night : 0;
 
     const eye = focusPos || this.getActiveEntity().position;
     const near = Math.hypot(eye.x - h.position.x, eye.y - h.position.y, eye.z - h.position.z) < CREW_DISTANCE;

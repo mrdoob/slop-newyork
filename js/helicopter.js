@@ -72,7 +72,6 @@ const FAN = new THREE.Vector3(0, 1.78, -6.72); // ... and the tail rotor's
 const FAN_RADIUS = 0.5;
 const FLOOR = 0.76;
 const BULKHEAD = -0.6; // behind the back seats
-const LANDING_LIGHT = new THREE.Vector3(0, 0.63, 2.36);
 const LINING = 0.035; // how thick the cabin's wall is
 
 // Whoever is on board: the pilot, on the left as in the real one, and three passengers
@@ -211,7 +210,7 @@ const windowDistance = ({ x, y, z }) => WINDOWS.reduce((least, w) => Math.min(le
 // Pieces: every one has a colour, a finish (roughness, metalness & which lamp it is) and its place in the picture
 // ---------------------------------------------------------------------------------------------------------------------
 
-const LAMP = { NONE: 0, SCREEN: 1, NAVIGATION: 2, BEACON: 3, STROBE: 4, LANDING: 5, CABIN: 6 };
+const LAMP = { NONE: 0, SCREEN: 1, NAVIGATION: 2, BEACON: 3, STROBE: 4, CABIN: 5 };
 const COAT = 0.004; // paint & glass mirror the street in white: this trace of metalness has reflections traced for them (deferred.js)
 const FINISHES = {
   paint: [0.1, COAT],
@@ -529,9 +528,6 @@ function buildHelicopterBodyGeometry() {
   strobe(0, 3.63, -7.44, 0xff2a16, LAMP.BEACON);
   strobe(0, 0.555, 0.15, 0xff2a16, LAMP.BEACON);
   strobe(0, 2.3, -7.42, 0xffffff, LAMP.STROBE);
-  const lamp = new THREE.SphereGeometry(0.1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.35, 1);
-  parts.push(piece(lamp.rotateX(2.55).translate(0, 0.665, 2.33), 0xfff4e0, 'gloss', { lamp: LAMP.LANDING }));
-  parts.push(piece(new THREE.TorusGeometry(0.1, 0.014, 8, 24).rotateX(Math.PI / 2).rotateX(2.55).translate(0, 0.665, 2.33), STEEL, 'metal'));
   return mergeGeometries(parts);
 }
 
@@ -950,16 +946,16 @@ function createHelicopterMaterial() {
   const material = new THREE.MeshStandardNodeMaterial();
   const finish = attribute('finish', 'vec3');
   const lamps = uniform(new THREE.Vector4());
-  const landing = uniform(0), cabin = uniform(0), city = uniform(0);
+  const cabin = uniform(0), city = uniform(0);
   const lamp = finish.z.add(0.5).floor().toVarying('vHelicopterLamp').setInterpolation('flat');
   const paint = texture(createPicture(), uv()).rgb.mul(attribute('color', 'vec3'));
   const level = select(lamp.lessThan(0.5), city, select(lamp.lessThan(1.5), lamps.x, select(lamp.lessThan(2.5), lamps.y,
-    select(lamp.lessThan(3.5), lamps.z, select(lamp.lessThan(4.5), lamps.w, select(lamp.lessThan(5.5), landing, cabin))))));
+    select(lamp.lessThan(3.5), lamps.z, select(lamp.lessThan(4.5), lamps.w, cabin)))));
   material.colorNode = paint.mul(select(lamp.greaterThan(0.5).and(lamp.lessThan(1.5)), 0.05, 1));
-  material.emissiveNode = paint.mul(level).mul(mix(vec3(1), vec3(1, 0.78, 0.55), lamp.greaterThan(5.5).select(1, 0)));
+  material.emissiveNode = paint.mul(level).mul(mix(vec3(1), vec3(1, 0.78, 0.55), lamp.greaterThan(4.5).select(1, 0)));
   material.roughnessNode = finish.x;
   material.metalnessNode = finish.y;
-  material.userData = { lamps: lamps.value, landing, cabin, city };
+  material.userData = { lamps: lamps.value, cabin, city };
   return material;
 }
 
@@ -1080,7 +1076,6 @@ export {
   FAN,
   MAIN_ROTOR,
   TAIL_ROTOR,
-  LANDING_LIGHT,
   crewSeating,
   buildHelicopterBodyGeometry,
   buildHelicopterCabinGeometry,
