@@ -4,7 +4,6 @@ import {
   specularColorBlended, ambientOcclusion, unpackOctahedralToNormal, builtinAOContext,
   builtinIndirectSpecularContext, builtinIndirectDiffuseContext, context, rtt, screenUV, textureSize, min, max, vec2, vec3, vec4, smoothstep
 } from 'three/tsl';
-import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { reprojectedBeauty } from 'three/addons/tsl/display/ReprojectedBeautyNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
@@ -13,6 +12,7 @@ import { createDeferredPasses } from './deferred.js';
 import { createHaze } from './haze.js';
 import { createPostProcessing } from './post-processing.js';
 import { cityUniforms } from './tsl-materials.js';
+import { createScreenReflections } from './screen-reflections.js';
 import { createBuildingReflections } from './building-reflections.js';
 
 // The render pipeline: G-buffer -> ambient occlusion & reflections -> deferred lighting -> scene (what stays forward) ->
@@ -21,8 +21,11 @@ import { createBuildingReflections } from './building-reflections.js';
 // only the ambient light, and the reflections replace the part of the environment reflection that is on screen,
 // shaded by the surface's own BRDF.
 
-/** `streetLight`, `heightMap` & `shade`: the light worked out from the height map of the city (street-light.js, city-light.js) */
-function createRendering({ renderer, scene, camera, lightingSystem, streetLight, heightMap, shade, lampGlare }) {
+/**
+ * `streetLight`, `heightMap` & `shade`: the light worked out from the height map of the city (street-light.js, city-light.js).
+ * `colliders`, `sidewalks` & `facades`: what its streets and buildings look like in reflections (building-reflections.js).
+ */
+function createRendering({ renderer, scene, camera, lightingSystem, streetLight, colliders, heightMap, shade, sidewalks, facades, lampGlare }) {
   // Everything before the upscaling renders at a lower resolution (the scene with MSAA) and FidelityFX Super Resolution 1
   // reconstructs that of the display.
   // The scene gets a pixel to a CSS pixel on a high-density display (half its resolution, the most that FSR 1 is made for),
@@ -59,15 +62,10 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
     const edge = min(min(uv.x, uv.x.oneMinus()), min(uv.y, uv.y.oneMinus()));
     return vec4(lit.rgb, lit.a.mul(4).min(1).mul(smoothstep(0.0, 0.1, edge)));
   });
-  const ssrPass = ssr(reflectedScene, gBufferDepth, gBufferNormal, {
-    metalnessNode: gBufferGloss.r.greaterThan(1 - SSR_ROUGHNESS).select(gBufferGloss.g, 0), // only skips the pixels SSR doesn't reflect on
-    camera,
-    binaryRefine: true // refines the hits of the few coarse steps below, which keeps reflection edges precise
+  const screenReflections = createScreenReflections({
+    camera, depth: gBufferDepth, gloss: gBufferGloss, normals: gBufferNormal, color: reflectedScene,
+    reach: 120, distance: SSR_DISTANCE, roughness: SSR_ROUGHNESS, scale: RENDER_SCALE, resolutionScale: 0.75 / pixelRatio()
   });
-  ssrPass.blurQuality = 1;
-  ssrPass.maxDistance.value = 42;
-  ssrPass.thickness.value = 0.85;
-  ssrPass.quality.value = 0.25;
 
   // What the materials take from the effects: the occlusion, and the reflected radiance with its coverage in alpha
   // (scaling both hands the rest back to the environment). They sample plain textures: a pass texture node would set
@@ -75,13 +73,10 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
   // Surfaces that aren't metallic are left out, so that the blur by roughness never bleeds onto matte neighbours, and the
   // sample and the lift are skipped where nothing reflects. That is decided per pixel, not when a material's shader is
   // built: three.js shares one shader between materials that differ only in the value of their roughness.
-  const blurredReflections = (rough) => {
-    const node = ssrPass.getBlurredTextureNode(rough);
-    return texture(node.value, screenUV).level(node.levelNode);
-  };
+  const blurredReflections = (rough, uv) => texture(screenReflections.node.value, uv).level(rough.mul(rough).mul(4));
   const reflections = createBuildingReflections({
-    camera, lighting: lightingSystem, map: heightMap, heights: streetLight.heights, shade,
-    depth: gBufferDepth, gloss: gBufferGloss, normals: gBuffer.getTextureNode('normal'),
+    camera, lighting: lightingSystem, colliders, map: heightMap, shade, sidewalks, facades,
+    depth: gBufferDepth, gloss: gBufferGloss, normals: gBuffer.getTextureNode('normal'), edges: edges && texture(edges.value),
     ssr: { node: blurredReflections, distance: SSR_DISTANCE, roughness: SSR_ROUGHNESS }, resolutionScale: RENDER_SCALE
   });
   const sceneReflections = Fn(() => {
@@ -119,7 +114,7 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
   const outputNode = Fn(() => {
     gBuffer.getTextureNode().toVar();
     occlusion.getTextureNode().toVar();
-    ssrPass.getTextureNode().toVar();
+    for (const pass of screenReflections.passes) pass.toVar();
     reflections.toVar();
     if (edges) edges.toVar();
     litScene.toVar();
@@ -138,7 +133,7 @@ function createRendering({ renderer, scene, camera, lightingSystem, streetLight,
     for (const node of [gBuffer, lightingPass, scenePass, edges, litScene, reflections, graded]) node?.setResolutionScale(scale);
     // The effects take as many pixels per CSS pixel on every display. They are soft, so more of them hardly shows.
     aoPass.resolutionScale = 0.375 / ratio;
-    ssrPass.resolutionScale = 0.75 / ratio;
+    screenReflections.node.setScales(scale, 0.75 / ratio);
     for (const pass of haze.passes) pass.setResolutionScale(0.375 / ratio);
     colorGrade.bloomPass.setResolutionScale(0.35 / ratio); // as wide a glow on every display
     cityUniforms.uMipBias.value = Math.log2(scale);

@@ -178,7 +178,7 @@ async function initApp() {
   // 5. Effects and interface
   await loading.show('Setting up visual effects, map and interface...', 'ui');
   const { camera } = cameraSystem;
-  const rendering = createRendering({ renderer, scene, camera, lightingSystem, streetLight, heightMap, shade, lampGlare });
+  const rendering = createRendering({ renderer, scene, camera, lightingSystem, streetLight, colliders: allColliders, heightMap, shade, sidewalks: cityGrid.sidewalks, facades: cityBlocks.facades, lampGlare });
   const { renderPipeline, colorGrade } = rendering;
   window.addEventListener('resize', () => {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
