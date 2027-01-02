@@ -315,7 +315,7 @@ body.menu-open #hud-fps { visibility: hidden; }
 #btn-menu .icon,
 #quick .icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
 
-/* Under the options button. What is on stays at the right end, so nothing moves under the pointer as a group unfolds */
+/* Under the options button. Folded, a group shows what is on; unfolded, all of its choices, always in the same order */
 #quick {
   position: fixed;
   top: calc(var(--top) + 40px);
@@ -345,15 +345,14 @@ body.menu-open #quick { visibility: hidden; }
 
 .quick-group:not(.open) button:not(.active) { display: none; }
 
-.quick-group .active { order: 1; }
-
 .quick-group.open { background: rgba(11, 13, 16, 0.88); }
+.quick-group.open button { color: var(--text-2); }
 .quick-group.open .active { color: var(--taxi); }
 
 @media (hover: hover) {
   #btn-menu:hover,
-  #btn-map:hover,
-  .quick-group button:hover { color: var(--taxi); }
+  #btn-map:hover { color: var(--taxi); }
+  .quick-group.open button:not(.active):hover { color: var(--text); }
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
