@@ -174,15 +174,22 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
 
   // The corner's vehicle & time of day: a mouse over a group unfolds it, a tap on what is on does too
   const quickGroups = document.querySelectorAll('.quick-group');
+  const UNFOLD_MS = 250; // a click this soon was aimed at the folded icon, not at the choice that took its place
+  let unfoldedAt = 0;
   quickGroups.forEach((group) => {
-    group.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') group.classList.add('open'); });
+    group.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      group.classList.add('open');
+      unfoldedAt = performance.now();
+    });
     group.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') group.classList.remove('open'); });
     group.addEventListener('click', (e) => {
       const btn = e.target.closest('button');
       if (!btn) return;
       const isOn = btn.classList.contains('active');
       if (e.pointerType !== 'mouse') group.classList.toggle('open', isOn && !group.classList.contains('open'));
-      if (!isOn) return;
+      const tooSoon = e.pointerType === 'mouse' && performance.now() - unfoldedAt < UNFOLD_MS;
+      if (!isOn && !tooSoon) return;
       e.stopPropagation(); // nothing to change
       if (e.detail > 0) btn.blur();
     }, true);
