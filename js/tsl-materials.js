@@ -343,12 +343,14 @@ const facadeAlongZ = varying(
   'vFacadeAlongZ'
 ).setInterpolation(THREE.InterpolationSamplingType.FLAT, THREE.InterpolationSamplingMode.EITHER);
 
+// Along the wall, level, in the direction in which its facade cells count up
+const wallTangent = () => vec3(facadeWorldNormal.z.negate(), 0.0, facadeWorldNormal.x)
+  .mul(mix(sign(facadeWorldNormal.z).negate(), sign(facadeWorldNormal.x), facadeAlongZ));
 // How far a ray through the glass moves across (x) and up (y) for each metre it goes in. `across` runs along the wall's
 // tangent (+x on walls facing ±z, +z on walls facing ±x, turning with walls that follow a non-grid street)
 const interiorSlope = Fn(() => {
   const rayWorld = normalize(positionWorld.sub(cameraPosition)).toVar();
-  const tSign = mix(sign(facadeWorldNormal.z).negate(), sign(facadeWorldNormal.x), facadeAlongZ);
-  const dirX = dot(rayWorld, vec3(facadeWorldNormal.z.negate(), 0.0, facadeWorldNormal.x).mul(tSign)).toVar();
+  const dirX = dot(rayWorld, wallTangent()).toVar();
   const dirY = rayWorld.y.toVar();
   const dirZ = max(abs(dot(rayWorld, facadeWorldNormal)), 0.05).toVar();
   return vec2(dirX, dirY).div(dirZ);
@@ -1026,7 +1028,9 @@ function createStorefrontMaterial() {
   mat.metalnessNode = shop.element(2).y;
   const detailFade = float(1).sub(smoothstep(18, 140, length(positionWorld.sub(cameraPosition))));
   const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz;
-  mat.normalNode = bumpNormal(shop.element(2).z.mul(detailFade)).sub(up.mul(shop.element(3).x)).normalize();
+  // The windows stay flat up to their frames, or their edges would mirror something else
+  const relief = mix(bumpNormal(shop.element(2).z.mul(detailFade)), normalView, smoothstep(0.3, 0.2, shop.element(2).x));
+  mat.normalNode = relief.sub(up.mul(shop.element(3).x)).normalize();
   return mat;
 }
 
@@ -1086,9 +1090,32 @@ function createBuildingEntrance(facade, trim, local, modern = false) {
 
 // Four hashes (0..1) that tell one building from the next, constant over it and worked out per vertex: its colour, its
 // window frames, whether it has a stone base... `seed`: a whole number for each building, `last`: what to take for the fourth
-const buildingLook = (seed, last = hash2D(vec2(seed, 89.9))) => varying(vec4(
+const buildingLook = (seed, last = hash2D(vec2(seed, 89.9))) => vec4(
   hash2D(vec2(seed, 3.1)), hash2D(vec2(seed, 17.7)), hash2D(vec2(seed, 41.3)), last
-));
+);
+
+// What a look makes of the colours & windows of its facade style. Shared with what reflections show of a building
+// (building-reflections.js).
+const curtainWallTones = (look, glass, frame, surveyed = true) => ({
+  // The style's own, aluminium, pale or bronze
+  frame: (surveyed ? pickNode(fract(look.w.mul(12.0)), [frame, 0xa9aeb0, 0xc9c5ba, 0x4d4035]) : frame).mul(look.x.mul(0.5).add(0.72)),
+  glass: mix(glass, mix(color(0x21332f), color(0x2b2620), step(0.5, look.z)), look.y.mul(0.6))
+});
+/** The fourth value in the look of a surveyed glass building, by its tone: the kind of its grid & of its frames, 12 of each in turn */
+const glassKind = (tone) => fract(tone.mul(7.31));
+/** Of a pane's bay and storey, what the frame takes on each side & the spandrel at the foot: even, bands of windows, piers that run up the whole front or nearly all glass */
+const curtainWallGrid = (look) => ({ mullion: pickNode(look.w, [0.075, 0.03, 0.17, 0.035], float), spandrel: pickNode(look.w, [0.2, 0.4, 0.2, 0.09], float) });
+const masonryTones = (look, stone, trim, brickShare) => {
+  const brickOnly = step(0.99, brickShare);
+  const reds = pickNode(look.y, [stone, 0x7a4537, 0x8d5444, 0x65382f, 0x9a6248, 0x84503f]);
+  const buffs = pickNode(look.y, [0xb39c78, 0xa08562, 0xaaa08c, 0x8f5442, 0xc6bda8, 0x76543f, 0x99755a]);
+  return { brick: mix(buffs, reds, brickOnly), stone: mix(mix(stone, color(0xb3aea2), look.y.mul(0.75)), trim, brickOnly) };
+};
+/** Of a window's bay and storey, what the wall takes on each side of the opening, and whether (1) it lies between piers that run up the whole front */
+const masonryWindow = (look, front = float(1.0)) => {
+  const piers = step(0.66, fract(look.z.mul(5.7))).mul(front);
+  return { piers, x: mix(pickNode(fract(look.y.mul(3.9)), [0.25, 0.28, 0.21], float), float(0.15), piers), y: mix(pickNode(fract(look.x.mul(6.1)), [0.21, 0.17], float), float(0.19), piers) };
+};
 
 /**
  * The flat roof of a building at world xz (gx, gy: its gradients across the pixel): rolls of roofing felt a metre wide,
@@ -1185,14 +1212,11 @@ function createCurtainWallMaterial(opts = {}) {
   // shader carries a single copy of them (and evaluates the interior mapping once per pixel)
   const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, 0, footprintLocal);
   const { isRoof, vCoord, gridV, cellId, cellUV, fw, solid, coping } = facade;
-  // Towers of one style differ in the tint of their glass, the finish of their frames and, the surveyed ones, in their grid:
-  // even, bands of windows, piers that run up the whole front or nearly all glass
-  const look = boxLocal || footprintLocal ? buildingLook(facade.boxSeed, footprintLocal ? fract(facade.tone.mul(7.31)) : undefined) : buildingLook(floor(uSeed));
-  const grid = (values) => footprintLocal ? pickNode(look.w, values, float).toVar() : float(values[0]);
-  const mullionThickness = grid([0.075, 0.03, 0.17, 0.035]), spandrelRatio = grid([0.2, 0.4, 0.2, 0.09]);
-  const frame = fract(look.w.mul(12.0)); // (the first of each four keep the style's own, as the landmarks do)
-  const frameTone = (footprintLocal ? pickNode(frame, [cFrame, 0xa9aeb0, 0xc9c5ba, 0x4d4035]) : cFrame).mul(look.x.mul(0.5).add(0.72)).toVar();
-  const glassTone = mix(cGlass, mix(color(0x21332f), color(0x2b2620), step(0.5, look.z)), look.y.mul(0.6));
+  // Towers of one style differ in the tint of their glass, the finish of their frames and, the surveyed ones, in their grid
+  const look = varying(buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed), footprintLocal ? glassKind(facade.tone) : undefined));
+  const { frame, glass: glassTone } = curtainWallTones(look, cGlass, cFrame, footprintLocal), frameTone = frame.toVar();
+  const grid = footprintLocal ? curtainWallGrid(look) : { mullion: float(0.075), spandrel: float(0.2) };
+  const mullionThickness = grid.mullion.toVar(), spandrelRatio = grid.spandrel.toVar();
   // Pane UV inside the mullions and spandrel.
   const winUV = clamp(
     vec2(
@@ -1267,7 +1291,9 @@ function createCurtainWallMaterial(opts = {}) {
       .mul(float(1.0).sub(smoothstep(0.15, 0.6, max(fw.x, fw.y))));
     const along = normalize(cross(vec3(0, 1, 0), normalWorldGeometry).add(vec3(1e-5, 0, 0)));
     const bend = cameraViewMatrix.transformDirection(along).mul(tilt.x).add(cameraViewMatrix.transformDirection(vec3(0, 1, 0)).mul(tilt.y));
-    return normalize(bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade)).add(bend));
+    // The glass stays flat up to its frame, or its edge would mirror something else
+    const relief = mix(bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade)), normalView, isGlassPane.mul(entrance.mask.oneMinus()));
+    return normalize(relief.add(bend));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -1293,12 +1319,96 @@ function createCurtainWallMaterial(opts = {}) {
 }
 
 /**
+ * The air conditioner in a window: a box on the sill from the frame, `reveal` metres behind the wall, to some 30 cm in front
+ * of it, with filler panels at its sides. It is flat on the wall like everything else, drawn where the view ray would meet it.
+ * Rays from beyond the window's own bay can't be followed, so at grazing angles it stands out less.
+ * Returns a mat3: the colour; the normal (world); and the cover, the share of the glass it blocks & the shade on the wall.
+ */
+function windowAirConditioner({ facade, slope: given, floorHeight, sill, windowOpening, reveal, halfPane, random }, present) {
+  return Fn(() => {
+    const colour = vec3(0.0).toVar(), normal = vec3(0.0, 0.0, 1.0).toVar(), masks = vec3(0.0).toVar();
+    // Evaluated outside the branch, as others use them too
+    const size = vec2(facade.bayWidth, floorHeight).toVar();
+    const fw = facade.fw.mul(size).toVar(); // metres to the pixel
+    const uv = vec2(facade.cellUV).toVar(), foot = float(sill).toVar(), pane = float(halfPane).toVar(), opening = float(windowOpening).toVar();
+    const slope = vec2(given).toVar(), wallNormal = vec3(facadeWorldNormal).toVar(), tangent = wallTangent().toVar();
+    If(present.greaterThan(0.0), () => {
+      const half = vec2(min(mix(0.25, 0.32, random.y), pane.sub(0.02)), mix(0.18, 0.225, random.y)).toVar();
+      const p = uv.sub(vec2(0.5, foot)).mul(size).sub(vec2(0.0, half.y)).toVar(); // metres from its middle
+      const steep = abs(slope).max(0.001).toVar(), side = mix(vec2(-1.0), vec2(1.0), step(0.0, slope)).toVar();
+      const space = vec2(size.x.mul(0.5).sub(half.x), mix(foot.mul(size.y), foot.oneMinus().mul(size.y).sub(half.y.mul(2.0)), step(0.0, slope.y)));
+      const reach = min(mix(0.24, 0.38, random.z), min(space.x.div(steep.x), space.y.div(steep.y))).toVar();
+
+      // What a box covers is the hull of its front & its back as seen on the wall: three strips, the third along the slope
+      const across = vec2(slope.y.negate(), slope.x).add(vec2(1e-4, 0.0)).normalize().toVar();
+      const acrossHalf = dot(abs(across), half).toVar();
+      const ends = boxCoverage(dot(p, across), acrossHalf.negate(), acrossHalf, dot(abs(across), fw).mul(0.5)).toVar();
+      const hull = (depth) => {
+        const a = slope.mul(reach).toVar(), b = slope.mul(-depth).toVar();
+        const lo = min(a, b).sub(half).toVar(), hi = max(a, b).add(half).toVar();
+        return boxCoverage(p.x, lo.x, hi.x, fw.x.mul(0.5)).mul(boxCoverage(p.y, lo.y, hi.y, fw.y.mul(0.5))).mul(ends);
+      };
+      const cover = max(hull(0), hull(reveal).mul(opening)).toVar();
+
+      const casing = mix(mix(color(0xd9d4c6), color(0xb9b09b), fract(random.w.mul(7.3))), color(0x8b8a84), step(0.8, random.w)).toVar();
+
+      // The front: a grille in a frame, slats or upright bars, with the fins of the coil in the dark 4 cm behind it
+      const front = p.sub(slope.mul(reach)).toVar();
+      const inFront = boxCoverage(front.x, half.x.negate(), half.x, fw.x.mul(0.5)).mul(boxCoverage(front.y, half.y.negate(), half.y, fw.y.mul(0.5))).toVar();
+      const inner = half.sub(0.03).toVar();
+      const within = (at) => boxCoverage(at.x, inner.x.negate(), inner.x, fw.x.mul(0.5)).mul(boxCoverage(at.y, inner.y.negate(), inner.y, fw.y.mul(0.5)));
+      const upright = step(0.5, fract(random.w.mul(3.7))).toVar();
+      const pitch = mix(float(0.045), float(0.028), upright).toVar();
+      const bars = (at) => filteredPulse(fract(mix(at.y, at.x, upright).div(pitch)), 0.0, mix(0.42, 0.25, upright), mix(fw.y, fw.x, upright).div(pitch));
+      const coilAt = front.add(slope.mul(0.04)).toVar();
+      const fins = filteredPulse(fract(coilAt.x.div(0.014)), 0.0, 0.5, fw.x.div(0.014));
+      const coil = mix(color(0x1c1b19), color(0x59564f), fins).mul(bars(coilAt.add(vec2(0.0, 0.015))).mul(0.5).oneMinus());
+      const behindBars = mix(casing.mul(0.3), coil, within(coilAt));
+      const face = mix(casing, mix(behindBars, casing.mul(0.86), bars(front)), within(front));
+
+      // The sides with their vents, the top or the underside: where the ray comes in, from the edge nearest to the eye
+      const edge = p.mul(side).add(half).toVar();
+      const onSide = edge.y.mul(steep.x).sub(edge.x.mul(steep.y)).div(dot(steep.yx, fw).max(1e-5)).add(0.5).clamp(0.0, 1.0).toVar();
+      const out = edge.x.div(steep.x).toVar(); // metres in front of the wall
+      const up = p.y.sub(slope.y.mul(out)).toVar();
+      const outFw = fw.x.div(steep.x).toVar();
+      const vents = boxCoverage(reach.sub(out), 0.05, 0.2, outFw.mul(0.5)).mul(boxCoverage(up, half.y.mul(-0.6), half.y.mul(0.7), fw.y.mul(0.5)))
+        .mul(filteredPulse(fract(up.div(0.03)), 0.0, 0.45, fw.y.add(outFw.mul(steep.y)).div(0.03)));
+      const flat = mix(casing.mul(0.9), casing.mul(vec3(0.72, 0.68, 0.62)), step(0.0, slope.y));
+      const flank = mix(flat, casing.mul(0.92).mul(vents.mul(0.75).oneMinus()), onSide);
+      const unit = mix(flank, face, inFront).toVar();
+      const turned = vec3(mix(vec2(0.0, side.y), vec2(side.x, 0.0), onSide).negate().mul(inFront.oneMinus()), inFront).toVar();
+
+      // Pleated panels close the window at both sides of it, and the sash comes down on top
+      const back = p.add(slope.mul(reveal)).toVar();
+      const beside = boxCoverage(back.x, pane.negate(), pane, fw.x.mul(0.5)).mul(opening).toVar();
+      const panel = boxCoverage(back.y, half.y.negate(), half.y, fw.y.mul(0.5)).mul(beside).toVar();
+      const sash = boxCoverage(back.y, half.y.negate(), half.y.add(0.05), fw.y.mul(0.5)).mul(beside);
+      const pleats = filteredPulse(fract(back.x.div(0.03)), 0.0, 0.5, fw.x.div(0.03)).mul(0.22).add(0.5);
+
+      const total = mix(panel, 1.0, cover).toVar();
+      const share = cover.div(total.max(0.001)).toVar();
+      colour.assign(mix(casing.mul(pleats), unit, share));
+      const n = mix(vec3(0.0, 0.0, 1.0), turned, share).toVar();
+      normal.assign(tangent.mul(n.x).add(wallNormal.mul(n.z)).add(vec3(0.0, n.y, 0.0)).add(wallNormal.mul(0.001)).normalize());
+
+      // Its shade on the wall below, and the stain of what drips from it
+      const below = p.y.add(half.y).negate().toVar();
+      const shade = smoothstep(-0.1, 0.08, half.x.sub(abs(p.x))).mul(smoothstep(0.5, 0.0, below)).mul(0.55);
+      const drip = smoothstep(0.07, 0.0, abs(p.x.sub(random.z.sub(0.5).mul(half.x)))).mul(smoothstep(0.75, 0.2, below)).mul(step(0.4, random.y)).mul(0.3);
+      masks.assign(vec3(total, max(total, sash), max(shade, drip).mul(step(0.0, below))));
+    });
+    return mat3(colour, normal, masks);
+  })().toVar();
+}
+
+/**
  * Pre-War Limestone, Terra Cotta, Running-Bond Brick & Brownstone TSL Material
  * Features (ported from SkyscraperGenerator.js):
  * - Standard-size brick in common bond or limestone ashlar over a rusticated base, picked & coloured per building
  * - String courses, lintels, sills & window frames, box-filtered for the pixel
  * - Fast 3D Apartment Interior Mapping on Upper Floors
- * - Protruding Window Air-Conditioner Units (`acUnits`) with Louver Relief & Condensate Grime
+ * - Window air conditioners that stand out of the wall & sit back into the opening, by parallax
  * - Grimy Soda-Lime Window Glazing (pooled sill dirt + vertical rain streaks)
  */
 function createPreWarBuildingMaterial(opts = {}) {
@@ -1349,14 +1459,14 @@ function createPreWarBuildingMaterial(opts = {}) {
   const open = float(1.0).sub(solid);
   const front = float(1.0).sub(back);
   // What tells this building from its neighbours: brick or limestone and its colour, the window frames, the base
-  const look = buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed));
+  const look = varying(buildingLook(boxLocal || footprintLocal ? facade.boxSeed : floor(uSeed)));
   // Surveyed buildings also differ in their windows: punched ones of three proportions or, in a third of them, wide ones
   // between piers that run up the whole front, with panels (spandrels) from one to the next
   const pick = (value, factor) => fract(value.mul(factor));
-  const piers = footprintLocal ? step(0.66, pick(look.z, 5.7)).mul(front).toVar() : float(0.0);
-  const effHalfX = footprintLocal
-    ? mix(pickNode(pick(look.y, 3.9), [0.25, 0.28, 0.21], float), float(0.15), piers).toVar() : float((1.0 - windowRatioX) * 0.5);
-  const effHalfY = footprintLocal ? mix(pickNode(pick(look.x, 6.1), [0.21, 0.17], float), float(0.19), piers).toVar() : float((1.0 - windowRatioY) * 0.5);
+  const share = footprintLocal && masonryWindow(look, front);
+  const piers = share ? share.piers.toVar() : float(0.0);
+  const effHalfX = share ? share.x.toVar() : float((1.0 - windowRatioX) * 0.5);
+  const effHalfY = share ? share.y.toVar() : float((1.0 - windowRatioY) * 0.5);
   // Their ornament: stone lintels, upright (soldier) bricks or whole surrounds
   const dress = pick(look.w, 9.7);
   const wallX = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), fw.x).mul(open);
@@ -1364,11 +1474,8 @@ function createPreWarBuildingMaterial(opts = {}) {
   // Shop fascia at the top of the ground floor, where the storefront material doesn't draw it
   const fascia = footprintLocal ? float(0.0) : isGroundFloor.mul(filteredPulse(cellUV.y, 0.86, 1.0, fw.y));
   // Window AC units (~12% of upper-floor windows), sitting on the sill
-  const acRand = roomCell(cellId.add(vec2(uSeed.mul(1.3).add(7.1), 91.7))).x;
-  const hasAC = step(0.88, acRand).mul(float(1.0).sub(facade.floor0)).mul(float(1.0).sub(isRoof)).mul(open);
-  const inACBox = boxCoverage(cellUV.x, 0.31, 0.69, fw.x.mul(0.5))
-    .mul(boxCoverage(cellUV.y, effHalfY, effHalfY.add(0.22), fw.y.mul(0.5)))
-    .mul(hasAC);
+  const acRand = roomCell(cellId.add(vec2(uSeed.mul(1.3).add(7.1), 91.7))).toVar();
+  const hasAC = step(0.88, acRand.x).mul(float(1.0).sub(facade.floor0)).mul(float(1.0).sub(isRoof)).mul(open).toVar();
   // The opening, and the glass inside its frame, its meeting rail & (in half the buildings) its centre bar. Every output
   // below shares these masks. The frame stands back from the wall: `glassUV` is where the view ray gets to in its plane, or
   // beyond the opening where it meets the side, the head or the sill on its way
@@ -1382,6 +1489,9 @@ function createPreWarBuildingMaterial(opts = {}) {
     .mul(boxCoverage(glassUV.y, effHalfY, effHalfY.oneMinus(), fw.y.mul(0.5))), 0.92, small).toVar();
   // Glazing UV inside the apartment window opening.
   const winUV = clamp(glassUV.sub(vec2(effHalfX, effHalfY)).div(vec2(effHalfX, effHalfY).mul(-2.0).add(1.0)), vec2(0.0), vec2(1.0));
+  const airConditioner = windowAirConditioner({ facade, slope, floorHeight: uFloorHeight, sill: effHalfY, windowOpening, reveal: REVEAL, random: acRand,
+    halfPane: mix(float(0.5).sub(effHalfX), float(0.121), piers).mul(facade.bayWidth) }, hasAC);
+  const acCover = airConditioner.element(2).x;
   const FRAME_X = 0.024, FRAME_Y = 0.017;
   const bar = (at, half, w) => boxCoverage(at, 0.5 - half, 0.5 + half, w.mul(0.5));
   // One bar down the middle, or two in the wide windows; iron bars at the ground floor of some
@@ -1391,7 +1501,7 @@ function createPreWarBuildingMaterial(opts = {}) {
   const sashMask = max(max(bar(glassUV.y.sub(0.02), 0.011, fw.y), uprights), footprintLocal ? grille : 0.0);
   const glazing = mix(boxCoverage(glassUV.x, effHalfX.add(FRAME_X), float(1.0 - FRAME_X).sub(effHalfX), fw.x.mul(0.5))
     .mul(boxCoverage(glassUV.y, effHalfY.add(FRAME_Y), float(1.0 - FRAME_Y).sub(effHalfY), fw.y.mul(0.5)))
-    .mul(sashMask.oneMinus()), 0.76, small).mul(windowOpening).mul(float(1.0).sub(inACBox)).toVar();
+    .mul(sashMask.oneMinus()), 0.76, small).mul(windowOpening).mul(airConditioner.element(2).y.oneMinus()).toVar();
   const behindGlass = { ...facade, slope, gridU: floor(facade.gridU).add(glassUV.x), gridV: floor(gridV).add(glassUV.y), cellUV: glassUV,
     paneShare: footprintLocal ? vec2(effHalfX, effHalfY).mul(-2.0).add(1.0) : undefined };
   const room = interiorBehind(homeInterior, glazing, behindGlass, winUV, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.62));
@@ -1409,12 +1519,9 @@ function createPreWarBuildingMaterial(opts = {}) {
   // sixth, or limestone ashlar with six courses to the floor. Colours are per building; brick buildings may stand on a
   // stone base. Courtyard & party walls use common brick, with weathered parging on some party walls
   const tones = (() => {
-    const brickOnly = step(0.99, uBrickShare);
-    const reds = pickNode(look.y, [cStone, 0x7a4537, 0x8d5444, 0x65382f, 0x9a6248, 0x84503f]);
-    const buffs = pickNode(look.y, [0xb39c78, 0xa08562, 0xaaa08c, 0x8f5442, 0xc6bda8, 0x76543f, 0x99755a]);
-    const stone = mix(mix(cStone, color(0xb3aea2), look.y.mul(0.75)), cTrim, brickOnly);
+    const { brick, stone } = masonryTones(look, cStone, cTrim, uBrickShare);
     return {
-      brick: varying(mix(buffs, reds, brickOnly)),
+      brick: varying(brick),
       stone: varying(stone),
       mortar: mix(color(0x4e4944), color(0xa39b8d), step(0.3, fract(look.z.mul(9.1))))
     };
@@ -1497,20 +1604,6 @@ function createPreWarBuildingMaterial(opts = {}) {
     const oneMinusEffX = float(1.0).sub(effHalfX);
     const oneMinusEffY = float(1.0).sub(effHalfY);
 
-    const acMinX = float(0.31);
-    const acColor = vec3(0.0).toVar();
-    If(inACBox.greaterThan(0.0), () => {
-      const acUV = clamp(
-        vec2(cellUV.x.sub(acMinX).div(0.38), cellUV.y.sub(effHalfY).div(0.22)),
-        vec2(0.0),
-        vec2(1.0)
-      );
-      const acGrille = smoothstep(0.08, 0.16, acUV.x).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.x)))
-        .mul(smoothstep(0.14, 0.22, acUV.y)).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.y)));
-      const acSlats = fract(acUV.y.mul(6.0));
-      const acPlastic = mix(color(0xf0eee8), color(0xcac6bc), fract(acRand.mul(7.3)));
-      acColor.assign(acPlastic.mul(mix(float(1.0), mix(float(0.38), float(0.75), acSlats), acGrille)));
-    });
     // Rain carries the soot of ledges & sills down the walls in streaks, and the street splashes their foot
     const streak = tableNoise(vec2(uCoord.mul(1.7), vCoord.mul(0.06)).add(look.zw.mul(31.0))).x;
     const streaks = mix(float(0.5), smoothstep(0.35, 0.85, streak), float(1.0).sub(smoothstep(0.5, 1.0, fwidth(uCoord).mul(1.7))));
@@ -1524,11 +1617,8 @@ function createPreWarBuildingMaterial(opts = {}) {
     // Pixels that are all window skip what the wall wears
     const masonryWeathered = masonry.element(0).toVar();
     // Evaluated here, as the other outputs use them too
-    const [courses, panels, bricks] = [stringCourse, spandrel, isBrick].map((node) => node.toVar());
+    const [courses, panels, bricks, acShade] = [stringCourse, spandrel, isBrick, airConditioner.element(2).z].map((node) => node.toVar());
     If(windowOpening.lessThan(1.0).and(isRoof.lessThan(0.5)), () => {
-      const acUnderShadow = boxCoverage(cellUV.x, 0.29, 0.71, fw.x.mul(0.5))
-        .mul(boxCoverage(cellUV.y, effHalfY.sub(0.09), effHalfY, fw.y.mul(0.5)))
-        .mul(hasAC).mul(0.42);
       const sillSpan = boxCoverage(cellUV.x, effHalfX.sub(0.045), oneMinusEffX.add(0.045), fw.x.mul(0.5)).mul(open).mul(float(1.0).sub(fascia)).mul(piers.oneMinus());
       const isSillTop = boxCoverage(cellUV.y, effHalfY.sub(0.032), effHalfY, fw.y.mul(0.5)).mul(sillSpan);
       const isSillUnderShadow = boxCoverage(cellUV.y, effHalfY.sub(0.075), effHalfY.sub(0.032), fw.y.mul(0.5)).mul(sillSpan);
@@ -1614,7 +1704,7 @@ function createPreWarBuildingMaterial(opts = {}) {
       masonryWeathered.assign(mix(trimmed, cSoot, sootDirt)
         .mul(float(1.0).sub(ledgeShade))
         .mul(float(1.0).sub(isSillUnderShadow.mul(0.42)))
-        .mul(float(1.0).sub(acUnderShadow)));
+        .mul(acShade.oneMinus()));
     });
 
     // Upper apartment floors use interior mapping behind grimy soda-lime glazing.
@@ -1640,27 +1730,26 @@ function createPreWarBuildingMaterial(opts = {}) {
     const iron = color(0x17191a);
     const withFrames = mix(wallOrRoof, mix(reveal, mix(frameCol, iron, footprintLocal ? grille : 0.0), inFrame), windowOpening);
     const withGlass = mix(withFrames, glassCol, glazing.div(max(windowOpening, 0.001)).clamp(0.0, 1.0).mul(windowOpening));
-    return mix(mix(withGlass, acColor, inACBox), entrance.color, entrance.mask);
+    return mix(mix(withGlass, airConditioner.element(0), acCover), entrance.color, entrance.mask);
   })();
 
   mat.roughnessNode = Fn(() => {
     const pooledRough = float(1.0).sub(smoothstep(0.0, 0.32, winUV.y)).mul(0.3);
     const glassRough = float(0.1).add(pooledRough);
     const wall = mix(mix(masonry.element(1).x, float(0.55), spandrel), float(0.45), windowOpening.mul(inFrame));
-    return mix(mix(mix(wall, glassRough, glazing), entrance.roughness, entrance.mask), float(0.88), isRoof);
+    return mix(mix(mix(mix(wall, glassRough, glazing), float(0.5), acCover), entrance.roughness, entrance.mask), float(0.88), isRoof);
   })();
   // Masonry is no metal: only the glass gets the pipeline's reflections, which it traces for whatever has metalness
   mat.metalnessNode = glazing.mul(0.06);
 
-  // Hardware derivative bumpNormal for domed brickwork, stone courses, recessed windows & AC louvers. Edges ramp over
-  // >= 2px and the fine brick & louver relief fades before it shrinks to pixels: sharper height steps turn into
+  // Hardware derivative bumpNormal for domed brickwork, stone courses, & recessed windows. Edges ramp over
+  // >= 2px and the fine brick relief fades before it shrinks to pixels: sharper height steps turn into
   // derivative sparkles that crawl along every mortar joint & sill as the camera moves
   mat.normalNode = Fn(() => {
     const camDist = length(positionWorld.sub(cameraPosition));
     const detailFade = float(1.0).sub(smoothstep(16.0, 150.0, camDist)).mul(float(1.0).sub(isRoof))
       .mul(float(1.0).sub(smoothstep(0.03, 0.1, max(fw.x, fw.y)))).toVar();
     const ramp = fw.mul(2.0);
-    const footprint = max(fwidth(uCoord), fwidth(vCoord)); // Meters per pixel
 
     const relief = masonry.element(1).y.toVar();
     const totalHeight = float(0.0).toVar();
@@ -1672,18 +1761,14 @@ function createPreWarBuildingMaterial(opts = {}) {
       const sillLedge = filteredPulse(cellUV.y, effHalfY.sub(0.032), effHalfY, ramp.y).mul(inX).mul(0.016);
       const corniceLedge = filteredPulse(coursePhase, COURSE, 1.0, ramp.y.div(6.0)).mul(front).mul(0.03);
 
-      const acBox = filteredPulse(cellUV.x, 0.31, 0.69, ramp.x)
-        .mul(filteredPulse(cellUV.y, effHalfY, effHalfY.add(0.22), ramp.y))
-        .mul(hasAC);
-      const acLouverHeight = fract(cellUV.y.sub(effHalfY).div(0.22).mul(6.0)).mul(0.012)
-        .mul(float(1.0).sub(smoothstep(0.012, 0.025, footprint)));
-
       // Walls stand proud of the frames, the frames of the glass
       const wallHeight = relief.mul(float(1.0).sub(max(coping, spandrel))).add(spandrel.mul(-0.018)).add(0.03).add(sillLedge).add(corniceLedge).add(coping.mul(0.024));
-      totalHeight.assign(mix(wallHeight, acLouverHeight.mul(acBox), isWindow));
+      totalHeight.assign(mix(wallHeight, 0.0, isWindow));
     });
 
-    return bumpNormal(mix(totalHeight, entrance.relief, entrance.mask).mul(detailFade));
+    // (the glass stays flat up to its frame)
+    const bumped = mix(bumpNormal(mix(totalHeight, entrance.relief, entrance.mask).mul(detailFade)), normalView, glazing.mul(entrance.mask.oneMinus()));
+    return normalize(mix(bumped, cameraViewMatrix.transformDirection(airConditioner.element(1)), acCover));
   })();
 
   mat.emissiveNode = Fn(() => {
@@ -3979,6 +4064,13 @@ function createContactShadowMaterial({ person = false, bicycle = null } = {}) {
 }
 
 export {
+  buildingLook,
+  glassKind,
+  curtainWallGrid,
+  curtainWallTones,
+  masonryTones,
+  masonryWindow,
+  boxCoverage,
   canyonSkyAONode,
   cityUniforms,
   WALL_KINDS,

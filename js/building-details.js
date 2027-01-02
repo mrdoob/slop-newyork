@@ -7,6 +7,7 @@ const shopsAlong = (wallLength) => Math.max(Math.round(wallLength / 7.5), 1);
 // How far an awning reaches out over the sidewalk
 const AWNING_PROJECTION = 1.4;
 const MAX_UNITS = 5; // machines to a roof
+const FOOT = 0.22; // m, of the walls over the road
 
 // Who keeps the shop centred at x, z on its wall, so that its storefront (building-footprints.js) and the awning hung
 // on it (storefront-details.js) agree. `shop` tells shops apart (their middles on a quarter-metre grid), `namePick`
@@ -33,8 +34,11 @@ function boxCorners(x, z, w, d, cs, sn) {
 
 // Corners alone miss concave notches and holes enclosed by the rectangle.
 function containsBox(polygon, x, z, w, d, cs, sn) {
-  if (!boxCorners(x, z, w, d, cs, sn).every((p) => polygonContains(polygon, p.x, p.z))) return false;
   const hx = w / 2, hz = d / 2;
+  for (let i = 0; i < 4; i++) {
+    const u = i === 1 || i === 2 ? hx : -hx, v = i > 1 ? hz : -hz;
+    if (!polygonContains(polygon, x + u * cs + v * sn, z - u * sn + v * cs)) return false;
+  }
   for (const ring of [polygon.outer, ...polygon.holes]) {
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i], b = ring[(i + 1) % ring.length];
@@ -54,41 +58,58 @@ function containsBox(polygon, x, z, w, d, cs, sn) {
   return true;
 }
 
-// `groundFloor`: the height of the building's shop fronts, the top of its storefronts. `tiers` (building-massing.js): what it
-// rises in, with the screen on its roof as the last one's `screen`. `roofRand` is for what stands on the roofs.
-function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor, roofRand = rand,
-  tiers = b.polygons.map((polygon) => ({ polygon, height: b.height })) }) {
-  const FOOT = 0.22;
-  const streetReserves = [];
-  const edgesOf = (polygons) => polygons.flatMap((polygon) => polygon.outer.map((a, i, ring) => {
+// The walls of 4 m or more of `polygons`, the longest first
+const edgesOf = (polygons) => {
+  const edges = [];
+  for (const polygon of polygons) polygon.outer.forEach((a, i, ring) => {
     const c = ring[(i + 1) % ring.length], dx = c.x - a.x, dz = c.z - a.z;
-    const length = Math.hypot(dx, dz);
-    return { x: (a.x + c.x) / 2, z: (a.z + c.z) / 2, nx: dz / length, nz: -dx / length, length, polygon };
-  })).filter((edge) => edge.length >= 4).sort((a, b) => b.length - a.length);
+    const length = Math.sqrt(dx * dx + dz * dz);
+    if (length >= 4) edges.push({ x: (a.x + c.x) / 2, z: (a.z + c.z) / 2, nx: dz / length, nz: -dx / length, length, polygon });
+  });
+  return edges.sort((a, b) => b.length - a.length);
+};
+
+// Whether a box meets a neighbour of building `b`, or with `roofY` one that is higher than that
+function isBlocked(b, neighbours, x, z, w, d, cs, sn, roofY = null) {
+  // The bounds of the box, a little enlarged, spare most neighbours the exact test
+  const hx = (w * Math.abs(cs) + d * Math.abs(sn)) / 2 + 0.01, hz = (w * Math.abs(sn) + d * Math.abs(cs)) / 2 + 0.01;
+  return neighbours.some((r) => r.x0 < x + hx && r.x1 > x - hx && r.z0 < z + hz && r.z1 > z - hz
+    && (roofY === null || (r.polygons !== b.polygons && (r.height ?? Infinity) > roofY - 0.1))
+    && r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
+}
+
+const wholeBuilding = (b) => b.polygons.map((polygon) => ({ polygon, height: b.height }));
+
+// The ledges along the roofs of a masonry building. Before the 1920s tall buildings ended in one deep cornice; later ones have a
+// ledge at every setback, and those with a `belt` another above their base.
+function buildingCornices(b, { neighbours, groundFloor, tiers = wholeBuilding(b), belt = false }) {
+  const cornices = [];
+  if (b.height < 6) return cornices;
+  const deep = b.year && b.year < 1920 && b.height > 30;
+  const ledges = tiers.map(({ polygon, height }) => ({ polygon, y: height + FOOT, out: deep ? 0.9 : 0.225, h: deep ? 1.3 : 0.55 }));
+  if (belt && b.year && b.year < 1945 && b.height > 30) ledges.unshift({ polygon: tiers[0].polygon, y: groundFloor * (b.height > 50 ? 4 : 3) + 0.25, out: 0.4, h: 0.5 });
+  for (const { polygon, y, out, h } of ledges) {
+    for (const e of edgesOf([polygon]).slice(0, 16)) {
+      const d = out + 0.425, x = e.x + e.nx * (out - d / 2), z = e.z + e.nz * (out - d / 2);
+      const cs = -e.nz, sn = -e.nx;
+      if (isBlocked(b, neighbours, x, z, e.length - 0.1, d, cs, sn, y)) continue;
+      const w = e.length - 0.1 + (out > 0.3 ? out * 2 : 0); // deep ones meet around the corners
+      cornices.push({ x, y, z, w, h, d, ry: Math.atan2(sn, cs) });
+    }
+  }
+  return cornices;
+}
+
+// `groundFloor`: the height of the building's shop fronts, the top of its storefronts. `tiers` (building-massing.js): what it
+// rises in, with the screen on its roof as the last one's `screen`. `roofRand` is for what stands on the roofs, of which the heads
+// of stairs & lifts go to `bulkheads` as more such parts.
+function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor, roofRand = rand, bulkheads = [],
+  tiers = wholeBuilding(b) }) {
+  const streetReserves = [];
   const edges = edgesOf(b.polygons);
   if (!edges.length || b.height < 6) return streetReserves;
 
-  function blocked(x, z, w, d, cs, sn, roofY = null) {
-    // The bounds of the box, a little enlarged, spare most neighbours the exact test
-    const hx = (w * Math.abs(cs) + d * Math.abs(sn)) / 2 + 0.01, hz = (w * Math.abs(sn) + d * Math.abs(cs)) / 2 + 0.01;
-    return neighbours.some((r) => r.x0 < x + hx && r.x1 > x - hx && r.z0 < z + hz && r.z1 > z - hz && (roofY === null || (r.polygons !== b.polygons && (r.height ?? Infinity) > roofY - 0.1))
-      && r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
-  }
-
-  if (masonry) {
-    // Before the 1920s tall buildings ended in one deep cornice; later ones have a ledge at every setback
-    const deep = b.year && b.year < 1920 && b.height > 30;
-    const ledges = tiers.map((tier) => ({ edges: tiers.length === 1 ? edges : edgesOf([tier.polygon]), y: tier.height + FOOT, out: deep ? 0.9 : 0.225, h: deep ? 1.3 : 0.55 }));
-    // and many a belt above their base
-    if (b.year && b.year < 1945 && b.height > 30 && roofRand() < 0.6) ledges.unshift({ edges, y: groundFloor * (b.height > 50 ? 4 : 3) + 0.25, out: 0.4, h: 0.5 });
-    for (const { edges, y, out, h } of ledges) for (const e of edges.slice(0, 16)) {
-      const d = out + 0.425, x = e.x + e.nx * (out - d / 2), z = e.z + e.nz * (out - d / 2);
-      const cs = -e.nz, sn = -e.nx;
-      if (blocked(x, z, e.length - 0.1, d, cs, sn, y)) continue;
-      const w = e.length - 0.1 + (out > 0.3 ? out * 2 : 0); // deep ones meet around the corners
-      detail.cornices.push({ x, y, z, w, h, d, ry: Math.atan2(sn, cs) });
-    }
-  }
+  const blocked = (...box) => isBlocked(b, neighbours, ...box);
 
   const ringArea = (ring) => Math.abs(ring.reduce((n, a, i) => {
     const c = ring[(i + 1) % ring.length];
@@ -120,13 +141,13 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor,
     }
     // The heads of the stairs & the lifts, walled like the building
     const size = area(polygon) / 2; // m2
-    const bulkheads = screen ? 0 : b.height < 20 ? (roofRand() < 0.25 ? 1 : 0) : size > 700 ? 2 : 1;
-    for (let i = 0; i < bulkheads; i++) {
+    const heads = screen ? 0 : b.height < 20 ? (roofRand() < 0.25 ? 1 : 0) : size > 700 ? 2 : 1;
+    for (let i = 0; i < heads; i++) {
       const lift = b.height >= 20 && i === 0, tall = Math.min(b.height / 60, 1);
       const w = lift ? 4 + tall * 4 + roofRand() * 3 : 2.2 + roofRand() * 0.6, d = lift ? 3.4 + tall * 2 + roofRand() * 2 : 3.4 + roofRand() * 1.2;
       if (!roofSpot(w, d) && !(lift && roofSpot(3.2, 3.2))) continue;
       const { outer } = occupied[occupied.length - 1];
-      detail.bulkheads?.push({ polygon: { outer, holes: [] }, from: roofY - FOOT, height: roofY - FOOT + (lift ? 3.2 + tall * 2 + roofRand() : 2.6) });
+      bulkheads.push({ polygon: { outer, holes: [] }, from: roofY - FOOT, height: roofY - FOOT + (lift ? 3.2 + tall * 2 + roofRand() : 2.6) });
     }
     if (masonry && b.height >= 14 && roofRand() < (b.height > 25 && b.year < 1945 ? 0.6 : 0.25)) {
       const spot = roofSpot(4, 4);
@@ -137,7 +158,8 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor,
     const w = 2.4 + roofRand() * 2.6, d = 2.4 + roofRand() * 2.6;
     for (let i = 0; i < units + row; i++) {
       const spot = roofSpot(w, d);
-      if (spot) detail.hvacUnits.push({ ...spot, w, d, h: masonry ? 2.4 : 3.4 });
+      if (!spot) break; // the roof is full
+      detail.hvacUnits.push({ ...spot, w, d, h: masonry ? 2.4 : 3.4 });
     }
   }
 
@@ -180,4 +202,4 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor,
   return streetReserves;
 }
 
-export { addBuildingDetails, shopsAlong, shopAt, AWNING_PROJECTION };
+export { addBuildingDetails, buildingCornices, shopsAlong, shopAt, AWNING_PROJECTION };

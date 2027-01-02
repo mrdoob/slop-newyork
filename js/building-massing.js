@@ -34,7 +34,7 @@ function insetRing(ring, distance) {
   const points = polygonArea(ring) > 0 ? ring : [...ring].reverse();
   let edges = [];
   points.forEach((a, i) => {
-    const b = points[(i + 1) % points.length], length = Math.hypot(b.x - a.x, b.z - a.z);
+    const b = points[(i + 1) % points.length], length = Math.sqrt((b.x - a.x) ** 2 + (b.z - a.z) ** 2);
     if (length < 0.01) return;
     const x = (b.x - a.x) / length, z = (b.z - a.z) / length, by = distance(a, b, z, -x);
     const last = edges[edges.length - 1];

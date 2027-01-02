@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFireEscapes } from './fire-escapes.js';
-import { addBuildingDetails } from './building-details.js';
+import { addBuildingDetails, buildingCornices } from './building-details.js';
 import { PARAPET, parapetOf, buildTiers, roofScreen, openSlabs } from './building-massing.js';
 import { createStorefrontDetails } from './storefront-details.js';
 import {
@@ -38,12 +38,12 @@ import {
 } from './tsl-materials.js';
 import { GEO } from './nyc-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
-import { createBuildingFootprints, partyWallHeight } from './building-footprints.js';
+import { createBuildingFootprints, facadeSeed, partyWallHeight } from './building-footprints.js';
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
 import { mulberry32 } from './random.js';
 import { polygonBounds } from './polygon.js';
-import { parkTerrainHeight } from './park-ground.js';
+import { parkTerrainHeight, PARK_TERRAIN_BOUNDS } from './park-ground.js';
 import { PARK_MODELS } from './park-landmarks.js';
 import { TOWERS } from './tower-geodata.js';
 import { TOWER_STYLES, towerRecords, buildTowerRoofs } from './towers.js';
@@ -275,34 +275,36 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const landmarkReserves = [...LANDMARK_RESERVE, ...landmarkColliders.map((c) =>
     ({ x0: c.minX, x1: c.maxX, z0: c.minZ, z1: c.maxZ, height: c.maxY ?? Infinity }))];
   const hitR = (a, x0, x1, z0, z1) => a.x0 < x1 && a.x1 > x0 && a.z0 < z1 && a.z1 > z0;
-  const buildingReserves = [];
   const reserveCells = new Map();
-  function addReserve(r) {
-    const index = buildingReserves.length;
-    buildingReserves.push(r);
-    for (let ix = Math.floor(r.x0 / 128); ix <= Math.floor(r.x1 / 128); ix++) {
-      for (let iz = Math.floor(r.z0 / 128); iz <= Math.floor(r.z1 / 128); iz++) {
-        const key = ix * 100000 + iz;
-        if (!reserveCells.has(key)) reserveCells.set(key, []);
-        reserveCells.get(key).push(index);
-      }
+  const reserveRange = (from, to, visit) => { // cells of 48 m
+    for (let ix = Math.floor(from.x / 48); ix <= Math.floor(to.x / 48); ix++) {
+      for (let iz = Math.floor(from.z / 48); iz <= Math.floor(to.z / 48); iz++) visit(ix * 100000 + iz);
     }
+  };
+  function addReserve(r) {
+    r.found = 0; // the last search that came across it
+    reserveRange({ x: r.x0, z: r.z0 }, { x: r.x1, z: r.z1 }, (key) => {
+      const cell = reserveCells.get(key);
+      if (cell) cell.push(r);
+      else reserveCells.set(key, [r]);
+    });
   }
   for (const b of surveyedBuildings) addReserve({
     x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ, height: b.height + 0.22, polygons: b.polygons
   });
+  let searches = 0;
   function nearbyReserves(b, padding = 0) {
     const minX = b.minX - padding, maxX = b.maxX + padding;
     const minZ = b.minZ - padding, maxZ = b.maxZ + padding;
-    const found = new Set();
-    for (let ix = Math.floor(minX / 128); ix <= Math.floor(maxX / 128); ix++) {
-      for (let iz = Math.floor(minZ / 128); iz <= Math.floor(maxZ / 128); iz++) {
-        for (const index of reserveCells.get(ix * 100000 + iz) || []) {
-          if (hitR(buildingReserves[index], minX, maxX, minZ, maxZ)) found.add(index);
-        }
+    const found = [], search = ++searches;
+    reserveRange({ x: minX, z: minZ }, { x: maxX, z: maxZ }, (key) => {
+      for (const r of reserveCells.get(key) || []) {
+        if (r.found === search || !hitR(r, minX, maxX, minZ, maxZ)) continue;
+        r.found = search;
+        found.push(r);
       }
-    }
-    return Array.from(found, (index) => buildingReserves[index]);
+    });
+    return found;
   }
   function overlapsParkOrLandmark(minX, maxX, minZ, maxZ) {
     const cp = CENTRAL_PARK_BOUNDS;
@@ -338,7 +340,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       for (const ring of [polygon.outer, ...polygon.holes]) {
         for (let i = 0; i < ring.length; i++) {
           const a = ring[i], c = ring[(i + 1) % ring.length];
-          const dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz);
+          const dx = c.x - a.x, dz = c.z - a.z, length = Math.sqrt(dx * dx + dz * dz);
           if (length < 4.6) continue;
           const nx = dz / length, nz = -dx / length;
           // Not on the blank walls against a neighbour
@@ -371,6 +373,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   // Central Park's buildings stand on its hills: `base` is how far their foot is raised or lowered, to the lowest ground around
   // them, from which they rise to their height over its mean
   const parkGrade = (b) => {
+    if (b.maxX < PARK_TERRAIN_BOUNDS.minX || b.minX > PARK_TERRAIN_BOUNDS.maxX || b.maxZ < PARK_TERRAIN_BOUNDS.minZ || b.minZ > PARK_TERRAIN_BOUNDS.maxZ) return null;
     const grades = b.polygons.flatMap((p) => p.outer.map(({ x, z }) => parkTerrainHeight(x, z))).filter((h) => h !== null);
     if (!grades.length) return null;
     const base = Math.min(...grades) - 0.22, mean = grades.reduce((sum, h) => sum + h, 0) / grades.length;
@@ -394,16 +397,16 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const upperBuckets = materials.map(() => []);
   const detailsToPlace = [];
   // A part of a building over its ground: a tier, the screen around its machines or a bulkhead
-  function addUpper({ cx, cz, tone }, mat, seed, { polygon, from, height, parapet }, walls) {
-    upperBuckets[mat].push({ cx, cz, tone, seed, polygons: [polygon], from, height, parapet, walls });
+  function addUpper({ cx, cz }, look, { polygon, from, height, parapet }, walls) {
+    upperBuckets[look.facade].push({ cx, cz, tone: look.tone, seed: look.seed, polygons: [polygon], from, height, parapet, walls });
     if (walls === WALL_KINDS.lotLine) return; // (too small to bump into)
-    colliders.push({ ...polygonBounds(polygon.outer), minY: 0, maxY: height + 0.22 - (parapet ? PARAPET : 0), polygon });
+    colliders.push({ ...polygonBounds(polygon.outer), minY: 0, maxY: height + 0.22 - (parapet ? PARAPET : 0), polygon, look });
   }
   for (const surveyed of surveyedBuildings) {
     const inPark = parkGrade(surveyed), b = inPark ?? surveyed;
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
-    const tone = rand();
+    let tone = rand();
     // The undated ones in the park are old
     const landmark = landmarkOf(b), tower = towerOf(b);
     const mat = landmark ? landmark.facade : tower?.material === 'stone' ? 5 : tower?.material === 'brick' ? 1
@@ -411,10 +414,12 @@ function buildCityBlocks(scene, landmarkColliders = []) {
         : (b.year || inPark) && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
           : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
             : tone < 0.6 ? 2 : 4;
+    if (landmark && mat > 1) tone = LANDMARK_TONE;
     // The survey has no building-use data; choose retail independently of facade style and roof details.
     const storefronts = !inPark && !landmark && b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
     if (tower) {
-      surveyedBuckets[mat].push(...towerRecords(tower, landmark?.name, { cx: b.cx, cz: b.cz, year: b.year, tone: landmark && mat > 1 ? LANDMARK_TONE : tone, storefronts, seed }));
+      const look = { facade: mat, seed: facadeSeed({ seed }), storefronts, tone };
+      surveyedBuckets[mat].push(...towerRecords(tower, landmark?.name, { cx: b.cx, cz: b.cz, year: b.year, tone, storefronts, seed }));
       const sunk = new Set(); // the slabs whose roof lies behind a parapet
       if (!landmark) {
         for (const slab of openSlabs(tower)) {
@@ -422,14 +427,14 @@ function buildCityBlocks(scene, landmarkColliders = []) {
           record.parapet = parapetOf(slab.polygon);
           if (record.parapet) sunk.add(slab);
           const screen = slab.to >= 45 && roofScreen({ ...record, polygon: slab.polygon }, rand);
-          if (screen) addUpper(record, mat, seed, screen, WALL_KINDS.screen);
+          if (screen) addUpper(record, look, screen, WALL_KINDS.screen);
         }
       }
       towers.push({ tower, name: landmark?.name, glass: mat > 1 && mat < 5 });
       const footprints = [];
       for (const slab of tower.slabs) {
         const { to, from, overhang, polygon } = slab;
-        colliders.push({ ...polygonBounds(polygon.outer), minY: overhang ? from : 0, maxY: to + 0.22 - (sunk.has(slab) ? PARAPET : 0), polygon });
+        colliders.push({ ...polygonBounds(polygon.outer), minY: overhang ? from : 0, maxY: to + 0.22 - (sunk.has(slab) ? PARAPET : 0), polygon, look });
         if (!from) footprints.push({ h: to + 0.22, pts: polygon.outer, holes: polygon.holes });
       }
       const bare = { cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
@@ -438,18 +443,18 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       quadtree.insert(bare);
       continue;
     }
-    const record = { ...b, tone: landmark && mat > 1 ? LANDMARK_TONE : tone, storefronts, ...(landmark?.height && { height: landmark.height }) };
+    const record = { ...b, tone, storefronts, ...(landmark?.height && { height: landmark.height }) };
+    const look = { facade: mat, seed: facadeSeed(record, surveyedBuckets[mat].length), storefronts, tone }; // for reflections of it
     surveyedBuckets[mat].push(record);
-    const recordSeed = (surveyedBuckets[mat].length - 1) * 29; // (createBuildingFootprints)
     if (inPark) {
       for (const polygon of b.polygons) {
-        colliders.push({ ...polygonBounds(polygon.outer), minY: b.base, maxY: b.base + b.height + 0.22, polygon });
+        colliders.push({ ...polygonBounds(polygon.outer), minY: b.base, maxY: b.base + b.height + 0.22, polygon, look });
       }
       continue;
     }
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
-      cornices: [], waterTowers: [], hvacUnits: [], fireEscapes: [], awnings: [], scaffoldSheds: [], bulkheads: [], footprints: []
+      cornices: [], waterTowers: [], hvacUnits: [], fireEscapes: [], awnings: [], scaffoldSheds: [], footprints: []
     };
     // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
     record.awnings = detail.awnings;
@@ -463,28 +468,36 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       tiers = buildTiers(b, { masonry, storey: storeys[mat], isStreet, rand: massRand, straight: nearBowtie(b) });
       const [ground, ...upper] = tiers, last = tiers[tiers.length - 1];
       Object.assign(record, { height: ground.height, parapet: ground.parapet });
-      for (const tier of upper) addUpper(record, mat, recordSeed, tier);
+      for (const tier of upper) addUpper(record, look, tier);
       if (b.height >= 45 && (!masonry || b.year >= 1945)) last.screen = roofScreen(last, massRand);
-      if (last.screen) addUpper(record, mat, recordSeed, last.screen, WALL_KINDS.screen);
+      if (last.screen) addUpper(record, look, last.screen, WALL_KINDS.screen);
     }
     const top = (tiers?.[0].height ?? b.height) + 0.22 - (record.parapet ? PARAPET : 0);
     for (const polygon of b.polygons) {
       const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
       const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
-      colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon });
+      colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon, look });
       detail.footprints.push({ h: b.height + 0.22, pts: polygon.outer, holes: polygon.holes });
     }
     addSurveyedFireEscapes(b, detail, facades[mat][1], neighbours, seed);
-    detailsToPlace.push({ b: tiers ? { ...record, height: b.height } : record, detail, masonry: mat < 2, rand, tiers, roofRand: mulberry32(seed ^ 0x524f4f46),
-      groundFloor: storeys[mat], addBulkhead: (part) => addUpper(record, mat, recordSeed, part, WALL_KINDS.lotLine) });
+    detailsToPlace.push({ b: tiers ? { ...record, height: b.height } : record, detail, masonry: mat < 2, rand, tiers, roofRand: mulberry32(seed ^ 0x524f4f46), groundFloor: storeys[mat], look });
     allBlocks.push(detail);
   }
+  const withoutCornices = [];
   // Reserve every fire escape before placing storefronts on neighbouring buildings.
-  for (const { b, detail, addBulkhead, ...options } of detailsToPlace) {
+  for (const { b, detail, look, ...options } of detailsToPlace) {
+    const bulkheads = [];
     const neighbours = nearbyReserves(b, 6);
-    for (const reserve of addBuildingDetails(b, detail, { ...options, neighbours })) addReserve(reserve);
-    detail.bulkheads.forEach(addBulkhead);
-    delete detail.bulkheads; // in the walls now
+    for (const reserve of addBuildingDetails(b, detail, { ...options, neighbours, bulkheads })) addReserve(reserve);
+    for (const part of bulkheads) addUpper(b, look, part, WALL_KINDS.lotLine);
+    // There are some 140,000, of which update() shows those nearby: made as it gets to them, or a few a frame before that
+    if (options.masonry) {
+      detail.makeCornices = () => {
+        detail.cornices = buildingCornices(b, { ...options, neighbours: nearbyReserves(b, 6), belt: look.tone % 0.1 < 0.06 });
+        detail.makeCornices = null;
+      };
+      withoutCornices.push(detail);
+    }
     quadtree.insert(detail);
   }
   group.add(buildTowerRoofs(towers));
@@ -699,6 +712,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     const dz = focusZ - lastStreamZ;
     if (!force && (dx * dx + dz * dz) < 324) {
       // Player moved less than 18m since last Quadtree stream update
+      for (let i = 0; i < 20 && withoutCornices.length; i++) withoutCornices.pop().makeCornices?.();
       return;
     }
     lastStreamX = focusX;
@@ -725,6 +739,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
 
       // 1. Stone cornices & setback ledges, hung just below their roof line (top 0.1h under it, so no two ledges or
       //    roofs share a plane) so roofs & terraces keep their own roofing instead of a stone lid
+      blk.makeCornices?.();
       for (let i = 0; i < blk.cornices.length && corniceCount < MAX_CORNICES; i++) {
         const c = blk.cornices[i];
         dummy.rotation.set(0, c.ry || 0, 0);
@@ -828,6 +843,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   return {
     group,
     colliders,
+    facades: facades.map(([create, opts]) => ({ glass: create === createCurtainWallMaterial, ...opts })),
     allBlocks,
     update,
     updateLights: storefrontDetails.updateLights
