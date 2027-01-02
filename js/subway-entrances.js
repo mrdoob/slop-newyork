@@ -120,4 +120,4 @@ function createSubwayEntrances(colliders, occupied = []) {
   return sites;
 }
 
-export { createSubwayEntrances };
+export { createSubwayEntrances, box, overlaps };

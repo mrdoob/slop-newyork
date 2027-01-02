@@ -756,6 +756,18 @@ test('helicopter skids cannot pass through a roof below the body origin', () => 
   assert.notDeepEqual({ ...controller.teleportActiveTo(5, 5, 0, 10.2) }, { x: 5, z: 5 });
 });
 
+test('trees and street lights stop whoever is on the ground, sidewalk things only people, and neither a helicopter', () => {
+  const at = (mode, furniture) => {
+    const { controller, ent } = teleportHarness(mode, [{ minX: 4.8, maxX: 5.2, minZ: 4.8, maxZ: 5.2, minY: 0, maxY: 9, furniture, thin: true }]);
+    Object.assign(ent, { type: mode, heading: 0 });
+    Object.assign(ent.position, { x: 5, y: 0, z: 4.7 });
+    controller.resolveHorizontalCollision(ent.position, 0.48, null, ent);
+    return ent.position.z < 4.7;
+  };
+  assert.deepEqual(['person', 'cyclist', 'helicopter'].map((mode) => at(mode, 'solid')), [true, true, false]);
+  assert.deepEqual(['person', 'cyclist', 'helicopter'].map((mode) => at(mode, 'light')), [true, false, false]);
+});
+
 test('ground arrivals share movement shoreline limits while helicopters may remain above lower buildings', () => {
   const shore = z => ({ westX: -40 + z * 0.05, eastX: 40 + z * 0.05 });
   const { controller, ent } = teleportHarness('person', [], shore);

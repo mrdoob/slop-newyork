@@ -860,7 +860,7 @@ class ThirdPersonControllerManager {
         const list = this._colliderCells.get(key(ix, iz));
         if (!list) continue;
         for (const c of list) {
-          if (c._seen === stamp) continue;
+          if (c._seen === stamp || (r > 20 && c.furniture)) continue; // (nobody looks for street furniture from afar)
           c._seen = stamp;
           out.push(c);
         }
@@ -888,7 +888,7 @@ class ThirdPersonControllerManager {
     const steps = Math.ceil(length / 0.15);
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      for (const c of near) if (this.sphereContact(c, x + dx * t, y + dy * t, z + dz * t, r, contact)) return (i - 1) / steps;
+      for (const c of near) if (!(c.furniture && (c.thin || c.maxY < 2)) && this.sphereContact(c, x + dx * t, y + dy * t, z + dz * t, r, contact)) return (i - 1) / steps;
     }
     return 1;
   }
@@ -923,6 +923,8 @@ class ThirdPersonControllerManager {
     let near = this.nearColliders(gx, gz, reach);
     for (let i = 0; i < near.length; i++) {
       const c = near[i];
+      // What stands on the sidewalks is light enough for a car or a bicycle to knock over, or else no match for a helicopter
+      if (c.furniture && (heli || (c.furniture === 'light' && mode !== 'person'))) continue;
       if (buildingContact(c, pos.x, pos.y, pos.z, body, contact)) {
         const { nx, nz, depth } = contact;
         pos.x += nx * depth;

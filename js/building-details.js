@@ -175,7 +175,13 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor,
       const ry = Math.atan2(sn, cs);
       let item;
       if (!detail.scaffoldSheds.length && rand() < 0.06) {
-        item = { x: x + e.nx * 2, y: 0.22, z: z + e.nz * 2, w: 3.8, d, ry };
+        // Along as much of the front as nothing stands in front of
+        const open = (k) => k >= 0 && k < units && !blocked(e.x - e.nz * ((k + 0.5) * unit - e.length / 2) + e.nx * 2.65, e.z + e.nx * ((k + 0.5) * unit - e.length / 2) + e.nz * 2.65, 5.2, unit, cs, sn);
+        let first = i, last = i;
+        while (open(first - 1)) first--;
+        while (open(last + 1)) last++;
+        const middle = ((first + last + 1) / 2) * unit - e.length / 2;
+        item = { x: e.x - e.nz * middle + e.nx * 2, y: 0.22, z: e.z + e.nx * middle + e.nz * 2, w: 3.8, d: first === last ? d : (last - first + 1) * unit - 0.5, ry };
         detail.scaffoldSheds.push(item);
       } else {
         if (!b.storefronts) continue;
